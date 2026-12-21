@@ -25,7 +25,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Athlete, Coach, Program
 from app.services import public_links
-from app.services.exercise_service import exercise_link
 from app.services.storage import LocalStorage
 from app.utils.dates import fmt_date, utcnow
 from app.utils.text import rest_text, set_rep_text
@@ -46,7 +45,7 @@ class ItemView:
     thumb: bytes | None = None  # فریم اول GIF
     has_gif: bool = False
     group: str | None = None    # عنوان روز (فقط برنامه‌های قدیمی)
-    gif_link: str | None = None  # لینک GIF: عمومی، یا (اگر خاموش است) لینک داخل ربات
+    gif_link: str | None = None  # لینک GIF: عمومی (وب یا دیپ‌لینک تلگرام)
 
 
 @dataclass
@@ -87,8 +86,7 @@ async def build_view(session: AsyncSession, storage: LocalStorage, program: Prog
     if bot_username:
         for ex in [it.exercise for it in program.items]:
             if public_links.shareable(ex) and ex.id not in links:
-                links[ex.id] = (await public_links.link_for(session, ex) if public_links.enabled()
-                                else exercise_link(bot_username, ex.id))
+                links[ex.id] = await public_links.link_for(session, ex, bot_username)
     items = []
     for it in sorted(program.items, key=lambda i: i.position):
         ex = it.exercise

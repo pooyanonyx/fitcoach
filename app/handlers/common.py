@@ -66,6 +66,14 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
                     current_user: User, role: Role | None, auth: AuthContext, settings: Settings,
                     bot: Bot, files: LocalStorage) -> None:
     await state.clear()
+    public = re.fullmatch(r"g_([A-Za-z0-9_-]{22})", command.args or "")
+    if public:   # لینک عمومی: بدون ثبت‌نام و کد؛ فقط GIF و نام همان حرکت، بدون هیچ دکمه‌ای
+        ex = await public_links.find(session, public.group(1))
+        if ex is None:
+            await message.answer("این لینک در دسترس نیست.")
+        else:
+            await send_exercise_media(bot, files, message.chat.id, ex, only="gif")
+        return
     shared = re.fullmatch(r"ex_(\d{1,12})", command.args or "")
     if shared:   # پیش از بررسی کد: لینک حرکت هرگز «کد اشتباه» حساب نمی‌شود
         if role is None:
@@ -110,10 +118,11 @@ async def share(cb: CallbackQuery, session: AsyncSession, role: Role | None, bot
     if ex is None:
         await cb.answer("این حرکت در دسترس نیست.", show_alert=True)
         return
-    if public_links.shareable(ex) and public_links.enabled():
-        link = await public_links.link_for(session, ex)        # عمومی: فقط همین GIF
+    username = (await bot.me()).username
+    if public_links.shareable(ex):
+        link = await public_links.link_for(session, ex, username)   # عمومی: فقط همین GIF
     else:
-        link = es.exercise_link((await bot.me()).username, ex.id)
+        link = es.exercise_link(username, ex.id)
     url = f"https://t.me/share/url?url={quote(link)}&text={quote(ex.name)}"
     await cb.message.answer(f"لینک «{esc(ex.name)}»:\n{link}", reply_markup=InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text="📤 ارسال به مخاطب", url=url)]]))

@@ -1,7 +1,7 @@
-"""لینک عمومی و فقط‌خواندنیِ GIF یک حرکت.
+"""لینک عمومی و فقط‌خواندنیِ GIF یک حرکت (وب، یا بدون وب‌سرور: دیپ‌لینک تلگرام).
 
 توکن تصادفی است (۱۲۸ بیت) و هیچ ربطی به شناسه‌ی دیتابیس ندارد. تا وقتی وب‌سرور با موفقیت
-راه نیفتاده باشد ``base_url`` خالی می‌ماند و ربات همان لینک تلگرامیِ قبلی را می‌سازد.
+راه نیفتاده باشد ``base_url`` خالی می‌ماند و لینک ``t.me/<bot>?start=g_<token>`` ساخته می‌شود.
 """
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ def shareable(ex: Exercise | None) -> bool:
     return bool(ex and ex.coach_id is None and not ex.is_archived and ex.has_gif)
 
 
-async def link_for(session: AsyncSession, ex: Exercise) -> str:
+async def link_for(session: AsyncSession, ex: Exercise, bot_username: str = "") -> str:
+    """لینک وب (بدون تلگرام)؛ اگر وب‌سرور خاموش است، لینک تلگرامیِ عمومی با همان توکن تصادفی."""
     if not ex.public_token:
         # UPDATE شرطی: دو درخواست هم‌زمان هرگز لینکِ همدیگر را باطل نمی‌کنند
         await session.execute(update(Exercise).where(Exercise.id == ex.id, Exercise.public_token.is_(None))
@@ -32,7 +33,9 @@ async def link_for(session: AsyncSession, ex: Exercise) -> str:
                               .execution_options(synchronize_session=False))
         await session.commit()   # پیش از ارسال لینک باید ذخیره شده باشد
         await session.refresh(ex, ["public_token"])
-    return f"{base_url}/g/{ex.public_token}"
+    if base_url:
+        return f"{base_url}/g/{ex.public_token}"
+    return f"https://t.me/{bot_username}?start=g_{ex.public_token}"
 
 
 async def find(session: AsyncSession, token: str) -> Exercise | None:
