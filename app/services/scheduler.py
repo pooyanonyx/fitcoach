@@ -1,0 +1,70 @@
+"""کارهای پس‌زمینه: انقضای فاکتور، یادآوری پایان اشتراک، پاکسازی رسیدهای قدیمی."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import timedelta
+
+from aiogram import Bot
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.config import Settings
+from app.database.models import Coach, Subscription
+from app.services import payment_service, settings_service as cfg
+from app.services.notification_service import safe_send
+from app.services.storage import LocalStorage
+from app.utils.dates import as_utc, fmt_date, utcnow
+
+log = logging.getLogger(__name__)
+INTERVAL = 300
+
+
+async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage: LocalStorage) -> None:
+    for inv in await payment_service.expire_stale(session):
+        await safe_send(bot, inv.coach.user.telegram_id,
+                        f"⌛ مهلت پرداخت فاکتور #{inv.id} تمام شد. برای ادامه از «اشتراک من» فاکتور جدید بسازید.")
+
+    now = utcnow()
+    subs = (await session.execute(
+        select(Subscription).where(Subscription.ends_at <= now + timedelta(days=3),
+                                   Subscription.ends_at >= now - timedelta(days=30))
+    )).scalars().all()
+    for s in subs:
+        later = (await session.execute(
+            select(Subscription.id).where(Subscription.coach_id == s.coach_id, Subscription.ends_at > s.ends_at).limit(1)
+        )).first()
+        if later:  # تمدید شده؛ نیازی به یادآوری نیست
+            continue
+        coach = await session.get(Coach, s.coach_id)
+        tg = coach.user.telegram_id
+        end, left = as_utc(s.ends_at), as_utc(s.ends_at) - now
+        if end <= now:
+            if not s.expired_notified:
+                s.expired_notified = True
+                await safe_send(bot, tg, "⛔ اشتراک شما تمام شد.\nبرنامه‌های قبلی همچنان قابل مشاهده و خروجی‌گرفتن هستند؛ "
+                                         "برای ساخت برنامه‌ی جدید از «اشتراک من» تمدید کنید.")
+        elif left <= timedelta(days=1):
+            if not s.reminded_1d:
+                s.reminded_1d = s.reminded_3d = True
+                await safe_send(bot, tg, f"⏰ اشتراک شما تا کمتر از یک روز دیگر ({fmt_date(end, True)}) تمام می‌شود.")
+        elif not s.reminded_3d:
+            s.reminded_3d = True
+            await safe_send(bot, tg, f"⏰ اشتراک شما تا {fmt_date(end)} اعتبار دارد. برای تمدید به «اشتراک من» بروید.")
+
+    days = await cfg.get_value(session, settings, "receipt_retention_days")
+    storage.prune_older_than("receipts", days)
+
+
+async def run_forever(bot: Bot, session_factory: async_sessionmaker[AsyncSession], settings: Settings,
+                      storage: LocalStorage) -> None:
+    while True:
+        try:
+            async with session_factory() as session:
+                await run_once(bot, session, settings, storage)
+                await session.commit()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("خطا در کار پس‌زمینه")
+        await asyncio.sleep(INTERVAL)

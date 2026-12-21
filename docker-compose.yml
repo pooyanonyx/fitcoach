@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fitcoach
+      POSTGRES_USER: fitcoach
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+  bot:
+    build: .
+    restart: unless-stopped
+    depends_on: [db]
+    env_file: .env
+    environment:
+      APP_ENV: production
+      AUTO_MIGRATE: "true"
+      DATABASE_URL: postgresql+asyncpg://fitcoach:${POSTGRES_PASSWORD}@db:5432/fitcoach
+    volumes: [./storage:/app/storage]
+volumes:
+  pgdata:

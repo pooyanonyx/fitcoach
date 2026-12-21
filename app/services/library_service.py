@@ -1,0 +1,323 @@
+"""کتابخانه‌ی پیش‌فرض حرکات: import از snapshot محلی، همگام‌سازی امن و ذخیره‌ی محلی GIFها.
+
+معماری (چرا ترکیبی):
+* **متن/متادیتا** (نام، گروه، تجهیزات، آموزش) از یک snapshot ثابتِ داخل پروژه (app/data/exercise_library) به
+  دیتابیس import می‌شود؛ بدون شبکه، سریع، قابل جستجو/فیلتر با SQL و مستقل از در دسترس بودن GitHub.
+* **GIF**: برای هر حرکت آدرسِ ثابتِ همان commit ذخیره می‌شود (gif_source_url). تا وقتی نسخه‌ی محلی نیست، تلگرام
+  مستقیم از همین آدرس می‌گیرد؛ یک کار پس‌زمینه GIFها را در storage محلی هم ذخیره می‌کند (ارسال سریع، PDF، پایداری).
+* **هرگز** هنگام اجرای ربات چیزی از GitHub خوانده نمی‌شود، مگر خودِ GIFها.
+
+حفاظت از تغییرات ادمین (قراردادِ مالکیت فیلد):
+* هر حرکتِ import‌شده با (source, source_id) شناخته می‌شود؛ تکراری ساخته نمی‌شود و همگام‌سازی idempotent است.
+* فیلدی که ادمین تغییر داده در Exercise.customized ثبت می‌شود و همگام‌سازی آن را دست نمی‌زند.
+* حرکتِ حذف‌شده‌ی ادمین «غیرفعال» می‌ماند و دوباره ساخته/فعال نمی‌شود.
+* رسانه‌هایی که ادمین اضافه کرده (MP4، تصویر، لینک، GIF جایگزین) هرگز لمس نمی‌شوند.
+* حرکت‌هایی که از upstream حذف شده‌اند پاک نمی‌شوند (برنامه‌ها سالم می‌مانند).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import quote
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.database.models import Exercise
+from app.services import exercise_service as es
+from app.services.storage import LocalStorage
+
+log = logging.getLogger(__name__)
+
+SOURCE = "exdb"
+DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "exercise_library"
+MAX_GIF_BYTES = 8 * 1024 * 1024
+
+# ماهیچه‌ی هدفِ upstream → گروه عضلانیِ فارسیِ ربات
+GROUP_MAP = {
+    "pectorals": "سینه", "serratus anterior": "سینه",
+    "lats": "پشت", "upper back": "پشت", "spine": "پشت",
+    "delts": "شانه", "traps": "شانه", "levator scapulae": "شانه",
+    "biceps": "جلو بازو", "triceps": "پشت بازو", "forearms": "ساعد",
+    "quads": "پا", "hamstrings": "پا", "adductors": "پا",
+    "glutes": "باسن", "abductors": "باسن",
+    "abs": "شکم", "calves": "ساق", "cardiovascular system": "کاردیو",
+}
+DEFAULT_GROUP = "کل بدن"
+
+# حرکت‌های پایه‌ی فارسیِ قبلی ↔ معادلِ دقیق در upstream (نامِ تمیزشده). فقط تطبیق‌های مطمئن؛ مابقی دست‌نخورده می‌مانند.
+# حرکتِ موجود حفظ می‌شود (شناسه و ارجاع برنامه‌ها ثابت) و GIF/تجهیزات/آموزش به همان ردیف اضافه می‌شود.
+SEED_MATCH = {
+    "پرس سینه هالتر": "barbell bench press", "پرس سینه دمبل": "dumbbell bench press",
+    "پرس سینه بالا شیب‌دار": "barbell incline bench press", "فلای دمبل": "dumbbell fly",
+    "شنا سوئدی": "push-up", "پارالل": "chest dip", "بارفیکس": "pull-up",
+    "لت پول‌داون": "cable lat pulldown full range of motion", "زیربغل سیم‌کش": "cable seated row",
+    "زیربغل هالتر": "barbell bent over row", "ددلیفت": "barbell deadlift", "تی‌بار": "lever t bar row",
+    "پرس سرشانه دمبل": "dumbbell seated shoulder press", "نشر از جانب": "dumbbell lateral raise",
+    "نشر از جلو": "dumbbell front raise", "نشر خم": "dumbbell rear lateral raise", "شراگ": "dumbbell shrug",
+    "جلو بازو هالتر": "barbell curl", "جلو بازو دمبل": "dumbbell biceps curl",
+    "جلو بازو چکشی": "dumbbell hammer curl", "جلو بازو لارنس": "barbell preacher curl",
+    "پشت بازو سیم‌کش": "cable pushdown", "پشت بازو دمبل خوابیده": "dumbbell lying triceps extension",
+    "دیپ": "triceps dip", "پشت بازو بالای سر": "cable overhead triceps extension (rope attachment)",
+    "اسکات": "barbell full squat", "پرس پا": "sled 45° leg press", "لانج": "dumbbell lunge",
+    "اسکات بلغاری": "dumbbell single leg split squat", "ددلیفت رومانیایی": "barbell romanian deadlift",
+    "بالا آوردن پا": "lying leg raise flat bench", "ساق پا ایستاده": "lever standing calf raise",
+    "ساق پا نشسته": "dumbbell seated calf raise",
+}
+
+
+class LibraryError(Exception):
+    pass
+
+
+@dataclass
+class SyncReport:
+    total: int = 0
+    created: int = 0
+    adopted: int = 0       # حرکت موجود به کتابخانه‌ی پیش‌فرض وصل شد (بدون ساخت تکراری)
+    updated: int = 0
+    unchanged: int = 0
+    protected: int = 0     # فیلدهایی که به‌خاطر شخصی‌سازی ادمین دست‌نخورده ماندند
+    orphaned: int = 0      # در snapshot جدید نیستند (حذف نمی‌شوند)
+    errors: list[str] = field(default_factory=list)
+
+    def summary(self) -> str:
+        return (f"کل: {self.total} · جدید: {self.created} · وصل‌شده‌ی موجود: {self.adopted} · "
+                f"به‌روز: {self.updated} · بدون تغییر: {self.unchanged} · محافظت‌شده: {self.protected}")
+
+
+# ---------------- snapshot ----------------
+def clean_name(raw: str) -> str:
+    """نام upstream را تمیز می‌کند (چند نام دچار mojibake هستند: «45Ð²Â°»)."""
+    s = raw.replace("Ð²Â°", "°").replace("Â°", "°")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def load_snapshot(directory: Path = DATA_DIR) -> tuple[list[dict], dict]:
+    try:
+        records = json.loads((directory / "exercises.json").read_text("utf-8"))
+        manifest = json.loads((directory / "manifest.json").read_text("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise LibraryError(f"snapshot کتابخانه خوانده نشد: {exc}") from exc
+    if not isinstance(records, list) or "gif_base_url" not in manifest:
+        raise LibraryError("snapshot کتابخانه نامعتبر است.")
+    return records, manifest
+
+
+def display_name(rec: dict, fa_by_id: dict[str, str]) -> str:
+    if rec["id"] in fa_by_id:
+        return fa_by_id[rec["id"]]
+    name = clean_name(rec["name"])
+    return (name[:1].upper() + name[1:])[:120]
+
+
+def _fa_overlay(records: list[dict]) -> dict[str, str]:
+    """id upstream → نام فارسی، برای حرکت‌های پایه‌ی موجود."""
+    by_clean = {clean_name(r["name"]).lower(): r["id"] for r in records}
+    out = {}
+    for fa, en in SEED_MATCH.items():
+        rid = by_clean.get(en.lower())
+        if rid:
+            out[rid] = fa
+    return out
+
+
+def _fields(rec: dict, manifest: dict, fa_by_id: dict[str, str]) -> dict:
+    """مقادیر پیش‌فرضِ upstream برای یک رکورد، در قالب ستون‌های Exercise."""
+    target = (rec["targetMuscles"] or [""])[0]
+    return {
+        "name": display_name(rec, fa_by_id),
+        "muscle_group": GROUP_MAP.get(target, DEFAULT_GROUP),
+        "name_en": clean_name(rec["name"])[:120],
+        "equipment": es.equipment_pack(rec["equipment"]),
+        "target_muscle": target[:60] or None,
+        "secondary_muscles": ", ".join(rec["secondaryMuscles"])[:300] or None,
+        "instructions": es.normalize_instructions("\n".join(rec["instructions"])),
+        "gif_source_url": manifest["gif_base_url"] + quote(rec["gif"]) if rec.get("gif") else None,
+    }
+
+
+# فیلدهای مالکیتِ upstream ↔ نام پرچم در Exercise.customized
+_OWNED = {"name": "name", "muscle_group": "group", "equipment": "equipment", "instructions": "instructions",
+          "gif_source_url": "gif"}
+_ALWAYS = ("name_en", "target_muscle", "secondary_muscles")  # اطلاعات مرجع؛ ادمین ویرایش نمی‌کند
+
+
+def _gif_name(url: str | None) -> str:
+    return (url or "").rsplit("/", 1)[-1]
+
+
+async def sync_default_library(session: AsyncSession, records: list[dict] | None = None,
+                               manifest: dict | None = None) -> SyncReport:
+    """snapshot را با دیتابیس همگام می‌کند. idempotent؛ تغییرات ادمین، حذف‌ها و رسانه‌های ادمین را حفظ می‌کند."""
+    if records is None or manifest is None:
+        records, manifest = load_snapshot()
+    rep = SyncReport(total=len(records))
+    fa_by_id = _fa_overlay(records)
+    central = (await session.execute(select(Exercise).where(Exercise.coach_id.is_(None)))).scalars().all()
+    by_source = {e.source_id: e for e in central if e.source == SOURCE}
+    unmanaged = {e.name.lower(): e for e in central if e.source is None}   # شامل غیرفعال‌ها
+    taken = {e.name.lower() for e in central}
+    seen: set[str] = set()
+
+    for rec in records:
+        rid = str(rec["id"])
+        seen.add(rid)
+        want = _fields(rec, manifest, fa_by_id)
+        ex = by_source.get(rid)
+        if ex is None:
+            ex = unmanaged.get(want["name"].lower()) or unmanaged.get(want["name_en"].lower())
+            if ex is not None:
+                _adopt(ex, rid, want)
+                unmanaged.pop(ex.name.lower(), None)
+                rep.adopted += 1
+                continue
+            name = want["name"]
+            if name.lower() in taken:                # برخورد نام با حرکتی دیگر (نادر): تمایز با شناسه
+                name = f"{name} ({rid})"[:120]
+            taken.add(name.lower())
+            session.add(Exercise(coach_id=None, source=SOURCE, source_id=rid, **{**want, "name": name}))
+            rep.created += 1
+            continue
+        changed, protected = _update(ex, want, taken)
+        rep.protected += protected
+        rep.updated += bool(changed)
+        rep.unchanged += not changed
+    rep.orphaned = sum(1 for sid in by_source if sid not in seen)
+    await session.flush()
+    return rep
+
+
+def _adopt(ex: Exercise, rid: str, want: dict) -> None:
+    """حرکتِ موجودِ بدون منشأ را به رکورد upstream وصل می‌کند؛ نام/گروه/رسانه‌ی فعلی همان می‌ماند."""
+    ex.source, ex.source_id = SOURCE, rid
+    for k in _ALWAYS:
+        setattr(ex, k, want[k])
+    if ex.name != want["name"]:
+        ex.mark_customized("name")
+    if ex.muscle_group != want["muscle_group"]:
+        ex.mark_customized("group")
+    if not ex.equipment:
+        ex.equipment = want["equipment"]
+    if not ex.instructions:
+        ex.instructions = want["instructions"]
+    if ex.gif_path or ex.gif_file_id:                 # GIF خودِ ادمین از GIF پیش‌فرض مهم‌تر است
+        ex.mark_customized("gif")
+    else:
+        ex.gif_source_url = want["gif_source_url"]
+
+
+def _update(ex: Exercise, want: dict, taken: set[str]) -> tuple[bool, int]:
+    changed, protected, custom = False, 0, ex.customized_fields
+    for col, flag in _OWNED.items():
+        new, old = want[col], getattr(ex, col)
+        if new == old:
+            continue
+        if flag in custom:
+            protected += 1
+            continue
+        if col == "name":
+            if new.lower() in taken:
+                continue
+            taken.discard(old.lower())
+            taken.add(new.lower())
+        if col == "gif_source_url" and _gif_name(new) != _gif_name(old):
+            # فایل GIF در upstream عوض شده: نسخه‌ی محلیِ قدیمی بی‌اعتبار است و دوباره دانلود می‌شود
+            ex.gif_path, ex.gif_size = None, 0
+        setattr(ex, col, new)
+        changed = True
+    for col in _ALWAYS:
+        if getattr(ex, col) != want[col]:
+            setattr(ex, col, want[col])
+            changed = True
+    return changed, protected
+
+
+# ---------------- ذخیره‌ی محلی GIFها ----------------
+Fetch = Callable[[str], Awaitable[bytes]]
+
+
+async def http_fetch(url: str) -> bytes:
+    import aiohttp
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
+        async with http.get(url) as resp:
+            if resp.status != 200:
+                raise LibraryError(f"HTTP {resp.status}")
+            data = await resp.content.read(MAX_GIF_BYTES + 1)
+    if len(data) > MAX_GIF_BYTES:
+        raise LibraryError("GIF خیلی بزرگ است")
+    return data
+
+
+async def mirror_batch(session: AsyncSession, storage: LocalStorage, fetch: Fetch = http_fetch, *,
+                       limit: int = 25, skip_ids: set[int] | None = None, concurrency: int = 5) -> tuple[int, int, int]:
+    """حداکثر limit GIF پیش‌فرض را دانلود و ذخیره می‌کند. خروجی: (موفق، ناموفق، باقی‌مانده‌ی تقریبی)."""
+    stmt = select(Exercise).where(
+        Exercise.coach_id.is_(None), Exercise.is_archived.is_(False), Exercise.gif_source_url.is_not(None),
+        Exercise.gif_path.is_(None), Exercise.gif_file_id.is_(None))
+    if skip_ids:
+        stmt = stmt.where(Exercise.id.not_in(skip_ids))
+    rows = (await session.execute(stmt.order_by(Exercise.id).limit(limit + 1))).scalars().all()
+    more, rows = len(rows) > limit, rows[:limit]
+    sem = asyncio.Semaphore(concurrency)
+
+    async def one(ex: Exercise):
+        url = ex.gif_source_url
+        async with sem:
+            try:
+                raw = await fetch(url)
+            except Exception as exc:  # noqa: BLE001 (شبکه/HTTP؛ بعداً دوباره تلاش می‌شود)
+                return ex, url, None, str(exc)
+        return ex, url, raw, None
+
+    ok = bad = 0
+    for ex, url, raw, err in await asyncio.gather(*(one(e) for e in rows)):
+        if skip_ids is not None:
+            skip_ids.add(ex.id)
+        if raw is None or es.detect_file_type(raw) != "gif":
+            bad += 1
+            log.warning("ذخیره‌ی GIF ناموفق | ex=%s | %s", ex.id, err or "فرمت نامعتبر")
+            continue
+        await session.refresh(ex)
+        if ex.gif_source_url != url or ex.gif_path or ex.gif_file_id:   # ادمین در این فاصله GIF را عوض/حذف کرده
+            continue
+        rel = storage.new_path(es.FOLDER["gif"], "gif")
+        storage.write(rel, raw)
+        ex.gif_path, ex.gif_size = rel, len(raw)
+        ok += 1
+    await session.flush()
+    return ok, bad, (limit if more else 0)
+
+
+async def mirror_in_background(session_factory: async_sessionmaker[AsyncSession], storage: LocalStorage,
+                               fetch: Fetch = http_fetch, *, batch: int = 25, pause: float = 0.5) -> int:
+    """همه‌ی GIFهای پیش‌فرضِ ذخیره‌نشده را دسته‌دسته می‌گیرد. خطا کل ربات را نمی‌اندازد؛ ناموفق‌ها بار بعد."""
+    total, skip = 0, set()
+    try:
+        while True:
+            async with session_factory() as session:
+                ok, bad, more = await mirror_batch(session, storage, fetch, limit=batch, skip_ids=skip)
+                await session.commit()
+            total += ok
+            if not more:
+                break
+            await asyncio.sleep(pause)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001
+        log.exception("ذخیره‌ی محلی GIFها متوقف شد")
+    if total:
+        log.info("%d GIF پیش‌فرض در storage محلی ذخیره شد", total)
+    return total
+
+
+async def mirror_status(session: AsyncSession) -> tuple[int, int]:
+    """(تعداد GIF پیش‌فرضِ ذخیره‌شده‌ی محلی، کل GIFهای پیش‌فرضِ فعال)."""
+    rows = (await session.execute(select(Exercise.gif_path).where(
+        Exercise.coach_id.is_(None), Exercise.is_archived.is_(False), Exercise.gif_source_url.is_not(None)))).all()
+    return sum(1 for (p,) in rows if p), len(rows)

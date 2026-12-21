@@ -1,0 +1,132 @@
+"""تست یکپارچه: آپدیت واقعی تلگرام از طریق Dispatcher، با شبکه‌ی جعلی."""
+from datetime import datetime, timezone
+
+import pytest
+from aiogram.types import Chat, Message, Update
+from aiogram.types import User as TgUser
+
+from app.bot.keyboards.menus import ADMIN_MENU, COACH_MENU
+from app.bot.setup import create_bot, create_dispatcher
+from app.database.models import Athlete, Coach, Role, User
+from app.bot.keyboards.menus import A_STATS, C_HELP
+from app.handlers.coach.dashboard import HELP as COACH_HELP
+from app.handlers.common import INACTIVE, NOT_ACTIVATED, UNKNOWN_MESSAGE
+from tests.conftest import (
+    ADMIN_TG_ID, ATHLETE_TG_ID, COACH_TG_ID, STRANGER_TG_ID,
+    FakeTelegramSession, make_settings,
+)
+
+
+@pytest.fixture
+def fake():
+    return FakeTelegramSession()
+
+
+@pytest.fixture
+def dp_and_bot(session_factory, fake):
+    settings = make_settings()
+    return create_dispatcher(settings, session_factory), create_bot(settings, session=fake)
+
+
+async def send(dp, bot, tg_id, text, chat_type="private", update_id=1):
+    msg = Message(
+        message_id=update_id,
+        date=datetime.now(timezone.utc),
+        chat=Chat(id=tg_id, type=chat_type),
+        from_user=TgUser(id=tg_id, is_bot=False, first_name="T"),
+        text=text,
+    )
+    await dp.feed_update(bot, Update(update_id=update_id, message=msg))
+
+
+async def seed(session_factory, telegram_id, role, active=True):
+    async with session_factory() as s:
+        user = User(telegram_id=telegram_id, role=role, is_active=active)
+        s.add(user)
+        await s.flush()
+        if role == Role.COACH:
+            s.add(Coach(user_id=user.id))
+        elif role == Role.ATHLETE:
+            s.add(Athlete(user_id=user.id))
+        await s.commit()
+
+
+async def test_stranger_start_gets_not_activated(dp_and_bot, fake):
+    dp, bot = dp_and_bot
+    await send(dp, bot, STRANGER_TG_ID, "/start")
+    assert fake.sent[-1].text == NOT_ACTIVATED
+
+
+async def test_admin_start_gets_admin_menu_and_menu_item_works(dp_and_bot, fake):
+    dp, bot = dp_and_bot
+    await send(dp, bot, ADMIN_TG_ID, "/start")
+    assert "ادمین" in fake.sent[-1].text
+    await send(dp, bot, ADMIN_TG_ID, A_STATS, update_id=2)
+    assert fake.sent[-1].text.startswith("<b>آمار سیستم</b>")
+
+
+async def test_stranger_cannot_trigger_admin_menu_by_typing_button_text(dp_and_bot, fake):
+    dp, bot = dp_and_bot
+    await send(dp, bot, STRANGER_TG_ID, A_STATS)
+    # متن دکمه برای کاربر فعال‌نشده فقط یک «کد نامعتبر» است؛ هیچ داده‌ای نمی‌دهد
+    assert "کد نامعتبر" in fake.sent[-1].text and "آمار" not in fake.sent[-1].text
+
+
+async def test_coach_cannot_use_admin_menu(dp_and_bot, fake, session_factory):
+    dp, bot = dp_and_bot
+    await seed(session_factory, COACH_TG_ID, Role.COACH)
+    await send(dp, bot, COACH_TG_ID, ADMIN_MENU[0])
+    assert fake.sent[-1].text == UNKNOWN_MESSAGE
+    await send(dp, bot, COACH_TG_ID, C_HELP, update_id=2)
+    assert fake.sent[-1].text == COACH_HELP
+
+
+async def test_athlete_cannot_use_coach_menu(dp_and_bot, fake, session_factory):
+    dp, bot = dp_and_bot
+    await seed(session_factory, ATHLETE_TG_ID, Role.ATHLETE)
+    await send(dp, bot, ATHLETE_TG_ID, COACH_MENU[0])
+    assert fake.sent[-1].text == UNKNOWN_MESSAGE
+
+
+async def test_db_admin_role_without_config_is_not_admin(dp_and_bot, fake, session_factory):
+    dp, bot = dp_and_bot
+    await seed(session_factory, 5005, Role.ADMIN)  # در ADMIN_IDS نیست
+    await send(dp, bot, 5005, A_STATS)
+    assert "آمار" not in fake.sent[-1].text
+
+
+async def test_inactive_coach_is_blocked(dp_and_bot, fake, session_factory):
+    dp, bot = dp_and_bot
+    await seed(session_factory, COACH_TG_ID, Role.COACH, active=False)
+    await send(dp, bot, COACH_TG_ID, COACH_MENU[0])
+    assert fake.sent[-1].text == INACTIVE
+
+
+async def test_group_messages_are_ignored(dp_and_bot, fake):
+    dp, bot = dp_and_bot
+    await send(dp, bot, ADMIN_TG_ID, "/start", chat_type="group")
+    assert fake.sent == []
+
+
+async def test_user_row_is_persisted_after_start(dp_and_bot, session_factory):
+    dp, bot = dp_and_bot
+    await send(dp, bot, STRANGER_TG_ID, "/start")
+    async with session_factory() as s:
+        from sqlalchemy import select
+        users = (await s.execute(select(User))).scalars().all()
+    assert [u.telegram_id for u in users] == [STRANGER_TG_ID]
+
+
+@pytest.mark.parametrize("role,tg_id", [(Role.ADMIN, ADMIN_TG_ID), (Role.COACH, COACH_TG_ID), (Role.ATHLETE, ATHLETE_TG_ID)])
+async def test_every_menu_button_responds_without_error(dp_and_bot, fake, session_factory, role, tg_id):
+    """هر دکمه‌ی منو باید بدون خطای داخلی جواب بدهد (تزریق وابستگی‌ها و امضای هندلرها درست است)."""
+    from app.bot.keyboards.menus import MENUS
+    from app.bot.setup import SAFE_ERROR_TEXT
+    dp, bot = dp_and_bot
+    if role != Role.ADMIN:
+        await seed(session_factory, tg_id, role)
+    for i, text in enumerate(MENUS[role], 1):
+        before = len(fake.sent)
+        await send(dp, bot, tg_id, text, update_id=i)
+        assert len(fake.sent) > before, text
+        assert fake.sent[-1].text != SAFE_ERROR_TEXT, text

@@ -1,0 +1,730 @@
+"""برنامه‌ساز مربی.
+
+جریان: نام برنامه → انتخاب حرکت (چندتایی، با ✅) → مرور و جزئیات اختیاری → «تأیید و ذخیره» → انتخاب قالب خروجی
+(PDF / Excel / TXT یا «فعلاً نه»). هیچ خروجی‌ای خودکار ساخته نمی‌شود؛ فقط با انتخاب صریح مربی.
+همه‌ی حالت‌ها در دیتابیس ذخیره می‌شوند؛ با ری‌استارت ربات پیش‌نویس از بین نمی‌رود.
+برنامه‌ی مستقل (بدون ورزشکار) و برنامه‌ی ورزشکار از همین جریان استفاده می‌کنند؛ فقط انتشار مخصوص ورزشکار است.
+"""
+from __future__ import annotations
+
+import math
+
+from aiogram import Bot, F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.bot.keyboards import menus as M
+from app.bot.states import CoachStates
+from app.database.models import Athlete, Program, ProgramStatus
+from app.handlers import exports
+from app.handlers.helpers import PER_PAGE, arg, btn, current_coach, kb, pager, reusable, show
+from app.handlers.render import STATUS_LABEL, details_text, items_block, media_marks, program_text
+from app.security.authorization import AuthContext
+from app.services import exercise_service as es, program_service as ps, subscription_service as subs
+from app.services.notification_service import safe_send, send_exercise_media
+from app.services.storage import LocalStorage
+from app.utils.dates import fmt_date
+from app.utils.text import esc
+
+router = Router(name="coach_builder")
+G = es.MUSCLE_GROUPS
+GROUP_ALL, GROUP_SEARCH = 90, 91          # شناسه‌های ویژه‌ی نمای انتخاب حرکت
+ITEMS_PER_PAGE = 8
+PRESETS = [(3, "12"), (4, "10"), (5, "5"), (3, "15"), (4, "8-12"), (3, "تا ناتوانی")]
+RESTS = [30, 60, 90, 120]
+RENEW = ("⛔ اشتراک شما منقضی است؛ برای ساخت یا ویرایش برنامه ابتدا از «اشتراک من» تمدید کنید.\n"
+         "مشاهده و خروجی گرفتن از برنامه‌های قبلی همچنان آزاد است.")
+
+
+def _back_row(pid: int):
+    return [btn("↩️ بازگشت به حرکات", f"bld:o:{pid}:0")]
+
+
+# ======================= ابزارهای مشترک =======================
+async def _deny(target, text: str) -> None:
+    if isinstance(target, CallbackQuery):
+        await target.answer(text, show_alert=True)
+    else:
+        await target.answer(text)
+
+
+async def _editable(target, session, auth, program_id) -> tuple[object, Program] | None:
+    """مالکیت + اشتراک فعال + غیر بایگانی. در صورت خطا پیام می‌دهد و None برمی‌گرداند."""
+    coach = await current_coach(session, auth)
+    p = await ps.get_for_coach(session, coach.id, program_id, fresh=True)
+    if p is None:
+        await _deny(target, "برنامه پیدا نشد.")
+        return None
+    if not await subs.is_active(session, coach.id):
+        await _deny(target, RENEW)
+        return None
+    if p.status == ProgramStatus.ARCHIVED:
+        await _deny(target, "برنامه‌ی بایگانی‌شده قابل ویرایش نیست.")
+        return None
+    return coach, p
+
+
+def _building(p: Program) -> bool:
+    """هنوز مرحله‌ی ساخت (قبل از «تأیید و ذخیره»)."""
+    return ps.is_building(p)
+
+
+def _page_of(p: Program, item_id: int) -> int:
+    idx = next((i for i, it in enumerate(p.items) if it.id == item_id), 0)
+    return idx // ITEMS_PER_PAGE
+
+
+# ======================= شروع =======================
+async def _start(target, session, state: FSMContext, coach, athlete_id: int | None):
+    """گام ۱: نام برنامه. بعد از آن انتخاب حرکت‌ها."""
+    try:
+        p = await ps.start_draft(session, coach.id, athlete_id)
+    except ps.ProgramError as exc:
+        await _deny(target, str(exc))
+        return
+    await _ask_title(target, state, p)
+
+
+@router.message(F.text == M.C_BUILD_STANDALONE)
+async def build_standalone(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    """مسیر مستقل: بدون ورزشکار؛ کتابخانه‌ی حرکات بلافاصله باز می‌شود."""
+    await state.clear()
+    coach = await current_coach(session, auth)
+    if not await subs.is_active(session, coach.id):
+        await message.answer(RENEW)
+        return
+    await _start(message, session, state, coach, None)
+
+
+@router.message(F.text == M.C_BUILD_ATHLETE)
+async def build_for_athlete(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.clear()
+    coach = await current_coach(session, auth)
+    if not await subs.is_active(session, coach.id):
+        await message.answer(RENEW)
+        return
+    await _pick_athlete(message, session, coach.id, 0)
+
+
+async def _pick_athlete(target, session, coach_id, page):
+    rows, total = await ps.coach_athletes(session, coach_id, offset=page * PER_PAGE, limit=PER_PAGE)
+    if not total:
+        await show(target, "هنوز ورزشکاری ندارید.\nبرای ساخت برنامه‌ی مستقل از «" + M.C_BUILD_STANDALONE +
+                   "» استفاده کنید، یا ابتدا «افزودن ورزشکار» را بزنید.")
+        return
+    buttons = [[btn(a.user.full_name or str(a.user.telegram_id), f"bld:new:{a.id}")] for a in rows]
+    buttons.append(pager("bld:pl", page, total))
+    await show(target, "برنامه برای کدام ورزشکار ساخته شود؟", kb([b for b in buttons if b]))
+
+
+@router.callback_query(F.data.startswith("bld:pl:"))
+async def pick_page(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    await _pick_athlete(cb, session, (await current_coach(session, auth)).id, arg(cb, 2))
+
+
+@router.callback_query(F.data.startswith("bld:new:"))
+async def new_for_athlete(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.clear()
+    coach = await current_coach(session, auth)
+    if not await subs.is_active(session, coach.id):
+        await cb.answer(RENEW, show_alert=True)
+        return
+    if await ps.athlete_of_coach(session, coach.id, arg(cb, 2)) is None:
+        await cb.answer("ورزشکار پیدا نشد.", show_alert=True)
+        return
+    await _start(cb, session, state, coach, arg(cb, 2))
+
+
+# ======================= انتخاب حرکت (چندتایی) =======================
+async def _picker(target, session, p: Program, g: int, page: int, *, q: str | None = None,
+                  intro: bool = False, toast: str | None = None, eq: str | None = None):
+    eq = eq if eq in es.EQUIPMENT_FA else None
+    if g == GROUP_SEARCH and q:
+        rows, total = await es.search(session, query=q, equipment=eq, offset=page * PER_PAGE, limit=PER_PAGE)
+        label = f"نتایج «{esc(q)}»"
+    elif 0 <= g < len(G):
+        rows, total = await es.search(session, group=G[g], equipment=eq, offset=page * PER_PAGE, limit=PER_PAGE)
+        label = esc(G[g])
+    else:
+        g = GROUP_ALL
+        rows, total = await es.search(session, equipment=eq, offset=page * PER_PAGE, limit=PER_PAGE)
+        label = "همه‌ی حرکات"
+    if eq:
+        label += f" · 🧰 {es.EQUIPMENT_FA[eq]}"
+    sel, n, pid = ps.selected_ids(p), len(p.items), p.id
+    buttons = [[btn(f"{'✅' if e.id in sel else '▫️'} {e.name}  {es.media_badges(e)}".rstrip(),
+                    f"pk:t:{pid}:{e.id}:{g}:{page}")] for e in rows]
+    buttons.append(pager(f"pk:v:{pid}:{g}", page, total))
+    buttons.append([btn("🗂 گروه‌ها", f"pk:G:{pid}"), btn("🔍 جستجو", f"pk:s:{pid}")])
+    buttons.append([btn("🧰 تجهیزات", f"pk:E:{pid}")] + ([btn("✖️ حذف فیلتر", f"pk:ec:{pid}")] if eq else []))
+    if _building(p):
+        if n:
+            buttons.append([btn(f"✅ تأیید و ذخیره ({n})", f"bld:ok:{pid}")])
+        buttons.append([btn("✖️ انصراف", f"bld:cx:{pid}")])
+    else:
+        buttons.append([btn(f"✅ پایان انتخاب ({n})", f"bld:o:{pid}:0")])
+    hint = "\nبرای افزودن یا حذف، روی هر حرکت بزنید.  🎞 = GIF آموزشی  👁 = لینک ویدئو" if intro else ""
+    text = (f"<b>انتخاب حرکت</b> · {label}\nانتخاب‌شده: <b>{n}</b> حرکت{hint}" if total
+            else f"<b>انتخاب حرکت</b> · {label}\nحرکتی پیدا نشد.\nانتخاب‌شده: <b>{n}</b> حرکت")
+    await show(target, text, kb([b for b in buttons if b]), toast)
+
+
+@router.callback_query(F.data.startswith("pk:v:"))
+async def picker_view(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        g, data = arg(cb, 3), await state.get_data()
+        q = data.get("q") if g == GROUP_SEARCH else None
+        await _picker(cb, session, r[1], g, arg(cb, 4), q=q, eq=data.get("eq"))
+
+
+@router.callback_query(F.data.startswith("pk:t:"))
+async def picker_toggle(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    _, p = r
+    ex = await es.get_central(session, arg(cb, 3))
+    if ex is None:
+        await cb.answer("این حرکت دیگر در کتابخانه نیست.", show_alert=True)
+        return
+    try:
+        added = await ps.toggle_exercise(session, p, ex)
+    except ps.ProgramError as exc:
+        await cb.answer(str(exc), show_alert=True)
+        return
+    g, data = arg(cb, 4), await state.get_data()
+    q = data.get("q") if g == GROUP_SEARCH else None
+    await _picker(cb, session, p, g, arg(cb, 5), q=q, eq=data.get("eq"), toast="✅ اضافه شد" if added else "حذف شد")
+
+
+@router.callback_query(F.data.startswith("pk:G:"))
+async def picker_groups(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    pid = r[1].id
+    rows = [[btn("📚 همه‌ی حرکات", f"pk:v:{pid}:{GROUP_ALL}:0")]]
+    for i in range(0, len(G), 2):
+        rows.append([btn(G[j], f"pk:v:{pid}:{j}:0") for j in (i, i + 1) if j < len(G)])
+    rows.append([btn("⬅️ بازگشت", f"pk:v:{pid}:{GROUP_ALL}:0")])
+    await show(cb, "گروه عضلانی را انتخاب کنید:", kb(rows))
+
+
+@router.callback_query(F.data.startswith("pk:E:"))
+async def picker_equipment(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    pid, keys = r[1].id, es.EQUIPMENT_KEYS
+    rows = [[btn(es.EQUIPMENT_FA[keys[j]], f"pk:es:{pid}:{j}") for j in (i, i + 1) if j < len(keys)]
+            for i in range(0, len(keys), 2)]
+    rows.append([btn("⬅️ بازگشت", f"pk:v:{pid}:{GROUP_ALL}:0")])
+    await show(cb, "🧰 تجهیزاتِ موردنظر را انتخاب کنید (با گروه و جستجو ترکیب می‌شود):", kb(rows))
+
+
+@router.callback_query(F.data.startswith("pk:es:"))
+async def picker_equipment_set(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    i = arg(cb, 3, -1)
+    if not r or not 0 <= i < len(es.EQUIPMENT_KEYS):
+        return
+    await state.update_data(eq=es.EQUIPMENT_KEYS[i], program_id=r[1].id)
+    await _picker(cb, session, r[1], GROUP_ALL, 0, eq=es.EQUIPMENT_KEYS[i])
+
+
+@router.callback_query(F.data.startswith("pk:ec:"))
+async def picker_equipment_clear(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        await state.update_data(eq=None)
+        await _picker(cb, session, r[1], GROUP_ALL, 0)
+
+
+@router.callback_query(F.data.startswith("pk:s:"))
+async def picker_search_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        await state.set_state(CoachStates.ex_search)
+        await state.update_data(program_id=r[1].id)
+        await show(cb, "🔍 بخشی از نام حرکت را بفرستید (مثلاً «اسکات»):",
+                   kb([[btn("⬅️ بازگشت", f"pk:v:{r[1].id}:{GROUP_ALL}:0")]]))
+
+
+@router.message(CoachStates.ex_search, F.text)
+async def picker_search_run(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    data = await state.get_data()
+    r = await _editable(message, session, auth, data.get("program_id", 0))
+    if not r:
+        await state.clear()
+        return
+    q = " ".join(message.text.split())[:60]
+    eq = data.get("eq")
+    _, total = await es.search(session, query=q, equipment=eq, limit=1)
+    if not total:
+        await message.answer(f"چیزی برای «{esc(q)}» پیدا نشد؛ عبارت دیگری بفرستید یا «بازگشت» را بزنید.",
+                             reply_markup=kb([[btn("⬅️ بازگشت", f"pk:v:{r[1].id}:{GROUP_ALL}:0")]]))
+        return
+    await state.set_state(None)  # q در دیتای FSM می‌ماند تا صفحه‌بندی نتایج کار کند
+    await state.update_data(q=q)
+    await _picker(message, session, r[1], GROUP_SEARCH, 0, q=q, eq=eq)
+
+
+# ======================= صفحه‌ی برنامه (مرور) =======================
+async def _program_screen(target, session, p: Program, page: int = 0, notice: str = ""):
+    athlete = await session.get(Athlete, p.athlete_id) if p.athlete_id is not None else None
+    n = len(p.items)
+    page = min(max(page, 0), max(0, math.ceil(n / ITEMS_PER_PAGE) - 1))
+    chunk = p.items[page * ITEMS_PER_PAGE:(page + 1) * ITEMS_PER_PAGE]
+    pid = p.id
+    nums = [btn(str(page * ITEMS_PER_PAGE + i), f"bld:i:{pid}:{it.id}") for i, it in enumerate(chunk, 1)]
+    rows = [nums[i:i + 4] for i in range(0, len(nums), 4)]
+    rows.append(pager(f"bld:o:{pid}", page, n, ITEMS_PER_PAGE))
+    rows.append([btn("➕ افزودن حرکت", f"pk:v:{pid}:{GROUP_ALL}:0")])
+    if _building(p):
+        if n:
+            rows.append([btn("✅ تأیید و ذخیره", f"bld:ok:{pid}")])
+        rows.append([btn("✖️ انصراف و حذف پیش‌نویس", f"bld:cx:{pid}")])
+        hint = "\n\n<i>برای تنظیم ست/تکرار/استراحت/توضیحات (اختیاری) یا جابه‌جایی، روی شماره‌ی حرکت بزنید؛ سپس «تأیید و ذخیره».</i>" if n else ""
+    else:
+        rows += exports.export_rows("exp", pid)
+        if athlete and p.status == ProgramStatus.DRAFT:
+            rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{pid}")])
+        rows.append([btn("✏️ نام و توضیحات", f"bld:tt:{pid}")])
+        rows.append([btn("🗑 حذف پیش‌نویس", f"bld:cx:{pid}")] if p.status == ProgramStatus.DRAFT
+                    else [btn("📦 بایگانی", f"bld:ar:{pid}")])
+        hint = "\n\n<i>برای ویرایش جزئیات یک حرکت روی شماره‌ی آن بزنید.</i>" if n else ""
+    who = (f"ورزشکار: {esc(athlete.user.full_name)}" if athlete else "📄 برنامه‌ی مستقل") + "\n"
+    head = f"<b>{esc(p.title) if ps.is_named(p) else 'برنامه‌ی جدید'}</b> — {STATUS_LABEL[p.status]}\n{who}"
+    if p.notes:
+        head += f"{esc(p.notes)}\n"
+    head += f"<i>{n} حرکت</i>" + (f" · صفحه {page + 1}/{math.ceil(n / ITEMS_PER_PAGE)}" if n > ITEMS_PER_PAGE else "")
+    body = items_block(chunk, page * ITEMS_PER_PAGE + 1)
+    await show(target, (f"{notice}\n\n" if notice else "") + f"{head}\n\n{body}{hint}", kb([r for r in rows if r]))
+
+
+@router.callback_query(F.data.startswith("bld:o:"))
+async def open_program(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.clear()
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        await _program_screen(cb, session, r[1], arg(cb, 3))
+
+
+# ======================= جزئیات هر حرکت (همه اختیاری) =======================
+async def _item_screen(target, session, p: Program, item_id: int, toast: str | None = None):
+    try:
+        it = ps.item_of(p, item_id)
+    except ps.ProgramError:
+        await show(target, "حرکت پیدا نشد.", kb([[btn("⬅️ فهرست", f"bld:o:{p.id}:0")]]))
+        return
+    idx = next(i for i, x in enumerate(p.items) if x.id == item_id)
+    n, pid = len(p.items), p.id
+    lines = [f"<b>{idx + 1} / {n} · {esc(it.exercise_name)}</b>{media_marks(it)}"]
+    d = details_text(it)
+    lines.append(esc(d) if d else "<i>جزئیات اختیاری است؛ می‌توانید خالی بگذارید.</i>")
+    if it.notes:
+        lines.append(f"📝 {esc(it.notes)}")
+    rows = []
+    for j in (0, 3):
+        rows.append([btn(("✓ " if (it.sets, it.reps) == (s, r) else "") + f"{s}×{r}", f"bld:ip:{pid}:{it.id}:{k}")
+                     for k, (s, r) in enumerate(PRESETS[j:j + 3], j)])
+    rows.append([btn(("✓ " if it.rest_seconds == s else "") + f"⏱ {s}", f"bld:ir:{pid}:{it.id}:{s}") for s in RESTS])
+    rows.append([btn("✏️ توضیحات دلخواه", f"bld:in:{pid}:{it.id}")] +
+                ([btn("🧹 پاک‌کردن جزئیات", f"bld:ic:{pid}:{it.id}")] if (d or it.notes) else []))
+    if it.exercise is not None and it.exercise.has_media:
+        rows.append([btn("▶️ نمایش آموزش", f"bld:md:{pid}:{it.id}")])
+    rows.append([btn("⬆️", f"bld:mv:{pid}:{it.id}:0"), btn("⬇️", f"bld:mv:{pid}:{it.id}:1"),
+                 btn("🗑 حذف حرکت", f"bld:rx:{pid}:{it.id}")])
+    nav = []
+    if idx > 0:
+        nav.append(btn("◀️ قبلی", f"bld:i:{pid}:{p.items[idx - 1].id}"))
+    if idx < n - 1:
+        nav.append(btn("بعدی ▶️", f"bld:i:{pid}:{p.items[idx + 1].id}"))
+    rows.append(nav)
+    rows.append([btn("⬅️ بازگشت به فهرست", f"bld:o:{pid}:{idx // ITEMS_PER_PAGE}")])
+    lines.append("\n<i>ست×تکرار و استراحت را با یک ضربه انتخاب کنید (ضربه‌ی دوباره = پاک‌شدن).</i>")
+    await show(target, "\n".join(lines), kb([r for r in rows if r]), toast)
+
+
+@router.callback_query(F.data.startswith("bld:i:"))
+async def item_open(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.clear()
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        await _item_screen(cb, session, r[1], arg(cb, 3))
+
+
+@router.callback_query(F.data.startswith("bld:ip:"))
+async def item_preset(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    k = arg(cb, 4, -1)
+    if not 0 <= k < len(PRESETS):
+        await cb.answer("نامعتبر", show_alert=True)
+        return
+    p, s_r = r[1], PRESETS[k]
+    try:
+        it = ps.item_of(p, arg(cb, 3))
+        same = (it.sets, it.reps) == s_r
+        await ps.update_item(session, p, it.id, sets=None if same else s_r[0], reps=None if same else s_r[1])
+    except ps.ProgramError as exc:
+        await cb.answer(str(exc), show_alert=True)
+        return
+    await _item_screen(cb, session, p, it.id)
+
+
+@router.callback_query(F.data.startswith("bld:ir:"))
+async def item_rest(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    sec, p = arg(cb, 4), r[1]
+    try:
+        it = ps.item_of(p, arg(cb, 3))
+        await ps.update_item(session, p, it.id, rest_seconds=None if it.rest_seconds == sec else sec)
+    except ps.ProgramError as exc:
+        await cb.answer(str(exc), show_alert=True)
+        return
+    await _item_screen(cb, session, p, it.id)
+
+
+@router.callback_query(F.data.startswith("bld:ic:"))
+async def item_clear(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        try:
+            await ps.update_item(session, r[1], arg(cb, 3), sets=None, reps=None, rest_seconds=None, notes=None)
+        except ps.ProgramError as exc:
+            await cb.answer(str(exc), show_alert=True)
+            return
+        await _item_screen(cb, session, r[1], arg(cb, 3), toast="جزئیات پاک شد")
+
+
+@router.callback_query(F.data.startswith("bld:in:"))
+async def item_notes_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        await state.set_state(CoachStates.item_notes)
+        await state.update_data(program_id=r[1].id, item_id=arg(cb, 3))
+        await show(cb, "✏️ هر توضیحی که می‌خواهید بنویسید؛ مثلاً «سه ست دوازده‌تایی» یا «4x15 با ۳۰ ثانیه استراحت».\n"
+                       "متن شما <b>دقیقاً همان‌طور</b> ذخیره و در خروجی‌ها نمایش داده می‌شود.",
+                   kb([[btn("⬅️ انصراف", f"bld:i:{r[1].id}:{arg(cb, 3)}")]]))
+
+
+@router.message(CoachStates.item_notes, F.text)
+async def item_notes_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    data = await state.get_data()
+    r = await _editable(message, session, auth, data.get("program_id", 0))
+    if not r:
+        await state.clear()
+        return
+    text = message.text.strip()
+    if len(text) > ps.ITEM_NOTES_MAX:
+        await message.answer(f"متن بلند است ({len(text)} نویسه)؛ حداکثر {ps.ITEM_NOTES_MAX} نویسه. کوتاه‌تر بفرستید.")
+        return
+    try:
+        await ps.update_item(session, r[1], data["item_id"], notes=text)
+    except ps.ProgramError as exc:
+        await message.answer(str(exc))
+        await state.clear()
+        return
+    await state.clear()
+    await _item_screen(message, session, r[1], data["item_id"])
+
+
+@router.callback_query(F.data.startswith("bld:mv:"))
+async def item_move(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    try:
+        moved = await ps.move_item(session, r[1], arg(cb, 3), -1 if arg(cb, 4) == 0 else 1)
+    except ps.ProgramError as exc:
+        await cb.answer(str(exc), show_alert=True)
+        return
+    if not moved:
+        await cb.answer("بیشتر از این جابه‌جا نمی‌شود.")
+        return
+    await _item_screen(cb, session, r[1], arg(cb, 3), toast="جابه‌جا شد")
+
+
+@router.callback_query(F.data.startswith("bld:rx:"))
+async def item_remove(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    p, item_id = r[1], arg(cb, 3)
+    page = _page_of(p, item_id)
+    try:
+        await ps.remove_item(session, p, item_id)
+    except ps.ProgramError as exc:
+        await cb.answer(str(exc), show_alert=True)
+        return
+    await _program_screen(cb, session, p, page, notice="🗑 حرکت حذف شد.")
+
+
+@router.callback_query(F.data.startswith("bld:md:"))
+async def item_media(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, bot: Bot, files: LocalStorage):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    try:
+        it = ps.item_of(r[1], arg(cb, 3))
+    except ps.ProgramError:
+        await cb.answer("پیدا نشد.", show_alert=True)
+        return
+    if it.exercise is None:
+        await cb.answer("آموزشی ثبت نشده.", show_alert=True)
+        return
+    await send_exercise_media(bot, files, cb.message.chat.id, it.exercise)
+    await cb.answer()
+
+
+# ======================= تأیید → نام → توضیحات → خروجی =======================
+@router.callback_query(F.data.startswith("bld:ok:"))
+async def confirm(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    """تأیید و ذخیره‌ی برنامه؛ سپس صفحه‌ی انتخاب قالب خروجی. هیچ فایلی خودکار ساخته نمی‌شود."""
+    await state.clear()
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    p = r[1]
+    try:
+        await ps.complete(session, p)
+    except ps.ProgramError as exc:
+        await cb.answer(str(exc), show_alert=True)
+        return
+    await _export_screen(cb, session, p)
+
+
+async def _export_screen(target, session, p: Program):
+    rows = exports.export_rows("exp", p.id, with_message=False)
+    if p.athlete_id is not None and p.status == ProgramStatus.DRAFT:
+        rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{p.id}")])
+    rows.append([btn("⏭ فعلاً خروجی نمی‌خواهم", f"bld:o:{p.id}:0")])
+    await show(target, f"✅ برنامه‌ی <b>{esc(p.title)}</b> ذخیره شد ({len(p.items)} حرکت).\n\n"
+                       "خروجی را در چه قالبی می‌خواهید؟\n"
+                       "<i>هر زمان خواستید از «برنامه‌های من» هم می‌توانید خروجی بگیرید.</i>", kb(rows))
+
+
+async def _ask_title(target, state: FSMContext, p: Program):
+    await state.set_state(CoachStates.program_title)
+    await state.update_data(program_id=p.id)
+    rows = []
+    if ps.is_named(p):
+        rows.append([btn(f"✅ نگه‌داشتن «{p.title[:30]}»", f"bld:kt:{p.id}")])
+    if ps.is_building(p):
+        rows.append([btn("✖️ انصراف", f"bld:cx:{p.id}")])
+        text = "<b>نام برنامه</b> را بفرستید (مثلاً «حجم ۸ هفته‌ای»).\nبعد از آن حرکت‌ها را انتخاب می‌کنید."
+    else:
+        rows.append(_back_row(p.id))
+        text = f"<b>نام برنامه</b> را بفرستید.\nتعداد حرکات: {len(p.items)}"
+    await show(target, text, kb(rows))
+
+
+@router.callback_query(F.data.startswith("bld:tt:"))
+async def edit_meta(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        await _ask_title(cb, state, r[1])
+
+
+@router.message(CoachStates.program_title, F.text)
+async def title_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    data = await state.get_data()
+    r = await _editable(message, session, auth, data.get("program_id", 0))
+    if not r:
+        await state.clear()
+        return
+    try:
+        await ps.set_title(session, r[1], message.text)
+    except ps.ProgramError as exc:
+        await message.answer(f"{exc} دوباره بفرستید.")
+        return
+    await _after_title(message, session, state, r[1])
+
+
+@router.callback_query(F.data.startswith("bld:kt:"))
+async def title_keep(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        await _after_title(cb, session, state, r[1])
+
+
+async def _after_title(target, session, state: FSMContext, p: Program):
+    """ساخت تازه: مستقیم به انتخاب حرکت. ویرایش برنامه‌ی ذخیره‌شده: پرسش توضیحات (اختیاری)."""
+    if ps.is_building(p):
+        await state.clear()
+        await _picker(target, session, p, GROUP_ALL, 0, intro=True)
+    else:
+        await _ask_notes(target, state, p)
+
+
+async def _ask_notes(target, state: FSMContext, p: Program):
+    await state.set_state(CoachStates.program_notes)
+    await state.update_data(program_id=p.id)
+    rows = [[btn("⏭ بدون توضیحات", f"bld:sk:{p.id}")]]
+    if p.notes:
+        rows.insert(0, [btn("🧹 حذف توضیحات فعلی", f"bld:sc:{p.id}")])
+    rows.append(_back_row(p.id))
+    await show(target, f"✅ نام: <b>{esc(p.title)}</b>\n\n<b>توضیحات برنامه</b> را بنویسید (اختیاری؛ متن آزاد، "
+                       "مثلاً مدت‌زمان پیشنهادی)، یا «بدون توضیحات» را بزنید.", kb(rows))
+
+
+async def _finish_edit(target, session, p: Program, state: FSMContext):
+    """پایان ویرایش نام/توضیحات برنامه‌ی ذخیره‌شده؛ بدون ساخت خروجی."""
+    await state.clear()
+    msg = target.message if isinstance(target, CallbackQuery) else target
+    await _program_screen(msg, session, p, 0, notice="✅ تغییرات ذخیره شد.")
+
+
+@router.message(CoachStates.program_notes, F.text)
+async def notes_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    data = await state.get_data()
+    r = await _editable(message, session, auth, data.get("program_id", 0))
+    if not r:
+        await state.clear()
+        return
+    if len(message.text.strip()) > ps.NOTES_MAX:
+        await message.answer(f"متن بلند است؛ حداکثر {ps.NOTES_MAX} نویسه.")
+        return
+    await ps.set_notes(session, r[1], message.text)
+    await _finish_edit(message, session, r[1], state)
+
+
+@router.callback_query(F.data.startswith(("bld:sk:", "bld:sc:")))
+async def notes_skip(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    if cb.data.startswith("bld:sc:"):
+        await ps.set_notes(session, r[1], None)
+    await _finish_edit(cb, session, r[1], state)
+
+
+# ======================= انتشار / حذف / بایگانی =======================
+@router.callback_query(F.data.startswith("bld:pub:"))
+async def publish(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, bot: Bot):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    _, p = r
+    if p.athlete_id is None:
+        await cb.answer("این برنامه مستقل است؛ از دکمه‌های PDF، Excel و TXT استفاده کنید.", show_alert=True)
+        return
+    try:
+        await ps.publish(session, p)
+    except ps.ProgramError as exc:
+        await cb.answer(str(exc), show_alert=True)
+        return
+    athlete = await session.get(Athlete, p.athlete_id)
+    await safe_send(bot, athlete.user.telegram_id,
+                    f"🏋️ مربی شما برنامه‌ی جدید «{esc(p.title)}» را منتشر کرد.\nاز «{M.T_PROGRAM}» ببینید.")
+    await _program_screen(cb, session, p, 0,
+                          notice=f"✅ برنامه منتشر شد و به {esc(athlete.user.full_name)} اطلاع داده شد.\n"
+                                 "برنامه‌ی فعال قبلی (اگر بود) بایگانی شد و حذف نشده است.")
+
+
+@router.callback_query(F.data.startswith("bld:cx:"))
+async def cancel_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.clear()
+    coach = await current_coach(session, auth)
+    p = await ps.get_for_coach(session, coach.id, arg(cb, 2), fresh=True)
+    if p is None or p.status != ProgramStatus.DRAFT:
+        await cb.answer("فقط پیش‌نویس حذف می‌شود.", show_alert=True)
+        return
+    await show(cb, f"پیش‌نویس حذف شود؟\n{len(p.items)} حرکت انتخاب‌شده از بین می‌رود.",
+               kb([[btn("🗑 بله، حذف شود", f"bld:cxy:{p.id}"), btn("↩️ ادامه‌ی ویرایش", f"bld:o:{p.id}:0")]]))
+
+
+@router.callback_query(F.data.startswith("bld:cxy:"))
+async def cancel_do(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    coach = await current_coach(session, auth)
+    p = await ps.get_for_coach(session, coach.id, arg(cb, 2))
+    if p is None or p.status != ProgramStatus.DRAFT:
+        await cb.answer("فقط پیش‌نویس حذف می‌شود.", show_alert=True)
+        return
+    await ps.delete_draft(session, p)
+    await show(cb, "پیش‌نویس حذف شد. هر زمان خواستید از منو برنامه‌ی جدید بسازید.")
+
+
+@router.callback_query(F.data.startswith("bld:ar:"))
+async def archive(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    coach = await current_coach(session, auth)
+    p = await ps.get_for_coach(session, coach.id, arg(cb, 2))
+    if p is None:
+        await cb.answer("پیدا نشد.", show_alert=True)
+        return
+    await ps.archive(session, p)
+    await show(cb, "📦 برنامه بایگانی شد (حذف نشده و قابل مشاهده و خروجی است).")
+
+
+# ======================= فهرست برنامه‌ها و خروجی =======================
+MODES = {0: "همه", 1: "📄 مستقل", 2: "👤 ورزشکاران"}
+
+
+async def _render_programs(target, session, coach_id, athlete_id, mode, page):
+    standalone = {0: None, 1: True, 2: False}.get(mode)
+    rows, total = await ps.list_for_coach(session, coach_id, athlete_id=athlete_id or None, standalone=standalone,
+                                          offset=page * PER_PAGE, limit=PER_PAGE)
+    chips = [] if athlete_id else [[btn(("• " if m == mode else "") + label, f"prg:m:{m}:0") for m, label in MODES.items()]]
+    if not total:
+        await show(target, "برنامه‌ای در این بخش نیست.\nبرای شروع از منو «" + M.C_BUILD_STANDALONE + "» را بزنید.",
+                   kb(chips) if chips else None)
+        return
+    buttons = [[btn(f"{STATUS_LABEL[p.status][:1]}{'📄' if p.athlete_id is None else '👤'} {p.title} — {fmt_date(p.created_at)}",
+                    f"prg:v:{p.id}:0")] for p in rows]
+    buttons.append(pager(f"prg:l:{athlete_id}" if athlete_id else f"prg:m:{mode}", page, total))
+    await show(target, f"<b>برنامه‌ها</b> ({total})", kb(chips + [b for b in buttons if b]))
+
+
+@router.message(F.text.in_({M.C_PROGRAMS, M.C_EXPORT}))
+async def programs_menu(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.clear()
+    await _render_programs(message, session, (await current_coach(session, auth)).id, 0, 0, 0)
+
+
+@router.callback_query(F.data.startswith("prg:m:"))
+async def programs_mode(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    await _render_programs(cb, session, (await current_coach(session, auth)).id, 0, arg(cb, 2), arg(cb, 3))
+
+
+@router.callback_query(F.data.startswith("prg:l:"))
+async def programs_page(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    await _render_programs(cb, session, (await current_coach(session, auth)).id, arg(cb, 2), 0, arg(cb, 3))
+
+
+@router.callback_query(F.data.startswith("prg:v:"))
+async def program_view(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    """مشاهده + خروجی؛ برای مربی منقضی هم آزاد است (ویرایش فقط با اشتراک فعال)."""
+    coach = await current_coach(session, auth)
+    p = await ps.get_for_coach(session, coach.id, arg(cb, 2), fresh=True)
+    if p is None:
+        await cb.answer("پیدا نشد.", show_alert=True)
+        return
+    n, page = len(p.items), arg(cb, 3)
+    page = min(max(page, 0), max(0, math.ceil(n / ITEMS_PER_PAGE) - 1))
+    rows = [pager(f"prg:v:{p.id}", page, n, ITEMS_PER_PAGE)] + exports.export_rows("exp", p.id)
+    if p.status != ProgramStatus.ARCHIVED:
+        rows.append([btn("✏️ ویرایش", f"bld:o:{p.id}:0")])
+    await show(cb, program_text(p, page=page, per=ITEMS_PER_PAGE), kb([r for r in rows if r]))
+
+
+@router.callback_query(F.data.regexp(r"^exp:(pdf|xlsx|txt|msg):\d+$"))
+async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, files: LocalStorage):
+    """خروجی برای مربی منقضی هم آزاد است (فقط مالکیت بررسی می‌شود)."""
+    kind = cb.data.split(":")[1]
+    coach = await current_coach(session, auth)
+    p = await ps.get_for_coach(session, coach.id, arg(cb, 2), fresh=True)
+    if p is None or not p.items:
+        await cb.answer("برنامه پیدا نشد یا حرکتی ندارد.", show_alert=True)
+        return
+    await cb.answer("در حال ساخت فایل…")
+    await exports.deliver(cb.message, session, files, p, kind)
+
+
+def build_router() -> Router:
+    return reusable(router)

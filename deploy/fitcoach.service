@@ -1,0 +1,15 @@
+[Unit]
+Description=FitCoach Telegram Bot
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=fitcoach
+WorkingDirectory=/opt/fitcoach
+EnvironmentFile=/opt/fitcoach/.env
+ExecStart=/opt/fitcoach/.venv/bin/python run.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

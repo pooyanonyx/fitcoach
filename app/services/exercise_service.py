@@ -1,0 +1,411 @@
+from __future__ import annotations
+
+import re
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database.models import Exercise, ProgramItem, Role
+from app.security.audit import record_audit
+from app.security.authorization import AuthContext, require_role
+from app.services.storage import LocalStorage
+
+MUSCLE_GROUPS = ["سینه", "پشت", "شانه", "جلو بازو", "پشت بازو", "پا", "باسن", "شکم", "ساق", "کل بدن", "کاردیو", "ساعد"]  # فقط به انتها اضافه شود: ایندکس‌ها در callbackها ثابت می‌مانند
+
+_SEED = {
+    "سینه": ["پرس سینه هالتر", "پرس سینه دمبل", "پرس سینه بالا شیب‌دار", "فلای دمبل", "شنا سوئدی", "پارالل"],
+    "پشت": ["بارفیکس", "لت پول‌داون", "زیربغل سیم‌کش", "زیربغل هالتر", "ددلیفت", "تی‌بار"],
+    "شانه": ["پرس سرشانه دمبل", "نشر از جانب", "نشر از جلو", "نشر خم", "شراگ"],
+    "جلو بازو": ["جلو بازو هالتر", "جلو بازو دمبل", "جلو بازو چکشی", "جلو بازو لارنس"],
+    "پشت بازو": ["پشت بازو سیم‌کش", "پشت بازو دمبل خوابیده", "دیپ", "پشت بازو بالای سر"],
+    "پا": ["اسکات", "پرس پا", "جلو پا", "پشت پا", "لانج", "اسکات بلغاری"],
+    "باسن": ["هیپ تراست", "کیک‌بک", "ددلیفت رومانیایی"],
+    "شکم": ["کرانچ", "پلانک", "بالا آوردن پا", "دراگون فلگ"],
+    "ساق": ["ساق پا ایستاده", "ساق پا نشسته"],
+    "کاردیو": ["دویدن روی تردمیل", "دوچرخه ثابت", "طناب‌زدن"],
+}
+
+
+async def seed_global(session: AsyncSession) -> int:
+    """کتابخانه‌ی عمومی اولیه (فقط نام و گروه عضلانی؛ رسانه را ادمین اضافه می‌کند). تکراری نمی‌سازد."""
+    if (await session.execute(select(func.count()).select_from(Exercise).where(Exercise.coach_id.is_(None)))).scalar_one():
+        return 0
+    n = 0
+    for group, names in _SEED.items():
+        for name in names:
+            session.add(Exercise(coach_id=None, name=name, muscle_group=group))
+            n += 1
+    await session.flush()
+    return n
+
+
+KINDS = ("gif", "image", "mp4", "url")  # ترتیب نمایش؛ هر چهار نوع مستقل از هم‌اند
+KIND_LABEL = {"gif": "GIF", "image": "تصویر", "mp4": "MP4", "url": "لینک ویدئو"}
+KIND_ICON = {"gif": "🎞", "image": "🖼", "mp4": "🎬", "url": "👁"}
+FILE_KINDS = ("gif", "image", "mp4")  # انواعی که فایل محلی دارند
+# هر خانه چه نوع فایلی را (بر اساس محتوای واقعی) می‌پذیرد. GIF را تلگرام معمولاً MP4 بی‌صدا می‌کند.
+ACCEPTS = {"gif": {"gif", "mp4"}, "mp4": {"mp4"}, "image": {"jpg", "png"}}
+FOLDER = {"gif": "exercises/gifs", "mp4": "exercises/videos", "image": "exercises/images"}
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # سقف sendPhoto تلگرام
+
+
+def detect_file_type(raw: bytes) -> str | None:
+    """نوع واقعی فایل از روی بایت‌های ابتدایی (نه پسوند/MIME): gif | mp4 | jpg | png | None."""
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if raw[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if raw[4:8] == b"ftyp":
+        return "mp4"
+    return None
+
+# --- تجهیزات (کلید upstream → برچسب فارسی). ترتیب = ایندکس در callbackها؛ فقط به انتها اضافه کنید. ---
+EQUIPMENT_FA = {
+    "body weight": "وزن بدن", "dumbbell": "دمبل", "barbell": "هالتر", "cable": "سیم‌کش", "band": "کش",
+    "smith machine": "دستگاه اسمیت", "weighted": "با وزنه‌ی اضافه", "stability ball": "توپ سوئیسی",
+    "leverage machine": "دستگاه اهرمی", "assisted": "کمکی (اسیست)", "medicine ball": "توپ مدیسین‌بال",
+    "sled machine": "دستگاه اسلد", "rope": "طناب", "roller": "فوم رولر", "resistance band": "کش مقاومتی",
+    "ez barbell": "هالتر EZ", "bosu ball": "بوسو", "olympic barbell": "هالتر المپیک", "wheel roller": "چرخ شکم",
+    "skierg machine": "اسکی‌ارگ", "hammer": "چکش", "stationary bike": "دوچرخه ثابت", "tire": "لاستیک",
+    "trap bar": "هالتر شش‌ضلعی", "elliptical machine": "الپتیکال", "stepmill machine": "پله‌نورد",
+}
+EQUIPMENT_KEYS = tuple(EQUIPMENT_FA)
+
+
+def equipment_list(ex: Exercise) -> list[str]:
+    return [k for k in (ex.equipment or "").split("|") if k]
+
+
+def equipment_pack(keys) -> str | None:
+    keys = [k for k in EQUIPMENT_KEYS if k in set(keys)]  # ترتیب ثابت و حذف کلید ناشناخته
+    return "|" + "|".join(keys) + "|" if keys else None
+
+
+def equipment_text(ex: Exercise) -> str:
+    return "، ".join(EQUIPMENT_FA.get(k, k) for k in equipment_list(ex))
+
+
+_URL_RE = re.compile(r"^https?://[^\s<>\"']{4,480}$", re.I)
+
+
+class ExerciseError(Exception):
+    """خطای قابل‌نمایش به ادمین (پیام فارسی)."""
+
+
+def _admin(ctx: AuthContext) -> None:
+    """همه‌ی عملیات تغییر کتابخانه فقط برای ادمین؛ بررسی در بک‌اند، نه فقط پنهان‌کردن دکمه."""
+    require_role(ctx, Role.ADMIN)
+
+
+def normalize_url(raw: str | None) -> str:
+    url = (raw or "").strip()
+    if not _URL_RE.match(url):
+        raise ExerciseError("لینک معتبر نیست. باید با http:// یا https:// شروع شود و فاصله نداشته باشد.")
+    return url
+
+
+def has_kind(ex: Exercise, kind: str) -> bool:
+    return {"gif": ex.has_gif, "url": ex.has_video_url, "mp4": ex.has_mp4, "image": ex.has_image}[kind]
+
+
+def _missing_clause(kind: str):
+    return {
+        "gif": (Exercise.gif_path.is_(None) & Exercise.gif_file_id.is_(None) & Exercise.gif_source_url.is_(None)),
+        "url": Exercise.video_url.is_(None),
+        "mp4": (Exercise.video_path.is_(None) & Exercise.video_file_id.is_(None)),
+        "image": (Exercise.image_path.is_(None) & Exercise.image_file_id.is_(None)),
+    }[kind]
+
+
+def _central():
+    return Exercise.coach_id.is_(None), Exercise.is_archived.is_(False)
+
+
+# ---------------- خواندن (مربی و ادمین) ----------------
+async def search(session: AsyncSession, *, group: str | None = None, query: str | None = None,
+                 missing: str | None = None, equipment: str | None = None, offset: int = 0, limit: int = 8):
+    """کتابخانه‌ی مرکزی. مربی فقط همین را می‌بیند؛ حرکات اختصاصیِ قدیمی نمایش داده نمی‌شوند."""
+    stmt = select(Exercise).where(*_central())
+    if group:
+        stmt = stmt.where(Exercise.muscle_group == group)
+    if query:
+        like = "%" + query.replace("%", "").replace("_", "") + "%"
+        stmt = stmt.where(or_(Exercise.name.ilike(like), Exercise.name_en.ilike(like)))  # فارسی یا انگلیسی
+    if equipment:
+        stmt = stmt.where(Exercise.equipment.like(f"%|{equipment}|%"))
+    if missing:
+        stmt = stmt.where(_missing_clause(missing))
+    total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (await session.execute(stmt.order_by(Exercise.name, Exercise.id).offset(offset).limit(limit))).scalars().all()
+    return rows, total
+
+
+async def get_central(session: AsyncSession, exercise_id: int) -> Exercise | None:
+    ex = await session.get(Exercise, exercise_id)
+    return ex if ex and ex.coach_id is None and not ex.is_archived else None
+
+
+async def get_for_admin(session: AsyncSession, ctx: AuthContext, exercise_id: int) -> Exercise | None:
+    """ادمین علاوه بر مرکزی، حرکات اختصاصیِ قدیمی مربیان را هم می‌بیند (برای انتقال)."""
+    _admin(ctx)
+    ex = await session.get(Exercise, exercise_id)
+    return ex if ex and not ex.is_archived else None
+
+
+async def stats(session: AsyncSession) -> dict[str, int]:
+    async def n(*cond):
+        return (await session.execute(select(func.count()).select_from(Exercise).where(*_central(), *cond))).scalar_one()
+    return {
+        "total": await n(),
+        "no_gif": await n(_missing_clause("gif")),
+        "no_url": await n(_missing_clause("url")),
+        "no_mp4": await n(_missing_clause("mp4")),
+        "no_image": await n(_missing_clause("image")),
+        "legacy": await count_legacy(session),
+        "library": await n(Exercise.source.is_not(None)),
+        "disabled": await count_disabled(session),
+    }
+
+
+async def next_missing(session: AsyncSession, kind: str, skip_ids: list[int] | None = None) -> Exercise | None:
+    stmt = select(Exercise).where(*_central(), _missing_clause(kind))
+    if skip_ids:
+        stmt = stmt.where(Exercise.id.not_in(skip_ids))
+    return (await session.execute(stmt.order_by(Exercise.name, Exercise.id).limit(1))).scalar_one_or_none()
+
+
+async def count_legacy(session: AsyncSession) -> int:
+    return (await session.execute(select(func.count()).select_from(Exercise).where(
+        Exercise.coach_id.is_not(None), Exercise.is_archived.is_(False)))).scalar_one()
+
+
+async def count_disabled(session: AsyncSession) -> int:
+    return (await session.execute(select(func.count()).select_from(Exercise).where(
+        Exercise.coach_id.is_(None), Exercise.is_archived.is_(True)))).scalar_one()
+
+
+async def list_disabled(session: AsyncSession, ctx: AuthContext, *, offset: int = 0, limit: int = 8):
+    """حرکات مرکزیِ غیرفعال‌شده (حذف‌شده توسط ادمین) برای بازگردانی."""
+    _admin(ctx)
+    stmt = select(Exercise).where(Exercise.coach_id.is_(None), Exercise.is_archived.is_(True))
+    total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (await session.execute(stmt.order_by(Exercise.name, Exercise.id).offset(offset).limit(limit))).scalars().all()
+    return rows, total
+
+
+async def get_disabled(session: AsyncSession, ctx: AuthContext, exercise_id: int) -> Exercise | None:
+    _admin(ctx)
+    ex = await session.get(Exercise, exercise_id)
+    return ex if ex and ex.coach_id is None and ex.is_archived else None
+
+
+async def restore(session: AsyncSession, ctx: AuthContext, ex: Exercise) -> None:
+    _admin(ctx)
+    dup = (await session.execute(select(Exercise.id).where(
+        *_central(), func.lower(Exercise.name) == ex.name.lower(), Exercise.id != ex.id))).first()
+    if dup:
+        raise ExerciseError("حرکتی فعال با همین نام هست؛ ابتدا نام یکی را تغییر دهید.")
+    ex.is_archived = False
+    await session.flush()
+    await _audit(session, ctx, "exercise.restore", ex)
+
+
+async def list_legacy(session: AsyncSession, ctx: AuthContext, *, offset: int = 0, limit: int = 8):
+    _admin(ctx)
+    stmt = select(Exercise).where(Exercise.coach_id.is_not(None), Exercise.is_archived.is_(False))
+    total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (await session.execute(stmt.order_by(Exercise.name, Exercise.id).offset(offset).limit(limit))).scalars().all()
+    return rows, total
+
+
+async def storage_used(session: AsyncSession, coach_id: int) -> int:
+    """حجم رسانه‌ی حرکات اختصاصیِ قدیمی یک مربی (برای نمایش در جزئیات مربی)."""
+    return (await session.execute(
+        select(func.coalesce(func.sum(Exercise.gif_size + Exercise.video_size + Exercise.image_size), 0)).where(Exercise.coach_id == coach_id)
+    )).scalar_one()
+
+
+async def total_media_bytes(session: AsyncSession) -> int:
+    return (await session.execute(select(func.coalesce(func.sum(Exercise.gif_size + Exercise.video_size + Exercise.image_size), 0)))).scalar_one()
+
+
+# ---------------- تغییر (فقط ادمین) ----------------
+async def _audit(session, ctx, action, ex, **details):
+    await record_audit(session, action=action, actor_user_id=ctx.user_id, actor_telegram_id=ctx.telegram_id,
+                       target_type="exercise", target_id=ex.id, details=details or None)
+
+
+async def create(session: AsyncSession, ctx: AuthContext, name: str, group: str) -> Exercise:
+    _admin(ctx)
+    name = re.sub(r"\s+", " ", name or "").strip()
+    if len(name) < 2:
+        raise ExerciseError("نام حرکت خیلی کوتاه است.")
+    if group not in MUSCLE_GROUPS:
+        raise ExerciseError("گروه عضلانی نامعتبر است.")
+    dup = (await session.execute(select(Exercise.id).where(*_central(), func.lower(Exercise.name) == name.lower()))).first()
+    if dup:
+        raise ExerciseError("حرکتی با این نام قبلاً ثبت شده است.")
+    ex = Exercise(coach_id=None, name=name[:120], muscle_group=group)
+    session.add(ex)
+    await session.flush()
+    await _audit(session, ctx, "exercise.create", ex, name=ex.name)
+    return ex
+
+
+async def rename(session: AsyncSession, ctx: AuthContext, ex: Exercise, name: str) -> None:
+    _admin(ctx)
+    name = re.sub(r"\s+", " ", name or "").strip()
+    if len(name) < 2:
+        raise ExerciseError("نام حرکت خیلی کوتاه است.")
+    dup = (await session.execute(select(Exercise.id).where(
+        *_central(), func.lower(Exercise.name) == name.lower(), Exercise.id != ex.id))).first()
+    if dup:
+        raise ExerciseError("حرکتی با این نام قبلاً ثبت شده است.")
+    old, ex.name = ex.name, name[:120]
+    ex.mark_customized("name")  # همگام‌سازی کتابخانه‌ی پیش‌فرض این نام را بازنویسی نمی‌کند
+    await session.flush()
+    await _audit(session, ctx, "exercise.rename", ex, old=old, new=ex.name)
+
+
+async def set_group(session: AsyncSession, ctx: AuthContext, ex: Exercise, group: str) -> None:
+    _admin(ctx)
+    if group not in MUSCLE_GROUPS:
+        raise ExerciseError("گروه عضلانی نامعتبر است.")
+    ex.muscle_group = group
+    ex.mark_customized("group")
+    await session.flush()
+    await _audit(session, ctx, "exercise.group", ex, group=group)
+
+
+async def set_url(session: AsyncSession, ctx: AuthContext, ex: Exercise, raw_url: str) -> str:
+    """افزودن/جایگزینی لینک؛ GIF و MP4 دست‌نخورده می‌مانند."""
+    _admin(ctx)
+    ex.video_url = normalize_url(raw_url)
+    await session.flush()
+    await _audit(session, ctx, "exercise.url.set", ex, url=ex.video_url)
+    return ex.video_url
+
+
+async def set_file(session: AsyncSession, storage: LocalStorage, ctx: AuthContext, ex: Exercise, kind: str, *,
+                   path: str, file_id: str | None, size: int) -> None:
+    """ذخیره‌ی GIF / MP4 / تصویر (جایگزین فایل قبلی همان نوع؛ نوع‌های دیگر دست‌نخورده)."""
+    _admin(ctx)
+    if kind == "image":
+        storage.delete(ex.image_path)
+        ex.image_path, ex.image_file_id, ex.image_size = path, file_id, size
+    elif kind == "gif":
+        storage.delete(ex.gif_path)
+        ex.gif_path, ex.gif_file_id, ex.gif_size = path, file_id, size
+        ex.gif_source_url = None          # GIF پیش‌فرض دیگر برنمی‌گردد
+        ex.mark_customized("gif")
+    elif kind == "mp4":
+        storage.delete(ex.video_path)
+        ex.video_path, ex.video_file_id, ex.video_size = path, file_id, size
+    else:
+        raise ExerciseError("نوع رسانه نامعتبر است.")
+    await session.flush()
+    await _audit(session, ctx, f"exercise.{kind}.set", ex, size=size)
+
+
+async def clear_kind(session: AsyncSession, storage: LocalStorage, ctx: AuthContext, ex: Exercise, kind: str) -> None:
+    _admin(ctx)
+    if kind == "image":
+        storage.delete(ex.image_path)
+        ex.image_path = ex.image_file_id = None
+        ex.image_size = 0
+    elif kind == "gif":
+        storage.delete(ex.gif_path)
+        ex.gif_path = ex.gif_file_id = ex.gif_source_url = None   # حذفِ عمدی؛ دوباره دانلود/همگام نمی‌شود
+        ex.gif_size = 0
+        ex.mark_customized("gif")
+    elif kind == "mp4":
+        storage.delete(ex.video_path)
+        ex.video_path = ex.video_file_id = None
+        ex.video_size = 0
+    elif kind == "url":
+        ex.video_url = None
+    else:
+        raise ExerciseError("نوع رسانه نامعتبر است.")
+    await session.flush()
+    await _audit(session, ctx, f"exercise.{kind}.clear", ex)
+
+
+def normalize_instructions(raw: str | None) -> str | None:
+    lines = [re.sub(r"^(step\s*:?\s*)?\d+\s*[.:)\-]*\s*", "", ln.strip(), flags=re.I) for ln in (raw or "").splitlines()]
+    text = "\n".join(ln for ln in lines if ln)
+    if len(text) > 3000:
+        raise ExerciseError("متن آموزش خیلی بلند است (حداکثر ۳۰۰۰ نویسه).")
+    return text or None
+
+
+async def set_instructions(session: AsyncSession, ctx: AuthContext, ex: Exercise, raw: str | None) -> None:
+    _admin(ctx)
+    ex.instructions = normalize_instructions(raw)
+    ex.mark_customized("instructions")
+    await session.flush()
+    await _audit(session, ctx, "exercise.instructions", ex, cleared=ex.instructions is None)
+
+
+async def toggle_equipment(session: AsyncSession, ctx: AuthContext, ex: Exercise, key: str) -> None:
+    _admin(ctx)
+    if key not in EQUIPMENT_FA:
+        raise ExerciseError("تجهیز نامعتبر است.")
+    cur = set(equipment_list(ex))
+    cur.symmetric_difference_update({key})
+    ex.equipment = equipment_pack(cur)
+    ex.mark_customized("equipment")
+    await session.flush()
+    await _audit(session, ctx, "exercise.equipment", ex, equipment=ex.equipment)
+
+
+async def adopt(session: AsyncSession, ctx: AuthContext, ex: Exercise) -> None:
+    """انتقال حرکت اختصاصیِ قدیمی مربی به کتابخانه‌ی مرکزی (برنامه‌های موجود سالم می‌مانند)."""
+    _admin(ctx)
+    if ex.coach_id is None:
+        return
+    dup = (await session.execute(select(Exercise.id).where(
+        *_central(), func.lower(Exercise.name) == ex.name.lower()))).first()
+    if dup:
+        raise ExerciseError("حرکتی با همین نام در کتابخانه‌ی مرکزی هست؛ نام را تغییر دهید یا این را حذف کنید.")
+    ex.coach_id = None
+    await session.flush()
+    await _audit(session, ctx, "exercise.adopt", ex)
+
+
+async def delete_exercise(session: AsyncSession, storage: LocalStorage, ctx: AuthContext, ex: Exercise) -> str:
+    """حذف حرکت.
+
+    * حرکتِ کتابخانه‌ی پیش‌فرض → فقط «غیرفعال» می‌شود (tombstone)؛ رسانه و شخصی‌سازی‌ها می‌مانند و ادمین هر وقت
+      بخواهد بازمی‌گرداند. همگام‌سازی هم دوباره فعالش نمی‌کند.
+    * حرکت دستیِ استفاده‌شده در برنامه → بایگانی (تاریخچه حفظ شود) و فایل‌ها آزاد می‌شوند.
+    * حرکت دستیِ بلااستفاده → حذف کامل.
+    """
+    _admin(ctx)
+    used = (await session.execute(
+        select(func.count()).select_from(ProgramItem).where(ProgramItem.exercise_id == ex.id)
+    )).scalar_one()
+    if ex.source:
+        await _audit(session, ctx, "exercise.disable", ex, name=ex.name)
+        ex.is_archived = True
+        await session.flush()
+        return "disabled"
+    storage.delete(ex.gif_path)
+    storage.delete(ex.video_path)
+    storage.delete(ex.image_path)
+    await _audit(session, ctx, "exercise.delete", ex, name=ex.name, archived=bool(used))
+    if used:
+        ex.is_archived = True
+        ex.gif_path = ex.gif_file_id = ex.video_path = ex.video_file_id = ex.image_path = ex.image_file_id = None
+        ex.gif_size = ex.video_size = ex.image_size = 0
+        await session.flush()
+        return "archived"
+    await session.delete(ex)
+    await session.flush()
+    return "deleted"
+
+
+def media_badges(ex: Exercise) -> str:
+    """نشانگر کوتاه رسانه‌ها برای دکمه‌ها: 🎞 GIF، 🖼 تصویر، 🎬 MP4، 👁 لینک."""
+    return "".join(KIND_ICON[k] for k in KINDS if has_kind(ex, k))

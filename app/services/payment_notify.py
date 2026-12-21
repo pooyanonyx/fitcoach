@@ -1,0 +1,47 @@
+from __future__ import annotations
+
+import logging
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
+
+from app.database.models import Invoice
+from app.handlers.helpers import btn, kb
+from app.services.subscription_service import PLAN_LABEL
+from app.utils.dates import fmt_date
+from app.utils.text import esc, format_card, money
+
+log = logging.getLogger(__name__)
+
+
+def review_caption(inv: Invoice, duplicate: Invoice | None = None) -> str:
+    u = inv.coach.user
+    warn = (f"⚠️ <b>هشدار:</b> همین تصویر رسید قبلاً برای فاکتور #{duplicate.id} هم ثبت شده است!\n\n"
+            if duplicate else "")
+    sim = "🧪 <b>فاکتور شبیه‌سازی (توسعه)</b>\n" if inv.is_simulated else ""
+    return (f"🧾 <b>رسید پرداخت</b>\n{sim}{warn}"
+            f"فاکتور: #{inv.id}\nمربی: {esc(u.full_name)} (@{esc(u.username or '-')})\n"
+            f"شناسه: <code>{u.telegram_id}</code>\nطرح: {PLAN_LABEL[inv.plan]}\n"
+            f"مبلغ: <b>{money(inv.amount)}</b> تومان\nکارت مقصد: <code>{format_card(inv.card_number) or '—'}</code>\n"
+            f"زمان ارسال: {fmt_date(inv.receipt_sent_at, True)}")
+
+
+def review_keyboard(invoice_id: int):
+    return kb([[btn("✅ تأیید", f"adm:pa:{invoice_id}"), btn("❌ رد", f"adm:pr:{invoice_id}")]])
+
+
+async def send_review(bot: Bot, chat_id: int, inv: Invoice, duplicate: Invoice | None = None) -> bool:
+    cap, markup = review_caption(inv, duplicate), review_keyboard(inv.id)
+    try:
+        if inv.receipt_file_id:
+            await bot.send_photo(chat_id, inv.receipt_file_id, caption=cap, reply_markup=markup)
+        else:
+            await bot.send_message(chat_id, cap + "\n(رسید تصویری ندارد)", reply_markup=markup)
+        return True
+    except TelegramAPIError:
+        try:  # شاید فایل سند باشد نه عکس
+            await bot.send_document(chat_id, inv.receipt_file_id, caption=cap, reply_markup=markup)
+            return True
+        except TelegramAPIError as exc:
+            log.warning("ارسال رسید به ادمین ناموفق | admin=%s | %s", chat_id, exc)
+            return False

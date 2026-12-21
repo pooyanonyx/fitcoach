@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from sqlalchemy import event, inspect
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import StaticPool
+
+
+def create_engine(database_url: str, echo: bool = False) -> AsyncEngine:
+    kwargs: dict = {"echo": echo}
+    is_sqlite = database_url.startswith("sqlite")
+    if is_sqlite and ":memory:" in database_url:
+        # دیتابیس حافظه‌ای (برای تست): همه‌ی درخواست‌ها یک اتصال مشترک دارند.
+        kwargs.update(poolclass=StaticPool, connect_args={"check_same_thread": False})
+    elif not is_sqlite:
+        kwargs["pool_pre_ping"] = True
+
+    engine = create_async_engine(database_url, **kwargs)
+
+    if is_sqlite:
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def _enable_sqlite_foreign_keys(dbapi_connection, _record):
+            # SQLite به‌طور پیش‌فرض کلیدهای خارجی را اعمال نمی‌کند.
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+    return engine
+
+
+def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def database_is_migrated(engine: AsyncEngine) -> bool:
+    """بررسی می‌کند جدول‌های اصلی ساخته شده‌اند (یعنی alembic upgrade head اجرا شده)."""
+    async with engine.connect() as conn:
+        return await conn.run_sync(lambda sync_conn: inspect(sync_conn).has_table("users"))

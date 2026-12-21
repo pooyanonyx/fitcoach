@@ -1,0 +1,70 @@
+from datetime import datetime, timezone
+
+import pytest_asyncio
+from aiogram.client.session.base import BaseSession
+from aiogram.methods import GetMe, SendMessage
+from aiogram.types import Chat, Message, User as TgUser
+
+from app.config import Settings
+from app.database.base import Base
+from app.database.connection import create_engine, create_session_factory
+import app.database.models  # noqa: F401
+
+FAKE_TOKEN = "123456789:AAExampleTokenForTestsOnly_abcdefghijklmnop"
+ADMIN_TG_ID = 1001
+COACH_TG_ID = 2002
+ATHLETE_TG_ID = 3003
+STRANGER_TG_ID = 4004
+
+
+def make_settings(**overrides) -> Settings:
+    values = dict(BOT_TOKEN=FAKE_TOKEN, ADMIN_IDS=str(ADMIN_TG_ID), APP_ENV="test")
+    values.update(overrides)
+    return Settings(_env_file=None, **values)
+
+
+@pytest_asyncio.fixture
+async def engine():
+    eng = create_engine("sqlite+aiosqlite:///:memory:")
+    async with eng.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield eng
+    await eng.dispose()
+
+
+@pytest_asyncio.fixture
+async def session_factory(engine):
+    return create_session_factory(engine)
+
+
+@pytest_asyncio.fixture
+async def session(session_factory):
+    async with session_factory() as s:
+        yield s
+
+
+class FakeTelegramSession(BaseSession):
+    """جایگزین شبکه: درخواست‌های ارسالی ربات را ثبت می‌کند، بدون اتصال واقعی."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent: list[SendMessage] = []
+
+    async def close(self) -> None:
+        return None
+
+    async def make_request(self, bot, method, timeout=None):
+        if isinstance(method, SendMessage):
+            self.sent.append(method)
+            return Message(
+                message_id=len(self.sent),
+                date=datetime.now(timezone.utc),
+                chat=Chat(id=method.chat_id, type="private"),
+                text=method.text,
+            )
+        if isinstance(method, GetMe):
+            return TgUser(id=999, is_bot=True, first_name="FitCoach", username="fitcoach_test_bot")
+        raise NotImplementedError(type(method).__name__)
+
+    async def stream_content(self, *args, **kwargs):
+        yield b""

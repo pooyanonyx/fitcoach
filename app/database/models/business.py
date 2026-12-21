@@ -1,0 +1,243 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger, Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database.base import Base
+from app.database.models.enums import (
+    CodeKind, CodeStatus, InvoiceStatus, MediaType, Plan, ProgramStatus,
+)
+from app.utils.dates import utcnow
+
+
+def _enum(e, length=24):
+    return Enum(e, native_enum=False, length=length)
+
+
+def _ts(**kw):
+    return mapped_column(DateTime(timezone=True), default=utcnow, **kw)
+
+
+class ActivationCode(Base):
+    """کد فعال‌سازی مربی یا دعوت ورزشکار. فقط هش کد ذخیره می‌شود؛ انقضای خودکار ندارد."""
+
+    __tablename__ = "activation_codes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    hint: Mapped[str] = mapped_column(String(8))  # چهار نویسه‌ی آخر برای شناسایی در فهرست
+    kind: Mapped[CodeKind] = mapped_column(_enum(CodeKind))
+    status: Mapped[CodeStatus] = mapped_column(_enum(CodeStatus), default=CodeStatus.ACTIVE, index=True)
+    created_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    coach_id: Mapped[int | None] = mapped_column(ForeignKey("coaches.id"), index=True)  # فقط دعوت
+    used_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _ts()
+
+
+class CodeAttempt(Base):
+    """تلاش‌های ناموفق ورود کد؛ برای جلوگیری از حدس‌زدن."""
+
+    __tablename__ = "code_attempts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    created_at: Mapped[datetime] = _ts(index=True)
+
+
+class Invoice(Base):
+    __tablename__ = "invoices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), index=True)
+    plan: Mapped[Plan] = mapped_column(_enum(Plan))
+    amount: Mapped[int] = mapped_column(BigInteger)  # تومان
+    status: Mapped[InvoiceStatus] = mapped_column(
+        _enum(InvoiceStatus), default=InvoiceStatus.PENDING, index=True
+    )
+    card_number: Mapped[str] = mapped_column(String(32), default="")  # عکس لحظه‌ی صدور
+    card_owner: Mapped[str] = mapped_column(String(100), default="")
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    receipt_file_id: Mapped[str | None] = mapped_column(String(300))
+    receipt_path: Mapped[str | None] = mapped_column(String(300))
+    receipt_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    receipt_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reject_reason: Mapped[str | None] = mapped_column(String(300))
+
+    coach: Mapped["Coach"] = relationship(lazy="joined")  # noqa: F821
+
+
+class Subscription(Base):
+    """هر ردیف یک بازه‌ی اعتبار است. تمدید = ردیف جدید که بعد از پایان قبلی شروع می‌شود."""
+
+    __tablename__ = "subscriptions"
+    __table_args__ = (UniqueConstraint("invoice_id", name="uq_subscriptions_invoice_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), index=True)
+    plan: Mapped[Plan] = mapped_column(_enum(Plan))
+    invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    reminded_3d: Mapped[bool] = mapped_column(Boolean, default=False)
+    reminded_1d: Mapped[bool] = mapped_column(Boolean, default=False)
+    expired_notified: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = _ts()
+
+
+class Exercise(Base):
+    """حرکت کتابخانه‌ی مرکزی. coach_id خالی = حرکت مرکزی (فقط ادمین مدیریت می‌کند).
+
+    رسانه‌ها هم‌زمان و مستقل‌اند: GIF محلی، لینک ویدئوی خارجی و MP4 محلی. افزودن یکی دیگری را حذف نمی‌کند.
+    ستون‌های media_* قدیمی‌اند (قبل از جداسازی رسانه‌ها)؛ migration داده‌شان را به ستون‌های جدید کپی کرده و
+    کد جدید فقط ستون‌های جدید را می‌خواند. حذف فیزیکی آن‌ها عمداً انجام نشده (بدون عملیات مخرب).
+    coach_id غیرخالی = حرکت اختصاصیِ قدیمی یک مربی؛ در کتابخانه‌ی مربیان نمایش داده نمی‌شود و ادمین می‌تواند
+    آن را به کتابخانه‌ی مرکزی منتقل کند.
+    """
+
+    __tablename__ = "exercises"
+    __table_args__ = (UniqueConstraint("source", "source_id", name="uq_exercise_source"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    coach_id: Mapped[int | None] = mapped_column(ForeignKey("coaches.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120), index=True)
+    muscle_group: Mapped[str] = mapped_column(String(40), index=True)
+    # --- رسانه‌های جدید ---
+    gif_path: Mapped[str | None] = mapped_column(String(300))      # مسیر نسبی داخل storage
+    gif_file_id: Mapped[str | None] = mapped_column(String(300))   # file_id تلگرام (ارسال سریع)
+    gif_size: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    video_url: Mapped[str | None] = mapped_column(String(500))     # لینک ویدئوی خارجی
+    video_path: Mapped[str | None] = mapped_column(String(300))    # MP4 محلی (اختیاری)
+    video_file_id: Mapped[str | None] = mapped_column(String(300))
+    video_size: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    image_path: Mapped[str | None] = mapped_column(String(300))    # تصویر JPG/PNG محلی
+    image_file_id: Mapped[str | None] = mapped_column(String(300))
+    image_size: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    # --- قدیمی (فقط خواندنیِ تاریخی؛ استفاده نمی‌شود) ---
+    media_type: Mapped[MediaType] = mapped_column(_enum(MediaType), default=MediaType.NONE)
+    media_file_id: Mapped[str | None] = mapped_column(String(300))
+    media_path: Mapped[str | None] = mapped_column(String(300))
+    media_url: Mapped[str | None] = mapped_column(String(500))
+    media_size: Mapped[int] = mapped_column(BigInteger, default=0)
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = _ts()
+    # --- کتابخانه‌ی پیش‌فرض (import از snapshot) ---
+    # source/source_id: هویت ثابت حرکتِ import‌شده («exdb» + شناسه‌ی upstream)؛ حرکت دستیِ ادمین هر دو را خالی دارد.
+    source: Mapped[str | None] = mapped_column(String(20))
+    source_id: Mapped[str | None] = mapped_column(String(40))
+    name_en: Mapped[str | None] = mapped_column(String(120), index=True)     # نام انگلیسیِ upstream (برای جستجو)
+    equipment: Mapped[str | None] = mapped_column(String(300))               # «|dumbbell|barbell|» برای فیلتر
+    target_muscle: Mapped[str | None] = mapped_column(String(60))
+    secondary_muscles: Mapped[str | None] = mapped_column(String(300))
+    instructions: Mapped[str | None] = mapped_column(Text)                    # هر مرحله در یک خط
+    gif_source_url: Mapped[str | None] = mapped_column(String(500))          # GIF پیش‌فرض (آدرس ثابت به commit)
+    # فیلدهایی که ادمین دستی تغییر داده (csv: name,group,gif,equipment,instructions)؛ همگام‌سازی آن‌ها را بازنویسی نمی‌کند.
+    customized: Mapped[str] = mapped_column(String(100), default="", server_default="")
+
+    @property
+    def customized_fields(self) -> set[str]:
+        return {f for f in (self.customized or "").split(",") if f}
+
+    def mark_customized(self, *fields: str) -> None:
+        self.customized = ",".join(sorted(self.customized_fields | set(fields)))
+
+    @property
+    def has_gif(self) -> bool:
+        return bool(self.gif_path or self.gif_file_id or self.gif_source_url)
+
+    @property
+    def has_video_url(self) -> bool:
+        return bool(self.video_url)
+
+    @property
+    def has_mp4(self) -> bool:
+        return bool(self.video_path or self.video_file_id)
+
+    @property
+    def has_image(self) -> bool:
+        return bool(self.image_path or self.image_file_id)
+
+    @property
+    def has_media(self) -> bool:
+        return self.has_gif or self.has_image or self.has_video_url or self.has_mp4
+
+
+class Program(Base):
+    """برنامه‌ی تمرینی = فهرست مرتب حرکات. athlete_id خالی = برنامه‌ی مستقل مربی."""
+
+    __tablename__ = "programs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), index=True)
+    athlete_id: Mapped[int | None] = mapped_column(ForeignKey("athletes.id"), index=True, nullable=True)
+    title: Mapped[str] = mapped_column(String(120))
+    notes: Mapped[str | None] = mapped_column(Text)  # توضیحات برنامه (اختیاری)
+    status: Mapped[ProgramStatus] = mapped_column(
+        _enum(ProgramStatus), default=ProgramStatus.DRAFT, index=True
+    )
+    created_at: Mapped[datetime] = _ts()
+    # زمان «تأیید و ذخیره»؛ خالی = هنوز در مرحله‌ی ساخت (پیش‌نویس تأییدنشده)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    # مالک واحد آیتم‌ها: خود برنامه. ترتیب با position (سراسری در برنامه).
+    items: Mapped[list["ProgramItem"]] = relationship(
+        order_by="ProgramItem.position", cascade="all, delete-orphan", lazy="selectin"
+    )
+    # روزهای برنامه‌های قدیمی؛ برنامه‌های جدید روز ندارند. فقط برای نمایش/خروجی گروه‌بندی قدیمی.
+    days: Mapped[list["ProgramDay"]] = relationship(
+        order_by="ProgramDay.position", lazy="selectin", viewonly=True
+    )
+
+
+class ProgramDay(Base):
+    """قدیمی: روز برنامه. دیگر ساخته نمی‌شود؛ برای حفظ تاریخچه‌ی برنامه‌ها و گزارش‌های تمرین نگه داشته شده."""
+
+    __tablename__ = "program_days"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(80))
+
+
+class ProgramItem(Base):
+    """یک حرکت در برنامه. همه‌ی جزئیات اختیاری‌اند؛ notes متن آزاد مربی است و دقیقاً همان‌طور ذخیره می‌شود."""
+
+    __tablename__ = "program_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"), index=True)
+    day_id: Mapped[int | None] = mapped_column(ForeignKey("program_days.id"), index=True)  # قدیمی
+    position: Mapped[int] = mapped_column(Integer)
+    exercise_id: Mapped[int | None] = mapped_column(ForeignKey("exercises.id"), index=True)
+    exercise_name: Mapped[str] = mapped_column(String(120))  # عکس لحظه‌ای؛ تاریخچه سالم می‌ماند
+    sets: Mapped[int | None] = mapped_column(Integer)
+    reps: Mapped[str | None] = mapped_column(String(40))
+    rest_seconds: Mapped[int | None] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    exercise: Mapped[Exercise | None] = relationship(lazy="joined")
+
+
+class WorkoutLog(Base):
+    """ثبت انجام یک روز تمرین توسط ورزشکار."""
+
+    __tablename__ = "workout_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    athlete_id: Mapped[int] = mapped_column(ForeignKey("athletes.id"), index=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"), index=True)
+    day_id: Mapped[int | None] = mapped_column(ForeignKey("program_days.id"))  # خالی = ثبت کل برنامه
+    day_title: Mapped[str] = mapped_column(String(120))
+    completed_at: Mapped[datetime] = _ts(index=True)
