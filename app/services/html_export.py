@@ -99,6 +99,8 @@ main,.head>div{max-width:760px;margin:0 auto;padding:0 14px}
 h1{font-size:1.6rem;margin:10px 0 6px;line-height:1.5}
 .meta{display:flex;flex-wrap:wrap;gap:2px 20px;margin:0;padding:0;list-style:none}
 .plan-note{background:var(--card);border-right:4px solid var(--accent);border-radius:8px;padding:10px 14px;margin:16px 0 0;white-space:pre-wrap}
+section>.plan-note{margin:0 0 12px}
+section+section{border-top:2px solid var(--line);margin-top:28px}
 h2{font-size:1.15rem;margin:24px 0 10px}
 article{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
 h3{display:flex;gap:10px;align-items:flex-start;font-size:1.05rem;margin:0}
@@ -174,7 +176,7 @@ async def build_html(session: AsyncSession, storage: LocalStorage, program: Prog
                      fetch: library_service.Fetch = library_service.http_fetch,
                      budget: int = MEDIA_BUDGET) -> HtmlExport:
     view = await ex_svc.build_view(session, storage, program)
-    exercises = [i.exercise for i in sorted(program.items, key=lambda i: i.position)]   # هم‌ترتیب با view.items
+    exercises = [i.source.exercise for i in view.items]
     unique = {e.id: e for e in exercises if e is not None}
     limit = asyncio.Semaphore(4)
 
@@ -186,7 +188,7 @@ async def build_html(session: AsyncSession, storage: LocalStorage, program: Prog
 
     used = missing = too_large = 0
     cards = []
-    for n, (item, ex) in enumerate(zip(view.items, exercises), 1):
+    for item, ex in zip(view.items, exercises):
         found = media.get(ex.id) if ex else None
         if found is None:
             expected = bool(ex and (ex.has_gif or ex.has_mp4 or ex.has_image))
@@ -198,11 +200,16 @@ async def build_html(session: AsyncSession, storage: LocalStorage, program: Prog
         else:
             used += size
             block = _demo(item.name, found)
-        cards.append((item.group, _exercise(n, item, ex, block)))
+        cards.append((item, _exercise(item.number, item, ex, block)))
 
-    sections = "".join(
-        f'<section><h2 dir="auto">{escape(group or "حرکات تمرین")}</h2>{"".join(c for _, c in rows)}</section>'
-        for group, rows in groupby(cards, key=lambda c: c[0]))
+    parts = []
+    for _, group in groupby(cards, key=lambda c: c[0].group_id):
+        rows = list(group)
+        first = rows[0][0]
+        note = f'<p class="plan-note" dir="auto">{escape(first.group_notes)}</p>' if first.group_notes else ""
+        parts.append(f'<section><h2 dir="auto">{escape(first.group or "حرکات تمرین")}</h2>{note}'
+                     + "".join(c for _, c in rows) + "</section>")
+    sections = "".join(parts)
     meta = [f"مربی: {view.coach_name}"] + ([f"ورزشکار: {view.athlete_name}"] if view.athlete_name else [])
     meta.append(f"تاریخ: {ex_svc._fa(view.date)}")
     page = (

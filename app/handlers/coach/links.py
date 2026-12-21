@@ -1,0 +1,55 @@
+"""دکمه‌های لینک برنامه و حذف فوری. هر بار مالکیت برنامه بررسی می‌شود."""
+from aiogram import F, Router
+from aiogram.types import CallbackQuery
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.bot.filters.role import RoleFilter
+from app.database.models import Role
+from app.handlers.helpers import arg, btn, current_coach, kb, reusable, show
+from app.security.authorization import AuthContext
+from app.services import plan_links, program_service as ps, subscription_service as subs
+from app.utils.dates import fmt_date
+
+router = Router(name="plan_links")
+router.callback_query.filter(RoleFilter(Role.COACH))
+
+
+@router.callback_query(F.data.startswith("lnk:"))
+async def link_action(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    action, coach = cb.data.split(":")[1], await current_coach(session, auth)
+    p = await ps.get_for_coach(session, coach.id, arg(cb, 2), fresh=True)
+    if p is None:
+        await cb.answer("برنامه پیدا نشد.", show_alert=True)
+        return
+    back = [btn("⬅️ بازگشت به برنامه", f"prg:v:{p.id}:0")]
+    if action == "menu":
+        state = f"لینک فعال تا {fmt_date(plan_links.expires_at(p), True)}" if plan_links.alive(p) else "لینک فعالی نیست."
+        rows = [[btn("✅ متوجه شدم؛ نمایش لینک", f"lnk:ok:{p.id}")]]
+        if p.share_token:
+            rows.append([btn("🚫 لغو لینک", f"lnk:off:{p.id}")])
+        rows += [[btn("🗑 حذف کامل برنامه", f"lnk:del:{p.id}")], back]
+        await show(cb, f"🔗 <b>لینک برنامه</b>\n{state}\n\n{plan_links.RULES}", kb(rows))
+    elif action == "ok":
+        if not await subs.is_active(session, coach.id):
+            await cb.answer("برای اشتراک‌گذاری، اشتراک را تمدید کنید.", show_alert=True)
+            return
+        try:
+            url = plan_links.create(p)
+        except ps.ProgramError as exc:
+            await cb.answer(str(exc), show_alert=True)
+            return
+        await session.commit()
+        await show(cb, f"{url}\n\nاعتبار تا {fmt_date(plan_links.expires_at(p), True)}", kb([back]))
+    elif action == "off":
+        p.share_token = None
+        await show(cb, "لینک لغو شد و دیگر باز نمی‌شود.", kb([back]))
+    elif action == "del":
+        await show(cb, "برنامه، لینک و گزارش‌های تمرین آن برای همیشه حذف شود؟",
+                   kb([[btn("🗑 بله، حذف شود", f"lnk:dely:{p.id}")], back]))
+    elif action == "dely":
+        await plan_links.delete_plan(session, p)
+        await show(cb, "برنامه حذف شد.")
+
+
+def build_router() -> Router:
+    return reusable(router)

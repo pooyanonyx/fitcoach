@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app.database.models import Program, ProgramItem, ProgramStatus
 from app.services.exercise_service import media_badges as es_badges
+from app.services import program_service as ps
 from app.utils.text import esc, rest_text, set_rep_text
 
 STATUS_LABEL = {ProgramStatus.DRAFT: "📝 پیش‌نویس", ProgramStatus.ACTIVE: "✅ فعال", ProgramStatus.ARCHIVED: "📦 بایگانی"}
@@ -40,13 +41,21 @@ def program_text(p: Program, *, page: int | None = None, per: int = 8) -> str:
     head = f"<b>{esc(p.title)}</b> — {STATUS_LABEL[p.status]}"
     if p.notes:
         head += f"\n{esc(p.notes)}"
-    head += f"\n<i>{len(p.items)} حرکت</i>"
-    items = list(p.items)
+    count = f"{len(ps.sessions(p))} جلسه · " if p.days else ""
+    head += f"\n<i>{count}{len(p.items)} حرکت</i>"
+    # هر ردیف: (جلسه، شماره‌ی داخل جلسه، حرکت)
+    rows = [(s, i, it) for s in ps.sessions(p) for i, it in enumerate(s[2], 1)]
     if page is not None:
-        items, start = items[page * per:(page + 1) * per], page * per + 1
-    else:
-        start = 1
-    body = items_block(items, start)
+        rows = rows[page * per:(page + 1) * per]
+    lines, last = [], None
+    for (n, day, _), i, it in rows:
+        if day is not None and day.id != last:
+            last = day.id
+            lines.append(f"\n🔹 <b>{esc(ps.session_label(n, day))}</b>")
+            if day.notes:
+                lines.append(f"<i>{esc(day.notes[:300])}</i>")
+        lines.append(item_line(i, it))
+    body = "\n".join(lines).strip("\n") or "هنوز حرکتی انتخاب نشده است."
     return f"{head}\n\n{body}"
 
 

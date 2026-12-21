@@ -13,6 +13,8 @@ class CoachStates(StatesGroup):
     display_name = State()
     program_title = State()   # نام برنامه (بعد از تأیید حرکات)
     program_notes = State()   # توضیحات برنامه (اختیاری)
+    session_title = State()
+    session_notes = State()
     ex_search = State()       # جستجوی نام حرکت
     item_notes = State()      # متن آزاد جزئیات یک حرکت (اختیاری)
     lib_search = State()      # جستجو در کتابخانه (فقط مرور)

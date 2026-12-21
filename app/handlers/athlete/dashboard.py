@@ -12,7 +12,7 @@ from app.bot.keyboards import menus as M
 from app.database.models import Coach, CoachAthlete, Program, ProgramItem, ProgramStatus, Role
 from app.handlers.helpers import arg, btn, current_athlete, kb, pager, reusable, show
 from app.handlers import exports
-from app.handlers.render import details_text, program_text
+from app.handlers.render import details_text, items_block, program_text
 from app.security.authorization import AuthContext
 from app.services import program_service as ps
 from app.services.notification_service import safe_send, send_exercise_media
@@ -35,6 +35,13 @@ async def _program_home(target, session, athlete, page: int = 0):
     if p is None:
         await _no_program(target)
         return
+    if p.days:
+        rows = [[btn(f"🏋️ {ps.session_label(n, d)} ({len(items)} حرکت)", f"at:s:{p.id}:{d.id}:0")]
+                for n, d, items in ps.sessions(p)]
+        rows += exports.export_rows("at", p.id)
+        text = f"<b>{esc(p.title)}</b>" + (f"\n{esc(p.notes)}" if p.notes else "")
+        await show(target, text + "\n\nکدام جلسه را تمرین می‌کنید؟", kb(rows))
+        return
     n = len(p.items)
     page = min(max(page, 0), max(0, (n - 1) // PER))
     chunk = p.items[page * PER:(page + 1) * PER]
@@ -44,6 +51,27 @@ async def _program_home(target, session, athlete, page: int = 0):
     rows.append([btn("✅ تمرین انجام شد", f"at:done:{p.id}")])
     rows += exports.export_rows("at", p.id)
     await show(target, program_text(p, page=page, per=PER), kb([r for r in rows if r]))
+
+
+async def session_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    a = await current_athlete(session, auth)
+    p = await ps.get_for_athlete(session, a.id, arg(cb, 2))
+    found = next((s for s in ps.sessions(p) if s[1] is not None and s[1].id == arg(cb, 3)), None) if p else None
+    if found is None:
+        await cb.answer("این جلسه دیگر در برنامه نیست.", show_alert=True)
+        return
+    n, day, items = found
+    page = min(max(arg(cb, 4), 0), (len(items) - 1) // PER)
+    chunk = items[page * PER:(page + 1) * PER]
+    rows = [[btn(f"🎬 {page * PER + i}. {it.exercise_name}", f"at:m:{it.id}")]
+            for i, it in enumerate(chunk, 1) if it.exercise and it.exercise.has_media]
+    rows.append(pager(f"at:s:{p.id}:{day.id}", page, len(items), PER))
+    rows.append([btn("✅ این جلسه را انجام دادم", f"at:done:{p.id}:{day.id}")])
+    rows.append([btn("📋 همه‌ی جلسه‌ها", "at:home")])
+    text = f"<b>{esc(ps.session_label(n, day))}</b>"
+    if day.notes:
+        text += f"\n<i>{esc(day.notes)}</i>"
+    await show(cb, f"{text}\n\n{items_block(chunk, page * PER + 1)}", kb([r for r in rows if r]))
 
 
 async def program_menu(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
@@ -82,7 +110,11 @@ async def done(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, bot:
     if p is None:
         await cb.answer("پیدا نشد.", show_alert=True)
         return
-    log = await ps.log_workout(session, a.id, p)
+    found = next((s for s in ps.sessions(p) if s[1] is not None and s[1].id == arg(cb, 3)), None)
+    if p.days and found is None:   # دکمه‌ی قدیمی: جلسه را از فهرست انتخاب کند
+        await cb.answer("ابتدا جلسه را از برنامه انتخاب کنید.", show_alert=True)
+        return
+    log = await ps.log_workout(session, a.id, p, *((found[1], ps.session_label(found[0], found[1])) if found else ()))
     await cb.answer("🎉 ثبت شد. دست مریزاد!", show_alert=True)
     coach = await session.get(Coach, p.coach_id)
     await safe_send(bot, coach.user.telegram_id, f"🏁 {esc(a.user.full_name)} تمرین «{esc(log.day_title)}» را انجام داد.")
@@ -146,6 +178,7 @@ def build_router() -> Router:
     router.message.register(coach_info, F.text == M.T_COACH)
     router.message.register(help_, F.text == M.T_HELP)
     router.callback_query.register(home_cb, F.data == "at:home")
+    router.callback_query.register(session_cb, F.data.startswith("at:s:"))
     router.callback_query.register(page_cb, F.data.startswith("at:p:"))
     router.callback_query.register(media, F.data.startswith("at:m:"))
     router.callback_query.register(done, F.data.startswith("at:done:"))

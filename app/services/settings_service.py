@@ -34,7 +34,6 @@ DEFS: dict[str, SettingDef] = {d.key: d for d in [
     SettingDef("payment_simulation", "حالت شبیه‌سازی پرداخت (فقط توسعه)", "bool", "payment", "payment_simulation"),
     SettingDef("trial_days", "روز آزمایشی برای مربی جدید", "int", "limits", "trial_days", 0, 365),
     SettingDef("max_upload_mb", "حداکثر حجم هر فایل (MB، سقف تلگرام ۲۰)", "int", "limits", "max_upload_mb", 1, 20),
-    SettingDef("receipt_retention_days", "نگهداری فایل رسید (روز)", "int", "limits", "receipt_retention_days", 1, 3650),
 ]}
 
 

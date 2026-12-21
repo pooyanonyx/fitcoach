@@ -150,7 +150,6 @@ async def detail(cb: CallbackQuery, session: AsyncSession, state: FSMContext):
             rows.append(per_kind)
         if ex.video_url:
             rows.append([InlineKeyboardButton(text="👁 مشاهده ویدئو", url=ex.video_url)])
-    rows.append([btn("🔗 اشتراک‌گذاری", f"shr:{ex.id}")])
     rows.append([btn("⬅️ بازگشت", back)])
     have = [f"{es.KIND_ICON[k]} {es.KIND_LABEL[k]}" for k in es.KINDS if es.has_kind(ex, k)]
     info = [f"<b>{esc(ex.name)}</b>", f"گروه: {esc(ex.muscle_group)}"]

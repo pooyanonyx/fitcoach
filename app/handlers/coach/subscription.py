@@ -25,6 +25,8 @@ from app.utils.dates import as_utc, fmt_date, utcnow
 from app.utils.text import esc, format_card, money
 
 log = logging.getLogger(__name__)
+from app.services import credit_service
+
 router = Router(name="coach_subscription")
 
 
@@ -83,6 +85,9 @@ async def sub_menu(message: Message, session: AsyncSession, auth: AuthContext, s
                   "برای ساخت برنامه‌ی جدید تمدید کنید.")
     else:
         status = "طرح را انتخاب کنید؛ پس از تأیید پرداخت حساب مربی خودکار فعال می‌شود."
+    if coach:
+        status += f"\n{await credit_service.summary(session, coach.id)}"
+    status += f"\n<i>{credit_service.RULES}</i>"
     pm, py = await cfg.get_value(session, settings, "price_monthly"), await cfg.get_value(session, settings, "price_yearly")
     await message.answer(
         f"<b>اشتراک مربی</b>\n{status}\n\nتعداد ورزشکار نامحدود است.",

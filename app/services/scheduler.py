@@ -6,7 +6,7 @@ import logging
 from datetime import timedelta
 
 from aiogram import Bot
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
@@ -65,8 +65,18 @@ async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage:
             s.reminded_3d = True
             await safe_send(bot, tg, f"⏰ اشتراک شما تا {fmt_date(end)} اعتبار دارد. برای تمدید به «اشتراک من» بروید.")
 
-    days = await cfg.get_value(session, settings, "receipt_retention_days")
-    storage.prune_older_than("receipts", days)
+    await purge_receipts(session, storage, now)
+
+
+async def purge_receipts(session: AsyncSession, storage: LocalStorage, now) -> None:
+    """۲۴ ساعت پس از تأیید/رد: عکس و متن رسید پاک می‌شود؛ سابقه‌ی پرداخت (و hash ضدتکرار) می‌ماند."""
+    for inv in (await session.execute(select(Invoice).where(
+            Invoice.status.in_([InvoiceStatus.APPROVED, InvoiceStatus.REJECTED]),
+            Invoice.reviewed_at <= now - timedelta(hours=24),
+            or_(Invoice.receipt_path.is_not(None), Invoice.receipt_file_id.is_not(None),
+                Invoice.receipt_text.is_not(None))))).scalars().all():
+        storage.delete(inv.receipt_path)
+        inv.receipt_path = inv.receipt_file_id = inv.receipt_text = None
 
 
 async def run_forever(bot: Bot, session_factory: async_sessionmaker[AsyncSession], settings: Settings,

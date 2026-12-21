@@ -15,7 +15,7 @@ from app.bot.middlewares.throttle import ThrottleMiddleware
 from app.config import Settings
 from app.handlers import common, library, support
 from app.handlers.admin import users as admin_users
-from app.handlers.coach import subscription
+from app.handlers.coach import links, subscription
 from app.services.storage import LocalStorage
 from app.handlers.admin import dashboard as admin_dashboard, exercises as admin_exercises
 from app.handlers.athlete import dashboard as athlete_dashboard
@@ -58,6 +58,7 @@ def create_dispatcher(
     dp.include_router(athlete_dashboard.build_router())
     dp.include_router(library.build_router())
     dp.include_router(admin_users.build_router())
+    dp.include_router(links.build_router())
     dp.include_router(common.build_code_router())
     dp.include_router(common.build_fallback_router())
 

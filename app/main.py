@@ -98,9 +98,9 @@ async def run() -> int:
             try:
                 web_runner = await public_web.start(settings.public_base_url, settings.public_port,
                                                     session_factory, files, bot)
-                log.info("لینک عمومی GIF روشن است | پورت %d", settings.public_port)
+                log.info("وب‌سرور روشن است | پورت %d", settings.public_port)
             except OSError:
-                log.exception("پورت %d باز نشد؛ اشتراک‌گذاری با لینک تلگرام ادامه می‌یابد", settings.public_port)
+                log.exception("پورت %d باز نشد؛ وب‌سرور خاموش ماند", settings.public_port)
         await dp.start_polling(bot)
     finally:
         if web_runner:

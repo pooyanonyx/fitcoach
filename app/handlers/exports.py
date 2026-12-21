@@ -18,7 +18,8 @@ def export_rows(prefix: str, program_id: int, to_athlete: bool = False) -> list[
     """دکمه‌های خروجی؛ prefix مثل 'exp' (مربی) یا 'at' (ورزشکار). خروجی فقط با انتخاب صریح ساخته می‌شود."""
     rows = [[btn("📄 PDF", f"{prefix}:pdf:{program_id}"), btn("📊 Excel", f"{prefix}:xlsx:{program_id}"),
              btn("📝 TXT", f"{prefix}:txt:{program_id}")]]
-    if prefix == "exp":   # خروجی HTML فقط در مسیر مربی
+    if prefix == "exp":   # خروجی HTML و لینک فقط در مسیر مربی
+        rows.insert(0, [btn("🔗 لینک برنامه / حذف", f"lnk:menu:{program_id}")])
         rows.append([btn("🌐 HTML (با حرکات متحرک)", f"exp:html:{program_id}")])
         if to_athlete:
             rows.append([btn("📤 ارسال HTML به ورزشکار", f"exp:htmlsend:{program_id}")])

@@ -114,6 +114,8 @@ async def mk_athlete_of(session, coach, tg=55):
 
 async def test_flat_program_details_are_optional_and_free_text_is_exact(session, tmp_path):
     _, coach = await mk_coach(session)
+    from app.services import credit_service
+    await credit_service.add(session, coach.id, 5, "admin")
     a, b, c = await mk_ex(session, "الف"), await mk_ex(session, "ب"), await mk_ex(session, "ج")
     p = await ps.create_draft(session, coach.id, None)
     for ex in (a, b, c):
@@ -143,6 +145,8 @@ async def test_flat_program_details_are_optional_and_free_text_is_exact(session,
 
 async def test_standalone_cannot_publish_and_athlete_linked_can(session):
     _, coach = await mk_coach(session)
+    from app.services import credit_service
+    await credit_service.add(session, coach.id, 5, "admin")
     ex = await mk_ex(session)
     solo = await ps.create_draft(session, coach.id, None, "مستقل")
     await ps.add_exercise(session, solo, ex)

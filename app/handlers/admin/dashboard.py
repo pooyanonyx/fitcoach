@@ -23,6 +23,7 @@ from app.services.exercise_service import storage_used, total_media_bytes
 from app.services.notification_service import safe_send
 from app.services.payment_notify import review_caption, review_keyboard
 from app.utils.dates import fmt_date, utcnow
+from app.services import credit_service
 from app.utils.text import esc, money, parse_int
 
 router = Router(name="admin_dashboard")
@@ -106,6 +107,8 @@ async def _coach_detail(cb: CallbackQuery, session: AsyncSession, coach_id: int,
         [btn("➖ ۷ روز", f"adm:sr:{c.id}:7:{page}"), btn("➖ ۳۰ روز", f"adm:sr:{c.id}:30:{page}"),
          btn("➖ تعداد دلخواه", f"adm:sc:{c.id}")],
         [btn("0️⃣ صفر کردن اشتراک", f"adm:sr:{c.id}:0:{page}")],
+        [btn("➕ ۵ اعتبار برنامه", f"adm:cr:{c.id}:1:{page}"), btn("➖ ۵ اعتبار", f"adm:cr:{c.id}:0:{page}")],
+        [btn("📊 جزئیات اعتبار", f"adm:ci:{c.id}")],
         [btn("⬅️ بازگشت", f"adm:cl:{page}")],
     ])
     await show(cb, text, markup)
@@ -445,6 +448,27 @@ async def reduce_custom_apply(message: Message, session: AsyncSession, auth: Aut
     coach_id = (await state.get_data()).get("coach_id", 0)
     await state.clear()
     await message.answer(esc(await _reduce(session, auth, bot, coach_id, days)), reply_markup=menu_for_role(Role.ADMIN))
+
+
+@router.callback_query(F.data.startswith("adm:ci:"))
+async def credit_info(cb: CallbackQuery, session: AsyncSession):
+    await cb.answer(await credit_service.summary(session, arg(cb, 2)), show_alert=True)
+
+
+@router.callback_query(F.data.startswith("adm:cr:"))
+async def credit_adjust(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    c = await session.get(Coach, arg(cb, 2))
+    if c is None:
+        await cb.answer("پیدا نشد.", show_alert=True)
+        return
+    have = await credit_service.balance(session, c.id)
+    amount = 5 if arg(cb, 3) == 1 else -min(5, max(have, 0))   # مانده منفی نمی‌شود
+    if amount:
+        await credit_service.add(session, c.id, amount, "admin", actor=auth.user_id)
+        await record_audit(session, action="credits.adjusted", actor_user_id=auth.user_id,
+                           actor_telegram_id=auth.telegram_id, target_type="coach", target_id=c.id,
+                           details={"amount": amount})
+    await cb.answer(await credit_service.summary(session, c.id), show_alert=True)
 
 
 def build_router() -> Router:

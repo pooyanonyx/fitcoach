@@ -273,7 +273,7 @@ async def _detail(target, session, auth, ex_id: int, g: int, page: int, toast: s
     rows.append([btn("✏️ نام", f"ax:rn:{ex.id}:{ctx}"), btn("🗂 گروه", f"ax:gr:{ex.id}:{ctx}"),
                  btn("⛔ غیرفعال‌سازی" if ex.source else "🗑 حذف حرکت", f"ax:del:{ex.id}:{ctx}")])
     if not legacy:
-        extra = [btn("🔗 اشتراک‌گذاری", f"shr:{ex.id}")]
+        extra = []
         if not ex.source:
             extra.append(btn("⛔ غیرفعال‌سازی", f"ax:off:{ex.id}"))
         rows.append(extra)

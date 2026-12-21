@@ -1,18 +1,26 @@
-"""برنامه = فهرست مرتب حرکات (بدون روز/هفته اجباری). همه‌ی جزئیات هر حرکت اختیاری است."""
+"""برنامه = یک یا چند «جلسه»ی مستقل، هر کدام فهرست مرتب حرکات (بدون تاریخ/روز/هفته). جزئیات اختیاری است.
+
+برنامه‌ی تک‌جلسه‌ای ردیف ProgramDay ندارد. در برنامه‌ی چندجلسه‌ای هر حرکت day_id دارد و
+position سراسری به ترتیب جلسه‌ها پیوسته می‌ماند.
+"""
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
-    Athlete, CoachAthlete, Exercise, Program, ProgramItem, ProgramStatus, WorkoutLog,
+    Athlete, CoachAthlete, Exercise, Program, ProgramDay, ProgramItem, ProgramStatus, WorkoutLog,
 )
-from app.utils.dates import utcnow
+from app.services import credit_service
+from app.utils.dates import as_utc, utcnow
 
 MAX_ITEMS = 60
 DEFAULT_TITLE = "برنامه جدید"
 NOTES_MAX = 1000
 ITEM_NOTES_MAX = 500
+MAX_SESSIONS = 10
+SESSION_TITLE_MAX = 80
+_FA = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 
 class ProgramError(Exception):
@@ -54,9 +62,110 @@ def is_building(p: Program) -> bool:
     return p.confirmed_at is None
 
 
+# ---------------- جلسه‌ها ----------------
+def session_label(n: int, day: ProgramDay | None) -> str:
+    base = f"جلسه {str(n).translate(_FA)}"
+    return f"{base}: {day.title}" if day is not None and day.title else base
+
+
+def session_items(p: Program, day_id: int | None) -> list[ProgramItem]:
+    """حرکات یک جلسه؛ day_id=None در برنامه‌ی تک‌جلسه‌ای یعنی همه."""
+    if not p.days:
+        return list(p.items)
+    known = {d.id for d in p.days}
+    first = p.days[0].id     # حرکتِ بی‌جلسه (داده‌ی قدیمی) در جلسه‌ی اول دیده می‌شود
+    return [it for it in p.items if (it.day_id if it.day_id in known else first) == day_id]
+
+
+def sessions(p: Program, *, with_empty: bool = False) -> list[tuple[int, ProgramDay | None, list[ProgramItem]]]:
+    """[(شماره، جلسه، حرکات)]. برنامه‌ی تک‌جلسه‌ای: [(1, None, همه)]."""
+    if not p.days:
+        return [(1, None, list(p.items))]
+    rows = [(d, session_items(p, d.id)) for d in p.days]
+    return [(n, d, items) for n, (d, items) in enumerate([r for r in rows if with_empty or r[1]], 1)]
+
+
+def day_of(p: Program, day_id: int) -> ProgramDay:
+    for d in p.days:
+        if d.id == day_id:
+            return d
+    raise ProgramError("این جلسه دیگر وجود ندارد.")
+
+
+async def set_session_count(session: AsyncSession, p: Program, count: int) -> None:
+    """در شروع ساخت (هنوز حرکتی نیست). ۱ = برنامه‌ی ساده، بدون ردیف جلسه."""
+    if p.items:
+        raise ProgramError("برنامه حرکت دارد؛ از «افزودن جلسه» استفاده کنید.")
+    if not 1 <= count <= MAX_SESSIONS:
+        raise ProgramError("تعداد جلسه نامعتبر است.")
+    await _drop_days(session, list(p.days))
+    if count > 1:
+        session.add_all([ProgramDay(program_id=p.id, position=i, title="") for i in range(1, count + 1)])
+    await session.flush()
+    await session.refresh(p, ["days"])
+
+
+async def add_session(session: AsyncSession, p: Program) -> ProgramDay:
+    if len(p.days) >= MAX_SESSIONS:
+        raise ProgramError(f"حداکثر {MAX_SESSIONS} جلسه در هر برنامه.")
+    if not p.days:   # برنامه‌ی تک‌جلسه‌ای: حرکات موجود «جلسه ۱» می‌شوند
+        first = ProgramDay(program_id=p.id, position=1, title="")
+        session.add(first)
+        await session.flush()
+        for it in p.items:
+            it.day_id = first.id
+        await session.refresh(p, ["days"])
+    day = ProgramDay(program_id=p.id, position=max(d.position for d in p.days) + 1, title="")
+    session.add(day)
+    await session.flush()
+    await session.refresh(p, ["days"])
+    return day
+
+
+async def _drop_days(session: AsyncSession, days: list[ProgramDay]) -> None:
+    for d in days:   # گزارش تمرین می‌ماند (عنوانش را جداگانه دارد)
+        await session.execute(update(WorkoutLog).where(WorkoutLog.day_id == d.id).values(day_id=None))
+        await session.delete(d)
+    await session.flush()
+
+
+async def remove_session(session: AsyncSession, p: Program, day_id: int) -> None:
+    day = day_of(p, day_id)
+    if len(p.days) < 2:
+        raise ProgramError("برنامه باید دست‌کم یک جلسه داشته باشد.")
+    for it in session_items(p, day_id):
+        p.items.remove(it)
+    await session.flush()
+    await _drop_days(session, [day])
+    await session.refresh(p, ["days"])
+    only = p.days[0] if len(p.days) == 1 else None
+    if only is not None and not only.title and not only.notes:   # دوباره برنامه‌ی ساده
+        for it in p.items:
+            it.day_id = None
+        await session.flush()
+        await _drop_days(session, [only])
+        await session.refresh(p, ["days"])
+    await _renumber(session, p)
+
+
+async def set_session(session: AsyncSession, p: Program, day_id: int, **fields) -> None:
+    day = day_of(p, day_id)
+    if "title" in fields:
+        day.title = " ".join((fields["title"] or "").split())[:SESSION_TITLE_MAX]
+    if "notes" in fields:
+        day.notes = (fields["notes"] or "").strip()[:NOTES_MAX] or None
+    await session.flush()
+
+
+def _require_filled(p: Program) -> None:
+    for n, day, items in sessions(p, with_empty=True):
+        if not items:
+            raise ProgramError(f"«{session_label(n, day)}» هنوز حرکتی ندارد.")
+
+
 # ---------------- حرکات ----------------
-def selected_ids(p: Program) -> set[int]:
-    return {it.exercise_id for it in p.items if it.exercise_id is not None}
+def selected_ids(p: Program, day_id: int | None = None) -> set[int]:
+    return {it.exercise_id for it in session_items(p, day_id) if it.exercise_id is not None}
 
 
 def item_of(p: Program, item_id: int) -> ProgramItem:
@@ -68,32 +177,39 @@ def item_of(p: Program, item_id: int) -> ProgramItem:
 
 async def _renumber(session: AsyncSession, p: Program) -> None:
     await session.refresh(p, ["items"])
-    for i, it in enumerate(p.items, 1):
+    order = {d.id: i for i, d in enumerate(p.days)}
+    for i, it in enumerate(sorted(p.items, key=lambda x: (order.get(x.day_id, 0), x.position, x.id)), 1):
         it.position = i
     await session.flush()
+    await session.refresh(p, ["items"])
 
 
-async def add_exercise(session: AsyncSession, p: Program, exercise: Exercise) -> ProgramItem:
+async def add_exercise(session: AsyncSession, p: Program, exercise: Exercise,
+                       day_id: int | None = None) -> ProgramItem:
     if exercise.coach_id is not None or exercise.is_archived:
         raise ProgramError("این حرکت در کتابخانه‌ی مرکزی نیست.")
-    if len(p.items) >= MAX_ITEMS:
-        raise ProgramError(f"حداکثر {MAX_ITEMS} حرکت در هر برنامه.")
-    item = ProgramItem(program_id=p.id, position=len(p.items) + 1, exercise_id=exercise.id,
+    if p.days:
+        day_id = day_of(p, day_id).id if day_id else p.days[0].id
+    else:
+        day_id = None
+    if len(session_items(p, day_id)) >= MAX_ITEMS:
+        raise ProgramError(f"حداکثر {MAX_ITEMS} حرکت در هر جلسه.")
+    item = ProgramItem(program_id=p.id, day_id=day_id, position=len(p.items) + 1, exercise_id=exercise.id,
                        exercise_name=exercise.name)
     session.add(item)
     await session.flush()
     await session.refresh(item, ["exercise"])
-    await session.refresh(p, ["items"])
+    await _renumber(session, p)
     return item
 
 
-async def toggle_exercise(session: AsyncSession, p: Program, exercise: Exercise) -> bool:
-    """انتخاب/لغو انتخاب با یک ضربه. True = اضافه شد، False = حذف شد (آخرین نمونه)."""
-    existing = [it for it in p.items if it.exercise_id == exercise.id]
+async def toggle_exercise(session: AsyncSession, p: Program, exercise: Exercise, day_id: int | None = None) -> bool:
+    """انتخاب/لغو انتخاب با یک ضربه، در همان جلسه. True = اضافه شد، False = حذف شد (آخرین نمونه)."""
+    existing = [it for it in session_items(p, day_id) if it.exercise_id == exercise.id]
     if existing:
         await remove_item(session, p, existing[-1].id)
         return False
-    await add_exercise(session, p, exercise)
+    await add_exercise(session, p, exercise, day_id)
     return True
 
 
@@ -111,7 +227,7 @@ async def move_item(session: AsyncSession, p: Program, item_id: int, delta: int)
     if idx is None:
         raise ProgramError("حرکت پیدا نشد.")
     j = idx + delta
-    if not 0 <= j < len(items):
+    if not 0 <= j < len(items) or items[j].day_id != items[idx].day_id:   # جابه‌جایی داخل همان جلسه
         return False
     items[idx], items[j] = items[j], items[idx]
     for i, it in enumerate(items, 1):
@@ -156,7 +272,10 @@ async def complete(session: AsyncSession, p: Program) -> None:
         raise ProgramError("حداقل یک حرکت انتخاب کنید.")
     if not is_named(p):
         raise ProgramError("ابتدا نام برنامه را وارد کنید.")
+    _require_filled(p)
     if p.confirmed_at is None:
+        if not await credit_service.consume(session, p.coach_id, f"plan:{p.id}:{p.created_at.timestamp():.6f}"):
+            raise ProgramError("اعتبار ساخت برنامه تمام شده است. " + credit_service.RULES)
         p.confirmed_at = utcnow()
     if p.athlete_id is None and p.status == ProgramStatus.DRAFT:
         p.status = ProgramStatus.ACTIVE
@@ -193,6 +312,8 @@ async def delete_draft(session: AsyncSession, program: Program) -> None:
     for it in list(program.items):
         await session.delete(it)
     await session.flush()
+    await session.refresh(program, ["days"])
+    await _drop_days(session, list(program.days))
     await session.delete(program)
     await session.flush()
 
@@ -251,9 +372,12 @@ async def athlete_of_coach(session: AsyncSession, coach_id: int, athlete_id: int
 
 
 # ---------------- ثبت تمرین ورزشکار ----------------
-async def log_workout(session: AsyncSession, athlete_id: int, program: Program) -> WorkoutLog:
-    """ثبت انجام یک جلسه از برنامه (کل برنامه؛ روز اجباری نیست)."""
-    log = WorkoutLog(athlete_id=athlete_id, program_id=program.id, day_id=None, day_title=program.title[:120])
+async def log_workout(session: AsyncSession, athlete_id: int, program: Program,
+                      day: ProgramDay | None = None, label: str = "") -> WorkoutLog:
+    """ثبت انجام یک جلسه از برنامه."""
+    title = f"{program.title} — {label}" if day is not None else program.title
+    log = WorkoutLog(athlete_id=athlete_id, program_id=program.id, day_id=day.id if day else None,
+                     day_title=title[:120])
     session.add(log)
     await session.flush()
     return log

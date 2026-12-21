@@ -312,4 +312,4 @@ def test_alembic_migration_upgrades_existing_database(tmp_path, monkeypatch):
     command.upgrade(cfg, "head")
     c = sqlite3.connect(db)
     assert c.execute("select name, source, customized from exercises").fetchall() == [("اسکات", None, "")]
-    assert c.execute("select version_num from alembic_version").fetchone()[0] == "j2f7b8c95e02"
+    assert c.execute("select version_num from alembic_version").fetchone()[0] == "m5c0e1f28b35"

@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Plan, Subscription
+from app.services import credit_service
 from app.utils.dates import as_utc, utcnow
 
 PLAN_DAYS = {Plan.MONTHLY: 30, Plan.YEARLY: 365}
@@ -43,6 +44,8 @@ async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan
                        starts_at=start, ends_at=start + timedelta(days=days))
     session.add(sub)
     await session.flush()
+    if plan in (Plan.MONTHLY, Plan.YEARLY):   # تمدید: به مانده‌ی قبلی اضافه می‌شود
+        await credit_service.add(session, coach_id, credit_service.PER_SUBSCRIPTION, "sub", f"sub:{sub.id}")
     return sub
 
 

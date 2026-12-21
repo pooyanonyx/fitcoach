@@ -1,4 +1,4 @@
-"""لینک عمومی و فقط‌خواندنیِ GIF یک حرکت (وب، یا بدون وب‌سرور: دیپ‌لینک تلگرام).
+"""لینک عمومی و فقط‌خواندنیِ GIF یک حرکت (فقط دیپ‌لینک تلگرام؛ برای خروجی TXT).
 
 توکن تصادفی است (۱۲۸ بیت) و هیچ ربطی به شناسه‌ی دیتابیس ندارد. تا وقتی وب‌سرور با موفقیت
 راه نیفتاده باشد ``base_url`` خالی می‌ماند و لینک ``t.me/<bot>?start=g_<token>`` ساخته می‌شود.
@@ -11,13 +11,6 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Exercise
-
-base_url = ""   # فقط app.public_web.start مقدارش را پر می‌کند
-
-
-def enabled() -> bool:
-    return bool(base_url)
-
 
 def shareable(ex: Exercise | None) -> bool:
     """فقط حرکت مرکزی، فعال و دارای GIF."""
@@ -33,8 +26,6 @@ async def link_for(session: AsyncSession, ex: Exercise, bot_username: str = "") 
                               .execution_options(synchronize_session=False))
         await session.commit()   # پیش از ارسال لینک باید ذخیره شده باشد
         await session.refresh(ex, ["public_token"])
-    if base_url:
-        return f"{base_url}/g/{ex.public_token}"
     return f"https://t.me/{bot_username}?start=g_{ex.public_token}"
 
 

@@ -140,23 +140,6 @@ async def show_shared(message: Message, session: AsyncSession, bot: Bot, files: 
         await send_exercise_media(bot, files, message.chat.id, ex)
 
 
-async def share(cb: CallbackQuery, session: AsyncSession, role: Role | None, bot: Bot) -> None:
-    raw = cb.data.split(":")[1]
-    ex = await es.get_central(session, int(raw)) if role and raw.isdigit() else None
-    if ex is None:
-        await cb.answer("این حرکت در دسترس نیست.", show_alert=True)
-        return
-    username = (await bot.me()).username
-    if public_links.shareable(ex):
-        link = await public_links.link_for(session, ex, username)   # عمومی: فقط همین GIF
-    else:
-        link = es.exercise_link(username, ex.id)
-    url = f"https://t.me/share/url?url={quote(link)}&text={quote(ex.name)}"
-    await cb.message.answer(f"لینک «{esc(ex.name)}»:\n{link}", reply_markup=InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="📤 ارسال به مخاطب", url=url)]]))
-    await cb.answer()
-
-
 async def unknown_message(message: Message, role: Role | None, auth: AuthContext) -> None:
     if role is None:
         await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None, auth.is_active))
@@ -172,7 +155,6 @@ async def unknown_callback(callback: CallbackQuery) -> None:
 def build_router() -> Router:
     router = Router(name="common")
     router.message.register(cmd_start, CommandStart())
-    router.callback_query.register(share, F.data.startswith("shr:"))
     router.message.register(go_home, F.text == BACK)
     router.message.register(go_home, Command("cancel"))
     router.callback_query.register(go_home_cb, F.data == "nav:home")

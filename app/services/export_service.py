@@ -5,6 +5,7 @@ import io
 import re
 import html as _html
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 
 import arabic_reshaper
@@ -18,13 +19,13 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Flowable
+from reportlab.platypus import CondPageBreak, Flowable
 from reportlab.platypus import Image as RLImage
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Athlete, Coach, Program
-from app.services import public_links
+from app.services import program_service as ps, public_links
 from app.services.storage import LocalStorage
 from app.utils.dates import fmt_date, utcnow
 from app.utils.text import rest_text, set_rep_text
@@ -44,8 +45,17 @@ class ItemView:
     url: str | None = None      # لینک ویدئو (در خروجی‌ها به‌صورت نشانگر 👁 کلیک‌پذیر)
     thumb: bytes | None = None  # فریم اول GIF
     has_gif: bool = False
-    group: str | None = None    # عنوان روز (فقط برنامه‌های قدیمی)
+    group: str | None = None    # عنوان جلسه (فقط برنامه‌ی چندجلسه‌ای)
+    group_id: int | None = None
+    group_notes: str | None = None
+    number: int = 0             # شماره‌ی حرکت داخل جلسه
+    source: object = None       # ProgramItem اصلی (برای رسانه‌ها)
     gif_link: str | None = None  # لینک GIF: عمومی (وب یا دیپ‌لینک تلگرام)
+
+
+def grouped(items: list[ItemView]) -> list[list[ItemView]]:
+    """حرکات به تفکیک جلسه (برنامه‌ی تک‌جلسه‌ای: یک گروه)."""
+    return [list(rows) for _, rows in groupby(items, key=lambda i: i.group_id)]
 
 
 @dataclass
@@ -80,7 +90,6 @@ async def build_view(session: AsyncSession, storage: LocalStorage, program: Prog
     coach = await session.get(Coach, program.coach_id)
     athlete = await session.get(Athlete, program.athlete_id) if program.athlete_id is not None else None
     cname = coach.display_name or coach.user.full_name or "مربی"
-    day_titles = {d.id: d.title for d in program.days}  # فقط برنامه‌های قدیمی
     # لینک‌ها پیش از حلقه ساخته می‌شوند (فقط برای خروجی متنی که bot_username دارد)
     links: dict[int, str] = {}
     if bot_username:
@@ -88,14 +97,19 @@ async def build_view(session: AsyncSession, storage: LocalStorage, program: Prog
             if public_links.shareable(ex) and ex.id not in links:
                 links[ex.id] = await public_links.link_for(session, ex, bot_username)
     items = []
-    for it in sorted(program.items, key=lambda i: i.position):
+    ordered = [(n, day, i, it) for n, day, rows in ps.sessions(program) for i, it in enumerate(rows, 1)]
+    for n, day, number, it in ordered:
         ex = it.exercise
         items.append(ItemView(
             it.exercise_name, it.sets, it.reps, it.rest_seconds, it.notes,
             url=ex.video_url if ex else None,
             thumb=(_thumb(storage, ex.gif_path) or _thumb(storage, ex.image_path)) if ex else None,
             has_gif=bool(ex and ex.has_gif),
-            group=day_titles.get(it.day_id),
+            group=ps.session_label(n, day) if day else None,
+            group_id=day.id if day else None,
+            group_notes=day.notes if day else None,
+            number=number,
+            source=it,
             # فقط وقتی لینک واقعاً GIF را نشان می‌دهد: حرکت مرکزی، فعال و دارای GIF
             gif_link=links.get(ex.id) if ex else None,
         ))
@@ -207,43 +221,40 @@ def build_pdf(v: ProgramView) -> bytes:
     spec = [(k, h, w / total) for k, h, w in spec][::-1]  # رسم از چپ؛ پس معکوس
     cw = [width * w for *_, w in spec]
 
-    rows, group_rows, last_group = [[P(h, th, cw[i] - 4) for i, (_, h, _) in enumerate(spec)]], [], None
-    for n, it in enumerate(v.items, 1):
-        if it.group and it.group != last_group:
-            rows.append([P(it.group, S("g", 9.5, "Vazir-Bold", color=navy), width - 6)] + [""] * (len(spec) - 1))
-            group_rows.append(len(rows) - 1)
-            last_group = it.group
-        cells = {
-            "n": P(str(n), cell, cw[-1] - 6),
-            "name": P(it.name, cell_r, 0.3 * width),
-            "sr": P(set_rep_text(it.sets, it.reps), cell, 0.14 * width),
-            "rest": P(rest_text(it.rest), cell, 0.12 * width),
-            "notes": P(it.notes or "", cell_r, 0.28 * width),
-        }
-        demo: list = []
-        if it.thumb:
-            demo.append(RLImage(io.BytesIO(it.thumb), width=20 * mm, height=20 * mm, kind="proportional"))
-        if it.url:
-            demo.append(EyeLink(it.url, 0.22 * width - 6))
-        cells["demo"] = demo or ""
-        rows.append([cells[k] for k, _, _ in spec])
+    for group in grouped(v.items):
+        if group[0].group:
+            story += [Spacer(1, 3 * mm), CondPageBreak(35 * mm), P(group[0].group, h2)]
+            if group[0].group_notes:
+                story.append(P(group[0].group_notes, body))
+            story.append(Spacer(1, 1.5 * mm))
+        rows = [[P(h, th, cw[i] - 4) for i, (_, h, _) in enumerate(spec)]]
+        for it in group:
+            cells = {
+                "n": P(str(it.number), cell, cw[-1] - 6),
+                "name": P(it.name, cell_r, 0.3 * width),
+                "sr": P(set_rep_text(it.sets, it.reps), cell, 0.14 * width),
+                "rest": P(rest_text(it.rest), cell, 0.12 * width),
+                "notes": P(it.notes or "", cell_r, 0.28 * width),
+            }
+            demo: list = []
+            if it.thumb:
+                demo.append(RLImage(io.BytesIO(it.thumb), width=20 * mm, height=20 * mm, kind="proportional"))
+            if it.url:
+                demo.append(EyeLink(it.url, 0.22 * width - 6))
+            cells["demo"] = demo or ""
+            rows.append([cells[k] for k, _, _ in spec])
 
-    t = Table(rows, colWidths=cw, repeatRows=1)
-    style = [
-        ("BACKGROUND", (0, 0), (-1, 0), navy),
-        ("LINEBELOW", (0, 0), (-1, -1), 0.4, colors.HexColor("#d5dbdf")),
-        ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#b0b7bd")),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-    ]
-    zebra = [r for r in range(1, len(rows)) if r not in group_rows]
-    for k, r in enumerate(zebra):
-        if k % 2:
-            style.append(("BACKGROUND", (0, r), (-1, r), colors.HexColor("#f2f6f9")))
-    for r in group_rows:
-        style += [("SPAN", (0, r), (-1, r)), ("BACKGROUND", (0, r), (-1, r), colors.HexColor("#e3edf4"))]
-    t.setStyle(TableStyle(style))
-    story.append(t)
+        t = Table(rows, colWidths=cw, repeatRows=1)
+        style = [
+            ("BACKGROUND", (0, 0), (-1, 0), navy),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.4, colors.HexColor("#d5dbdf")),
+            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#b0b7bd")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]
+        style += [("BACKGROUND", (0, r), (-1, r), colors.HexColor("#f2f6f9")) for r in range(2, len(rows), 2)]
+        t.setStyle(TableStyle(style))
+        story.append(t)
 
     def footer(canvas, _doc):
         canvas.saveState()
@@ -282,19 +293,38 @@ def build_xlsx(v: ProgramView) -> bytes:
     ws.append([])
 
     heads = ["#", "حرکت", "ست", "تکرار", "استراحت (ثانیه)", "توضیحات", "آموزش"]
-    ws.append(heads)
-    hrow = ws.max_row
-    for c in ws[hrow]:
-        c.fill, c.font, c.alignment = head_fill, head_font, center
-    last_group, n = None, 0
+
+    def header_row() -> int:
+        ws.append(heads)
+        for c in ws[ws.max_row][:len(heads)]:
+            c.fill, c.font, c.alignment = head_fill, head_font, center
+        return ws.max_row
+
+    hrow = 0
+    multi = any(i.group for i in v.items)
+    if not multi:
+        hrow = header_row()
+    last_group = None
     for it in v.items:
-        if it.group and it.group != last_group:
+        if it.group and it.group_id != last_group:   # هر جلسه: عنوان، راهنما و سرستون خودش
+            last_group = it.group_id
+            if ws.max_row and ws.cell(row=ws.max_row, column=1).value is not None:
+                ws.append([None])
             ws.append([it.group])
-            ws.cell(row=ws.max_row, column=1).font = Font(bold=True, color="1B4F72")
-            last_group = it.group
-        n += 1
+            r = ws.max_row
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=len(heads))
+            ws.cell(row=r, column=1).font = Font(bold=True, size=13, color="1B4F72")
+            ws.cell(row=r, column=1).fill = PatternFill("solid", fgColor="E3EDF4")
+            ws.cell(row=r, column=1).alignment = right
+            if it.group_notes:
+                ws.append([it.group_notes])
+                r = ws.max_row
+                ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=len(heads))
+                ws.cell(row=r, column=1).alignment = right
+                ws.row_dimensions[r].height = 18 * (1 + len(it.group_notes) // 90 + it.group_notes.count("\n"))
+            header_row()
         # sets/reps/rest فقط در صورت وجود پر می‌شوند؛ خالی = سلول خالی (قابل ویرایش)
-        ws.append([n, it.name, it.sets, it.reps, it.rest, it.notes or "", ""])
+        ws.append([it.number, it.name, it.sets, it.reps, it.rest, it.notes or "", ""])
         r = ws.max_row
         for col in (1, 3, 4, 5):
             ws.cell(row=r, column=col).alignment = center
@@ -313,7 +343,8 @@ def build_xlsx(v: ProgramView) -> bytes:
             ws.row_dimensions[r].height = 50
     for col, w in zip("ABCDEFGH", (5, 30, 8, 12, 16, 40, 20, 12)):
         ws.column_dimensions[col].width = w
-    ws.freeze_panes = ws.cell(row=hrow + 1, column=1)
+    if hrow:
+        ws.freeze_panes = ws.cell(row=hrow + 1, column=1)
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -395,11 +426,12 @@ def _item(n: int, it: ItemView) -> list[Line]:
 def build_messages(v: ProgramView, limit: int = MESSAGE_LIMIT) -> list[str]:
     """پیام(های) HTML. هر حرکت تا حد امکان کامل در یک پیام می‌ماند؛ هر خط تگ‌های خودش را می‌بندد."""
     blocks, last_group = [(_header(v), 0)], None
-    for n, it in enumerate(v.items, 1):
-        lines = _item(n, it)
-        if it.group and it.group != last_group:
-            lines = [(f"▪️ {it.group}", True)] + lines
-            last_group = it.group
+    for it in v.items:
+        lines = _item(it.number, it)
+        if it.group and it.group_id != last_group:
+            notes = [(x, False) for x in (it.group_notes or "").splitlines()]
+            lines = [(f"▪️ {it.group}", True)] + notes + lines
+            last_group = it.group_id
         blocks.append((lines, 1))
 
     messages: list[str] = []

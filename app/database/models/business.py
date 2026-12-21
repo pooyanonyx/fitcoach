@@ -106,6 +106,18 @@ class TicketMessage(Base):
     created_at: Mapped[datetime] = _ts()
 
 
+class CreditEntry(Base):
+    __tablename__ = "credit_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), index=True)
+    amount: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(8))  # sub | admin | plan
+    ref: Mapped[str | None] = mapped_column(String(60), unique=True)
+    actor_user_id: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _ts()
+
+
 class Subscription(Base):
     """هر ردیف یک بازه‌ی اعتبار است. تمدید = ردیف جدید که بعد از پایان قبلی شروع می‌شود."""
 
@@ -220,6 +232,8 @@ class Program(Base):
         _enum(ProgramStatus), default=ProgramStatus.DRAFT, index=True
     )
     created_at: Mapped[datetime] = _ts()
+    share_token: Mapped[str | None] = mapped_column(String(32), unique=True)
+    share_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # زمان «تأیید و ذخیره»؛ خالی = هنوز در مرحله‌ی ساخت (پیش‌نویس تأییدنشده)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -236,7 +250,10 @@ class Program(Base):
 
 
 class ProgramDay(Base):
-    """قدیمی: روز برنامه. دیگر ساخته نمی‌شود؛ برای حفظ تاریخچه‌ی برنامه‌ها و گزارش‌های تمرین نگه داشته شده."""
+    """یک «جلسه‌ی تمرین» مستقل از برنامه (بدون تاریخ یا روز اجباری). برنامه‌ی تک‌جلسه‌ای هیچ ردیفی ندارد.
+
+    نام جدول از نسخه‌های قبلی («روز») مانده تا داده‌ها و گزارش‌های تمرین دست نخورند. title خالی = «جلسه N».
+    """
 
     __tablename__ = "program_days"
 
@@ -244,6 +261,7 @@ class ProgramDay(Base):
     program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"), index=True)
     position: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(80))
+    notes: Mapped[str | None] = mapped_column(Text)  # راهنمای اجرای این جلسه
 
 
 class ProgramItem(Base):
