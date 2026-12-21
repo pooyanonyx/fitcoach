@@ -499,6 +499,11 @@ async def delete_exercise(session: AsyncSession, storage: LocalStorage, ctx: Aut
     return "deleted"
 
 
+def exercise_link(bot_username: str, exercise_id: int) -> str:
+    """تنها سازنده‌ی لینک مستقیم حرکت (اشتراک‌گذاری و خروجی متنی)."""
+    return f"https://t.me/{bot_username}?start=ex_{exercise_id}"
+
+
 def media_badges(ex: Exercise) -> str:
     """نشانگر کوتاه رسانه‌ها برای دکمه‌ها: 🎞 GIF، 🖼 تصویر، 🎬 MP4، 👁 لینک."""
     return "".join(KIND_ICON[k] for k in KINDS if has_kind(ex, k))

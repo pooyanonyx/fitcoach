@@ -22,7 +22,7 @@ from app.utils.text import esc
 
 HELP = ("<b>راهنما</b>\n«برنامه تمرینی من»: حرکات برنامه و آموزش تصویری (GIF و لینک ویدئو).\n"
         "بعد از هر جلسه «تمرین انجام شد» را بزنید تا مربی‌تان پیشرفت را ببیند.\n«روزهای تمرین»: سابقه‌ی تمرین‌های شما.\n"
-        "از دکمه‌های PDF، Excel و TXT می‌توانید فایل برنامه را بگیرید.")
+        "با دکمه‌های PDF و Excel فایل برنامه، و با TXT متن آن همراه لینک GIF هر حرکت را می‌گیرید.")
 PER = 8
 
 
@@ -127,7 +127,7 @@ async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, fi
     if p is None:
         await cb.answer("پیدا نشد.", show_alert=True)
         return
-    await cb.answer("در حال ساخت فایل…")
+    await cb.answer("در حال آماده‌سازی…")
     await exports.deliver(cb.message, session, files, p, cb.data.split(":")[1])
 
 

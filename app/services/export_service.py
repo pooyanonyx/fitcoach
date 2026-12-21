@@ -24,6 +24,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Athlete, Coach, Program
+from app.services.exercise_service import exercise_link
 from app.services.storage import LocalStorage
 from app.utils.dates import fmt_date, utcnow
 from app.utils.text import rest_text, set_rep_text
@@ -44,6 +45,7 @@ class ItemView:
     thumb: bytes | None = None  # فریم اول GIF
     has_gif: bool = False
     group: str | None = None    # عنوان روز (فقط برنامه‌های قدیمی)
+    gif_link: str | None = None  # لینک مستقیم حرکت در ربات
 
 
 @dataclass
@@ -73,7 +75,8 @@ def _thumb(storage: LocalStorage, path: str | None) -> bytes | None:
         return None
 
 
-async def build_view(session: AsyncSession, storage: LocalStorage, program: Program) -> ProgramView:
+async def build_view(session: AsyncSession, storage: LocalStorage, program: Program,
+                     bot_username: str | None = None) -> ProgramView:
     coach = await session.get(Coach, program.coach_id)
     athlete = await session.get(Athlete, program.athlete_id) if program.athlete_id is not None else None
     cname = coach.display_name or coach.user.full_name or "مربی"
@@ -87,6 +90,9 @@ async def build_view(session: AsyncSession, storage: LocalStorage, program: Prog
             thumb=(_thumb(storage, ex.gif_path) or _thumb(storage, ex.image_path)) if ex else None,
             has_gif=bool(ex and ex.has_gif),
             group=day_titles.get(it.day_id),
+            # فقط وقتی لینک واقعاً GIF را نشان می‌دهد: حرکت مرکزی، فعال و دارای GIF
+            gif_link=exercise_link(bot_username, ex.id)
+            if bot_username and ex and ex.coach_id is None and not ex.is_archived and ex.has_gif else None,
         ))
     return ProgramView(program.title, cname, (athlete.user.full_name or "ورزشکار") if athlete else None,
                        fmt_date(program.published_at or program.created_at), program.notes, items)
@@ -308,41 +314,111 @@ def build_xlsx(v: ProgramView) -> bytes:
     return out.getvalue()
 
 
-# ---------------- TXT / پیام متنی ----------------
-def _lines(v: ProgramView, *, html_mode: bool) -> list[str]:
-    e = (lambda t: _html.escape(str(t), quote=False)) if html_mode else str
-    b = (lambda t: f"<b>{t}</b>") if html_mode else (lambda t: t)
-    out = [b(f"📋 {e(v.title)}")]
-    if v.notes:
-        out.append(e(v.notes))
-    meta = f"👤 مربی: {e(v.coach_name)}" + (f"  |  ورزشکار: {e(v.athlete_name)}" if v.athlete_name else "")
-    out += [meta, f"📅 {e(v.date)}", "━━━━━━━━━━━━━━"]
-    last_group, n = None, 0
-    for it in v.items:
-        if it.group and it.group != last_group:
-            out += ["", b(f"▪️ {e(it.group)}")]
-            last_group = it.group
-        n += 1
-        out += ["", b(f"{n}. {e(it.name)}")]
-        sr, rest = set_rep_text(it.sets, it.reps), rest_text(it.rest)
-        if sr or rest:
-            out.append("   " + "  |  ".join(x for x in (f"🔁 {e(sr)}" if sr else "", f"⏱ استراحت {e(rest)}" if rest else "") if x))
-        if it.notes:
-            out.append(f"   📝 {e(it.notes)}")
-        if it.url:
-            out.append(f'   <a href="{_html.escape(it.url)}">👁 مشاهده ویدئو</a>' if html_mode else f"   👁 مشاهده ویدئو: {it.url}")
+# ---------------- TXT: پیام(های) تلگرام ----------------
+MAX_ITEMS_PER_MESSAGE = 30   # تلگرام حداکثر ۱۰۰ قالب/لینک در هر پیام را اعمال می‌کند
+_FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+Line = tuple[str, bool]      # (متن خام، پررنگ)
+
+
+def _fa(value) -> str:
+    return str(value).translate(_FA_DIGITS)
+
+
+def _size(text: str) -> int:
+    """طول به واحد UTF-16 (همان معیار تلگرام)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _render(line: Line) -> str:
+    text, bold = line
+    escaped = _html.escape(text, quote=False)
+    return f"<b>{escaped}</b>" if bold and text else escaped
+
+
+def _split_line(line: Line, limit: int) -> list[Line]:
+    """خطِ بسیار بلند را پیش از escape می‌شکند تا هیچ تگ یا &amp; نصفه نشود."""
+    text, bold = line
+    out: list[Line] = []
+    while _size(_render((text, bold))) > limit:
+        lo, hi = 1, min(len(text), limit)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            lo, hi = (mid, hi) if _size(_render((text[:mid], bold))) <= limit else (lo, mid - 1)
+        cut = max(text.rfind(" ", 0, lo), text.rfind("\n", 0, lo))
+        cut = cut if cut > lo // 2 else lo
+        out.append((text[:cut].rstrip(), bold))
+        text = text[cut:].lstrip()
+    out.append((text, bold))
     return out
 
 
-def build_text(v: ProgramView) -> str:
-    """نسخه‌ی TXT ساده (لینک‌ها به‌صورت آدرس کامل تا هنگام کپی/ارسال کلیک‌پذیر بمانند)."""
-    return "\n".join(_lines(v, html_mode=False)) + "\n"
+def _header(v: ProgramView) -> list[Line]:
+    lines: list[Line] = [(f"📋 {v.title}", True)]
+    if v.notes:
+        lines += [(x, False) for x in v.notes.splitlines()]
+    lines.append((f"👤 مربی: {v.coach_name}", False))
+    if v.athlete_name:
+        lines.append((f"ورزشکار: {v.athlete_name}", False))
+    lines.append((f"📅 {_fa(v.date)}", False))
+    return lines
 
 
-def build_message(v: ProgramView) -> str | None:
-    """نسخه‌ی پیام تلگرام (HTML، لینک‌ها کلیک‌پذیر). اگر در سقف پیام نگنجد None → فایل TXT ارسال شود."""
-    text = "\n".join(_lines(v, html_mode=True))
-    return text if len(text) <= MESSAGE_LIMIT else None
+def _item(n: int, it: ItemView) -> list[Line]:
+    lines: list[Line] = [(f"{_fa(n)}. {it.name}", True)]
+    sr = []
+    if it.sets:
+        sr.append(f"ست: {_fa(it.sets)}")
+    if it.reps:
+        sr.append(f"تکرار: {_fa(it.reps)}")
+    if sr:
+        lines.append((" | ".join(sr), False))
+    if it.rest:
+        lines.append((f"استراحت: {_fa(it.rest)} ثانیه", False))
+    if it.notes:
+        first, *more = it.notes.splitlines() or [""]
+        lines += [(f"توضیحات: {first}", False)] + [(x, False) for x in more]
+    if it.gif_link:
+        lines.append((f"مشاهده GIF: {it.gif_link}", False))
+    else:
+        lines.append(("مشاهده GIF: در دسترس نیست", False))
+    if it.url:
+        lines.append((f"مشاهده ویدئو: {it.url}", False))
+    return lines
+
+
+def build_messages(v: ProgramView, limit: int = MESSAGE_LIMIT) -> list[str]:
+    """پیام(های) HTML. هر حرکت تا حد امکان کامل در یک پیام می‌ماند؛ هر خط تگ‌های خودش را می‌بندد."""
+    blocks, last_group = [(_header(v), 0)], None
+    for n, it in enumerate(v.items, 1):
+        lines = _item(n, it)
+        if it.group and it.group != last_group:
+            lines = [(f"▪️ {it.group}", True)] + lines
+            last_group = it.group
+        blocks.append((lines, 1))
+
+    messages: list[str] = []
+    current, items = "", 0
+    for lines, count in blocks:
+        parts = [_render(p) for line in lines for p in _split_line(line, limit)]
+        block = "\n".join(parts)
+        joined = f"{current}\n\n{block}" if current else block
+        if current and (_size(joined) > limit or items + count > MAX_ITEMS_PER_MESSAGE):
+            messages.append(current)
+            current, items, joined = "", 0, block
+        if _size(joined) <= limit:
+            current, items = joined, items + count
+            continue
+        for part in parts:          # حرکتی که خودش از یک پیام بزرگ‌تر است
+            joined = f"{current}\n{part}" if current else part
+            if _size(joined) > limit:
+                messages.append(current)
+                joined = part
+            current = joined
+        items = count
+    if current:
+        messages.append(current)
+    return messages
 
 
 def safe_filename(title: str, ext: str) -> str:

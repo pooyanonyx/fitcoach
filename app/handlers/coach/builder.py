@@ -501,7 +501,7 @@ async def confirm(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, s
 
 
 async def _export_screen(target, session, p: Program):
-    rows = exports.export_rows("exp", p.id, with_message=False)
+    rows = exports.export_rows("exp", p.id)
     if p.athlete_id is not None and p.status == ProgramStatus.DRAFT:
         rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{p.id}")])
     rows.append([btn("⏭ فعلاً خروجی نمی‌خواهم", f"bld:o:{p.id}:0")])
@@ -722,7 +722,7 @@ async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, fi
     if p is None or not p.items:
         await cb.answer("برنامه پیدا نشد یا حرکتی ندارد.", show_alert=True)
         return
-    await cb.answer("در حال ساخت فایل…")
+    await cb.answer("در حال آماده‌سازی…")
     await exports.deliver(cb.message, session, files, p, kind)
 
 

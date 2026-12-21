@@ -110,7 +110,7 @@ async def share(cb: CallbackQuery, session: AsyncSession, role: Role | None, bot
     if ex is None:
         await cb.answer("این حرکت در دسترس نیست.", show_alert=True)
         return
-    link = f"https://t.me/{(await bot.me()).username}?start=ex_{ex.id}"
+    link = es.exercise_link((await bot.me()).username, ex.id)
     url = f"https://t.me/share/url?url={quote(link)}&text={quote(ex.name)}"
     await cb.message.answer(f"لینک «{esc(ex.name)}»:\n{link}", reply_markup=InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text="📤 ارسال به مخاطب", url=url)]]))

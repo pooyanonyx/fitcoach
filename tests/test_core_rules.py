@@ -137,9 +137,8 @@ async def test_flat_program_details_are_optional_and_free_text_is_exact(session,
     assert not ps.is_building(p) and p.confirmed_at is not None
     view = await exp.build_view(session, LocalStorage(tmp_path), p)
     assert exp.build_pdf(view).startswith(b"%PDF") and exp.build_xlsx(view)[:2] == b"PK"
-    txt = exp.build_text(view)
+    txt = "\n".join(exp.build_messages(view))
     assert "عجیب‌وغریب" in txt and "None" not in txt and "🔁" not in txt and "⏱" not in txt  # فیلد خالی = بدون جایگزین ساختگی
-    assert exp.build_message(view) is not None
 
 
 async def test_standalone_cannot_publish_and_athlete_linked_can(session):
