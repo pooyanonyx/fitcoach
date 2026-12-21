@@ -31,7 +31,10 @@ class LocalStorage:
 
     def write(self, rel: str, data: bytes) -> None:
         self.resolve(rel).parent.mkdir(parents=True, exist_ok=True)
-        self.resolve(rel).write_bytes(data)
+        target = self.resolve(rel)
+        tmp = target.with_name(target.name + ".part")   # نوشتن اتمیک: فایل نیمه‌کاره هرگز با نام نهایی نمی‌ماند
+        tmp.write_bytes(data)
+        tmp.replace(target)
 
     def delete(self, rel: str | None) -> None:
         if rel:

@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.database.models import Exercise
-from app.services import exercise_service as es
+from app.services import exercise_service as es, gif
 from app.services.storage import LocalStorage
 
 log = logging.getLogger(__name__)
@@ -42,13 +42,19 @@ MAX_GIF_BYTES = 8 * 1024 * 1024
 GROUP_MAP = {
     "pectorals": "سینه", "serratus anterior": "سینه",
     "lats": "پشت", "upper back": "پشت", "spine": "پشت",
-    "delts": "شانه", "traps": "شانه", "levator scapulae": "شانه",
+    "delts": "سرشانه", "traps": "سرشانه", "levator scapulae": "سرشانه",
     "biceps": "جلو بازو", "triceps": "پشت بازو", "forearms": "ساعد",
     "quads": "پا", "hamstrings": "پا", "adductors": "پا",
-    "glutes": "باسن", "abductors": "باسن",
-    "abs": "شکم", "calves": "ساق", "cardiovascular system": "کاردیو",
+    "glutes": "پا", "abductors": "پا",
+    "abs": "شکم", "calves": "پا", "cardiovascular system": "کاردیو",
 }
-DEFAULT_GROUP = "کل بدن"
+DEFAULT_GROUP = "حرکات ترکیبی"
+LOCAL_SOURCE = "fc"   # حرکت‌های منتخبی که معادلی در upstream ندارند (بدون GIF پیش‌فرض)
+
+
+def load_curated(directory: Path = DATA_DIR) -> list[dict]:
+    """فهرست منتخبِ پیش‌فرض: نام فارسی، گروه و مترادف‌ها. بقیه‌ی حرکات upstream در «بانک کامل» ادمین می‌مانند."""
+    return json.loads((directory / "curated.json").read_text("utf-8"))
 
 # حرکت‌های پایه‌ی فارسیِ قبلی ↔ معادلِ دقیق در upstream (نامِ تمیزشده). فقط تطبیق‌های مطمئن؛ مابقی دست‌نخورده می‌مانند.
 # حرکتِ موجود حفظ می‌شود (شناسه و ارجاع برنامه‌ها ثابت) و GIF/تجهیزات/آموزش به همان ردیف اضافه می‌شود.
@@ -66,7 +72,7 @@ SEED_MATCH = {
     "دیپ": "triceps dip", "پشت بازو بالای سر": "cable overhead triceps extension (rope attachment)",
     "اسکات": "barbell full squat", "پرس پا": "sled 45° leg press", "لانج": "dumbbell lunge",
     "اسکات بلغاری": "dumbbell single leg split squat", "ددلیفت رومانیایی": "barbell romanian deadlift",
-    "بالا آوردن پا": "lying leg raise flat bench", "ساق پا ایستاده": "lever standing calf raise",
+    "کرانچ": "crunch floor", "بالا آوردن پا": "lying leg raise flat bench", "ساق پا ایستاده": "lever standing calf raise",
     "ساق پا نشسته": "dumbbell seated calf raise",
 }
 
@@ -119,11 +125,11 @@ def display_name(rec: dict, fa_by_id: dict[str, str]) -> str:
 def _fa_overlay(records: list[dict]) -> dict[str, str]:
     """id upstream → نام فارسی، برای حرکت‌های پایه‌ی موجود."""
     by_clean = {clean_name(r["name"]).lower(): r["id"] for r in records}
-    out = {}
+    out = {c["id"]: c["name"] for c in load_curated() if "id" in c}
     for fa, en in SEED_MATCH.items():
         rid = by_clean.get(en.lower())
         if rid:
-            out[rid] = fa
+            out.setdefault(rid, fa)
     return out
 
 
@@ -159,6 +165,9 @@ async def sync_default_library(session: AsyncSession, records: list[dict] | None
         records, manifest = load_snapshot()
     rep = SyncReport(total=len(records))
     fa_by_id = _fa_overlay(records)
+    curated = load_curated()
+    group_by_id = {c["id"]: c["group"] for c in curated if "id" in c}
+    await es.normalize_groups(session)
     central = (await session.execute(select(Exercise).where(Exercise.coach_id.is_(None)))).scalars().all()
     by_source = {e.source_id: e for e in central if e.source == SOURCE}
     unmanaged = {e.name.lower(): e for e in central if e.source is None}   # شامل غیرفعال‌ها
@@ -169,6 +178,7 @@ async def sync_default_library(session: AsyncSession, records: list[dict] | None
         rid = str(rec["id"])
         seen.add(rid)
         want = _fields(rec, manifest, fa_by_id)
+        want["muscle_group"] = group_by_id.get(rid, want["muscle_group"])
         ex = by_source.get(rid)
         if ex is None:
             ex = unmanaged.get(want["name"].lower()) or unmanaged.get(want["name_en"].lower())
@@ -190,7 +200,61 @@ async def sync_default_library(session: AsyncSession, records: list[dict] | None
         rep.unchanged += not changed
     rep.orphaned = sum(1 for sid in by_source if sid not in seen)
     await session.flush()
+    await _apply_curation(session, curated)
+    await es.localize_program_names(session)
     return rep
+
+
+def _has_admin_content(ex: Exercise) -> bool:
+    return bool(ex.customized_fields & {"name", "group", "gif", "equipment", "instructions"} or ex.video_url
+                or ex.video_path or ex.video_file_id or ex.image_path or ex.image_file_id or ex.gif_file_id)
+
+
+def _hide(ex: Exercise) -> None:
+    ex.is_archived = True
+    ex.mark_customized("catalog")
+
+
+async def _apply_curation(session: AsyncSession, curated: list[dict]) -> None:
+    """فقط منتخب‌ها فعال‌اند. تصمیم ادمین (فعال/غیرفعال‌سازی، ویرایش، رسانه) همیشه مقدم است؛ هیچ ردیفی حذف نمی‌شود."""
+    central = (await session.execute(select(Exercise).where(Exercise.coach_id.is_(None)))).scalars().all()
+    by_name = {e.name.lower(): e for e in central}
+    by_key = {e.source_id: e for e in central if e.source == LOCAL_SOURCE}
+    for c in curated:
+        if "key" not in c:
+            continue
+        if c["key"] not in by_key:
+            ex = by_name.get(c["name"].lower())
+            if ex is None:
+                ex = Exercise(coach_id=None, name=c["name"], muscle_group=c["group"], customized="")
+                session.add(ex)
+                by_name[ex.name.lower()] = ex
+            if ex.source is None:
+                ex.source, ex.source_id = LOCAL_SOURCE, c["key"]
+
+    wanted = {c["id"]: c for c in curated if "id" in c}
+    for ex in central:
+        if ex.source != SOURCE:
+            continue
+        flags = ex.customized_fields
+        c = wanted.get(ex.source_id)
+        if c is None:
+            if not ex.is_archived and "active" not in flags and not _has_admin_content(ex):
+                _hide(ex)
+            continue
+        holder = by_name.get(c["name"].lower())
+        if holder is not None and holder is not ex and holder.source is None and not _has_admin_content(ex):
+            # حرکت دستیِ هم‌نام از قبل هست: رسانه‌ی پیش‌فرض را به آن می‌دهیم و ردیف تکراری پنهان می‌شود
+            if not holder.has_gif and "gif" not in holder.customized_fields:
+                holder.gif_source_url = ex.gif_source_url
+                holder.equipment = holder.equipment or ex.equipment
+            if not ex.is_archived:
+                ex.name = f"{c['name']} (کتابخانه)"
+                _hide(ex)
+        elif "catalog" in flags:        # در نسخه‌ی جدیدِ فهرست منتخب اضافه شده
+            ex.is_archived = False
+            ex.unmark_customized("catalog")
+    await session.flush()
 
 
 def _adopt(ex: Exercise, rid: str, want: dict) -> None:
@@ -239,6 +303,30 @@ def _update(ex: Exercise, want: dict, taken: set[str]) -> tuple[bool, int]:
 
 
 # ---------------- ذخیره‌ی محلی GIFها ----------------
+async def repair_local_gifs(session: AsyncSession, storage: LocalStorage) -> tuple[int, int]:
+    """GIFهای محلیِ ناقص (اثر دانلودِ بریده‌ی نسخه‌های قبلی) را پیدا می‌کند.
+
+    GIF پیش‌فرض (دارای آدرس) پاک و دوباره دانلود می‌شود؛ فایلِ آپلودیِ ادمین هرگز پاک نمی‌شود، فقط گزارش می‌شود.
+    خروجی: (ترمیم‌شده، خرابِ آپلود ادمین).
+    """
+    rows = (await session.execute(select(Exercise).where(Exercise.gif_path.is_not(None)))).scalars().all()
+    fixed = broken = 0
+    for ex in rows:
+        if not ex.gif_path.lower().endswith(".gif"):
+            continue
+        if storage.exists(ex.gif_path) and gif.inspect(storage.read(ex.gif_path)):
+            continue
+        if ex.gif_source_url:
+            storage.delete(ex.gif_path)
+            ex.gif_path, ex.gif_size = None, 0
+            fixed += 1
+        else:
+            broken += 1
+            log.warning("GIF آپلودشده‌ی ادمین ناقص است و باید دوباره بارگذاری شود | ex=%s", ex.id)
+    await session.flush()
+    return fixed, broken
+
+
 Fetch = Callable[[str], Awaitable[bytes]]
 
 
@@ -248,10 +336,13 @@ async def http_fetch(url: str) -> bytes:
         async with http.get(url) as resp:
             if resp.status != 200:
                 raise LibraryError(f"HTTP {resp.status}")
-            data = await resp.content.read(MAX_GIF_BYTES + 1)
-    if len(data) > MAX_GIF_BYTES:
-        raise LibraryError("GIF خیلی بزرگ است")
-    return data
+            # content.read(n) فقط بخشِ رسیده تا آن لحظه را برمی‌گرداند؛ باید تا EOF تکه‌تکه خواند.
+            data = bytearray()
+            async for chunk in resp.content.iter_chunked(64 * 1024):
+                data += chunk
+                if len(data) > MAX_GIF_BYTES:
+                    raise LibraryError("GIF خیلی بزرگ است")
+    return bytes(data)
 
 
 async def mirror_batch(session: AsyncSession, storage: LocalStorage, fetch: Fetch = http_fetch, *,
@@ -279,9 +370,9 @@ async def mirror_batch(session: AsyncSession, storage: LocalStorage, fetch: Fetc
     for ex, url, raw, err in await asyncio.gather(*(one(e) for e in rows)):
         if skip_ids is not None:
             skip_ids.add(ex.id)
-        if raw is None or es.detect_file_type(raw) != "gif":
+        if raw is None or gif.inspect(raw) is None:
             bad += 1
-            log.warning("ذخیره‌ی GIF ناموفق | ex=%s | %s", ex.id, err or "فرمت نامعتبر")
+            log.warning("ذخیره‌ی GIF ناموفق | ex=%s | %s", ex.id, err or "فایل GIF ناقص یا نامعتبر")
             continue
         await session.refresh(ex)
         if ex.gif_source_url != url or ex.gif_path or ex.gif_file_id:   # ادمین در این فاصله GIF را عوض/حذف کرده

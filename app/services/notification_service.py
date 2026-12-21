@@ -4,9 +4,10 @@ import logging
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from app.database.models import Exercise
+from app.services import gif
 from app.services.storage import LocalStorage
 from app.utils.text import esc
 
@@ -39,11 +40,17 @@ async def send_exercise_media(bot: Bot, storage: LocalStorage, chat_id: int, ex:
 
     async def _send(send, arg, file_id, path, text, mk, fallback=None, url=None) -> bool:
         # ترتیب: file_id تلگرام (سریع) → فایل محلی → آدرس (مثلاً GIF پیش‌فرضِ هنوز ذخیره‌نشده؛ تلگرام خودش می‌گیرد)
-        sources = ([file_id] if file_id else []) + ([FSInputFile(storage.resolve(path))] if storage.exists(path) else []) \
+        usable = storage.exists(path)
+        if usable and path.lower().endswith(".gif") and gif.inspect(storage.read(path)) is None:
+            usable = False     # فایل بریده/خراب هرگز فرستاده نمی‌شود
+            log.warning("GIF محلی ناقص است | ex=%s", ex.id)
+        sources = ([file_id] if file_id else []) + ([FSInputFile(storage.resolve(path))] if usable else []) \
             + ([url] if url else [])
         for src in sources:
             try:
-                await send(chat_id, **{arg: src}, caption=text, reply_markup=mk)
+                sent = await send(chat_id, **{arg: src}, caption=text, reply_markup=mk)
+                if arg == "animation" and isinstance(sent, Message) and sent.animation is None:
+                    log.warning("تلگرام GIF را به‌صورت انیمیشن نپذیرفت | ex=%s", ex.id)
                 return True
             except TelegramAPIError as exc:
                 log.warning("ارسال رسانه ناموفق | ex=%s | %s", ex.id, exc)
@@ -56,6 +63,7 @@ async def send_exercise_media(bot: Bot, storage: LocalStorage, chat_id: int, ex:
         return False
 
     shown = 0
+    gif_failed = False
 
     def next_caption(label: str) -> str:
         return cap if shown == 0 else f"{esc(ex.name)} · {label}"
@@ -64,8 +72,10 @@ async def send_exercise_media(bot: Bot, storage: LocalStorage, chat_id: int, ex:
         return markup if shown == 0 else None
 
     if ex.has_gif and want("gif"):
-        shown += await _send(bot.send_animation, "animation", ex.gif_file_id, ex.gif_path,
-                             next_caption("🎞 GIF"), next_markup(), url=ex.gif_source_url)
+        sent_gif = await _send(bot.send_animation, "animation", ex.gif_file_id, ex.gif_path,
+                               next_caption("🎞 GIF"), next_markup(), url=ex.gif_source_url)
+        shown += sent_gif
+        gif_failed = not sent_gif
     if ex.has_image and want("image"):
         shown += await _send(bot.send_photo, "photo", ex.image_file_id, ex.image_path,
                              next_caption("🖼 تصویر"), next_markup(), fallback=bot.send_document)
@@ -73,6 +83,8 @@ async def send_exercise_media(bot: Bot, storage: LocalStorage, chat_id: int, ex:
         shown += await _send(bot.send_video, "video", ex.video_file_id, ex.video_path,
                              next_caption("🎬 ویدیو"), next_markup())
     if shown:
+        if gif_failed:
+            await bot.send_message(chat_id, f"⚠️ GIF حرکت «{esc(ex.name)}» ارسال نشد؛ کمی بعد دوباره امتحان کنید.")
         return True
     if markup is not None:  # فقط لینک (یا فایل‌ها در دسترس نیستند)
         await bot.send_message(chat_id, cap, reply_markup=markup)

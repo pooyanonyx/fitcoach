@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Exercise, ProgramItem, Role
@@ -10,18 +10,18 @@ from app.security.audit import record_audit
 from app.security.authorization import AuthContext, require_role
 from app.services.storage import LocalStorage
 
-MUSCLE_GROUPS = ["سینه", "پشت", "شانه", "جلو بازو", "پشت بازو", "پا", "باسن", "شکم", "ساق", "کل بدن", "کاردیو", "ساعد"]  # فقط به انتها اضافه شود: ایندکس‌ها در callbackها ثابت می‌مانند
+MUSCLE_GROUPS = ["سینه", "پشت", "سرشانه", "جلو بازو", "پشت بازو", "پا", "شکم", "ساعد", "حرکات ترکیبی", "کاردیو"]
+_OLD_GROUPS = {"شانه": "سرشانه", "باسن": "پا", "ساق": "پا", "کل بدن": "حرکات ترکیبی"}
 
 _SEED = {
     "سینه": ["پرس سینه هالتر", "پرس سینه دمبل", "پرس سینه بالا شیب‌دار", "فلای دمبل", "شنا سوئدی", "پارالل"],
     "پشت": ["بارفیکس", "لت پول‌داون", "زیربغل سیم‌کش", "زیربغل هالتر", "ددلیفت", "تی‌بار"],
-    "شانه": ["پرس سرشانه دمبل", "نشر از جانب", "نشر از جلو", "نشر خم", "شراگ"],
+    "سرشانه": ["پرس سرشانه دمبل", "نشر از جانب", "نشر از جلو", "نشر خم", "شراگ"],
     "جلو بازو": ["جلو بازو هالتر", "جلو بازو دمبل", "جلو بازو چکشی", "جلو بازو لارنس"],
     "پشت بازو": ["پشت بازو سیم‌کش", "پشت بازو دمبل خوابیده", "دیپ", "پشت بازو بالای سر"],
-    "پا": ["اسکات", "پرس پا", "جلو پا", "پشت پا", "لانج", "اسکات بلغاری"],
-    "باسن": ["هیپ تراست", "کیک‌بک", "ددلیفت رومانیایی"],
-    "شکم": ["کرانچ", "پلانک", "بالا آوردن پا", "دراگون فلگ"],
-    "ساق": ["ساق پا ایستاده", "ساق پا نشسته"],
+    "پا": ["اسکات", "پرس پا", "جلو پا", "پشت پا", "لانج", "اسکات بلغاری", "هیپ تراست", "کیک‌بک",
+           "ددلیفت رومانیایی", "ساق پا ایستاده", "ساق پا نشسته"],
+    "شکم": ["کرانچ", "پلانک", "بالا آوردن پا"],
     "کاردیو": ["دویدن روی تردمیل", "دوچرخه ثابت", "طناب‌زدن"],
 }
 
@@ -123,6 +123,72 @@ def _central():
     return Exercise.coach_id.is_(None), Exercise.is_archived.is_(False)
 
 
+_PERSIAN = re.compile(r"[\u0600-\u06FF]")
+_FOLD = str.maketrans({"ي": "ی", "ك": "ک", "ى": "ی", "أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ۀ": "ه",
+                       "\u200c": " ", "ـ": None})
+
+
+def is_persian(text: str | None) -> bool:
+    return bool(_PERSIAN.search(text or ""))
+
+
+def fold(text: str) -> str:
+    """یکسان‌سازی برای جستجو: ی/ک عربی، آ، نیم‌فاصله، اِعراب و حروف بزرگ."""
+    text = re.sub(r"[\u064B-\u065F]", "", (text or "").translate(_FOLD))
+    return " ".join(text.lower().split())
+
+
+_aliases_cache: dict[str, str] | None = None
+
+
+def _aliases(ex_source_id: str | None) -> str:
+    global _aliases_cache
+    if _aliases_cache is None:
+        from app.services.library_service import load_curated
+        _aliases_cache = {c.get("id") or c.get("key"): c["aliases"] for c in load_curated()}
+    return _aliases_cache.get(ex_source_id or "", "")
+
+
+async def _matching_ids(session: AsyncSession, stmt, query: str) -> list[int]:
+    """هر کلمه‌ی عبارت باید در نام فارسی/انگلیسی/مترادف باشد (فاصله‌ها نادیده: «جلوبازو» = «جلو بازو»)."""
+    tokens = fold(query).split()
+    cols = stmt.with_only_columns(Exercise.id, Exercise.name, Exercise.name_en, Exercise.source_id)
+    out = []
+    for ex_id, name, name_en, sid in (await session.execute(cols)).all():
+        hay = fold(f"{name} {name_en or ''} {_aliases(sid).replace(',', ' ')}").replace(" ", "")
+        if tokens and all(t in hay for t in tokens):
+            out.append(ex_id)
+    return out
+
+
+async def normalize_groups(session: AsyncSession) -> None:
+    for old, new in _OLD_GROUPS.items():
+        for ex in (await session.execute(select(Exercise).where(Exercise.muscle_group == old))).scalars():
+            ex.muscle_group = new
+    await session.flush()
+
+
+async def localize_program_names(session: AsyncSession) -> int:
+    """نام انگلیسیِ ذخیره‌شده در برنامه‌های قدیمی را با نام فارسی فعلیِ همان حرکت (همان شناسه) جایگزین می‌کند."""
+    rows = (await session.execute(select(ProgramItem, Exercise.name).join(Exercise, Exercise.id == ProgramItem.exercise_id))).all()
+    n = 0
+    for item, name in rows:
+        if is_persian(name) and not is_persian(item.exercise_name):
+            item.exercise_name = name
+            n += 1
+    await session.flush()
+    return n
+
+
+def _clean_name(name: str | None) -> str:
+    name = re.sub(r"\s+", " ", name or "").strip()
+    if len(name) < 2:
+        raise ExerciseError("نام حرکت خیلی کوتاه است.")
+    if not is_persian(name):
+        raise ExerciseError("نام حرکت باید فارسی باشد (استفاده از عبارت‌هایی مثل TRX کنار متن فارسی مجاز است).")
+    return name[:120]
+
+
 # ---------------- خواندن (مربی و ادمین) ----------------
 async def search(session: AsyncSession, *, group: str | None = None, query: str | None = None,
                  missing: str | None = None, equipment: str | None = None, offset: int = 0, limit: int = 8):
@@ -130,13 +196,12 @@ async def search(session: AsyncSession, *, group: str | None = None, query: str 
     stmt = select(Exercise).where(*_central())
     if group:
         stmt = stmt.where(Exercise.muscle_group == group)
-    if query:
-        like = "%" + query.replace("%", "").replace("_", "") + "%"
-        stmt = stmt.where(or_(Exercise.name.ilike(like), Exercise.name_en.ilike(like)))  # فارسی یا انگلیسی
     if equipment:
         stmt = stmt.where(Exercise.equipment.like(f"%|{equipment}|%"))
     if missing:
         stmt = stmt.where(_missing_clause(missing))
+    if query:
+        stmt = stmt.where(Exercise.id.in_(await _matching_ids(session, stmt, query)))
     total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     rows = (await session.execute(stmt.order_by(Exercise.name, Exercise.id).offset(offset).limit(limit))).scalars().all()
     return rows, total
@@ -183,13 +248,44 @@ async def count_legacy(session: AsyncSession) -> int:
 
 async def count_disabled(session: AsyncSession) -> int:
     return (await session.execute(select(func.count()).select_from(Exercise).where(
-        Exercise.coach_id.is_(None), Exercise.is_archived.is_(True)))).scalar_one()
+        Exercise.coach_id.is_(None), Exercise.is_archived.is_(True), ~_in_bank()))).scalar_one()
+
+
+def _in_bank():
+    """پنهان‌شده توسط فهرست منتخب (نه غیرفعال‌شده توسط ادمین)."""
+    return Exercise.customized.like("%catalog%")
+
+
+async def list_bank(session: AsyncSession, ctx: AuthContext, *, query: str | None = None, offset: int = 0, limit: int = 8):
+    """بانک کامل؛ حرکت‌هایی که در برنامه‌ها استفاده شده‌اند اول می‌آیند."""
+    _admin(ctx)
+    stmt = select(Exercise).where(Exercise.coach_id.is_(None), Exercise.is_archived.is_(True), _in_bank())
+    if query:
+        stmt = stmt.where(Exercise.id.in_(await _matching_ids(session, stmt, query)))
+    total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    used = select(func.count()).where(ProgramItem.exercise_id == Exercise.id).scalar_subquery()
+    rows = (await session.execute(stmt.order_by(used.desc(), Exercise.name, Exercise.id).offset(offset).limit(limit))).scalars().all()
+    return rows, total
+
+
+async def activate_from_bank(session: AsyncSession, ctx: AuthContext, ex: Exercise, name: str) -> None:
+    await rename(session, ctx, ex, name)
+    await restore(session, ctx, ex)
+
+
+async def disable(session: AsyncSession, ctx: AuthContext, ex: Exercise) -> None:
+    """غیرفعال‌سازی برگشت‌پذیر؛ رسانه و برنامه‌های موجود دست‌نخورده می‌مانند."""
+    _admin(ctx)
+    ex.unmark_customized("catalog", "active")
+    ex.is_archived = True
+    await session.flush()
+    await _audit(session, ctx, "exercise.disable", ex, name=ex.name)
 
 
 async def list_disabled(session: AsyncSession, ctx: AuthContext, *, offset: int = 0, limit: int = 8):
     """حرکات مرکزیِ غیرفعال‌شده (حذف‌شده توسط ادمین) برای بازگردانی."""
     _admin(ctx)
-    stmt = select(Exercise).where(Exercise.coach_id.is_(None), Exercise.is_archived.is_(True))
+    stmt = select(Exercise).where(Exercise.coach_id.is_(None), Exercise.is_archived.is_(True), ~_in_bank())
     total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     rows = (await session.execute(stmt.order_by(Exercise.name, Exercise.id).offset(offset).limit(limit))).scalars().all()
     return rows, total
@@ -203,11 +299,15 @@ async def get_disabled(session: AsyncSession, ctx: AuthContext, exercise_id: int
 
 async def restore(session: AsyncSession, ctx: AuthContext, ex: Exercise) -> None:
     _admin(ctx)
+    if not is_persian(ex.name):
+        raise ExerciseError("ابتدا برای این حرکت نام فارسی ثبت کنید.")
     dup = (await session.execute(select(Exercise.id).where(
         *_central(), func.lower(Exercise.name) == ex.name.lower(), Exercise.id != ex.id))).first()
     if dup:
         raise ExerciseError("حرکتی فعال با همین نام هست؛ ابتدا نام یکی را تغییر دهید.")
     ex.is_archived = False
+    ex.unmark_customized("catalog")
+    ex.mark_customized("active")    # فهرست منتخب دیگر پنهانش نمی‌کند
     await session.flush()
     await _audit(session, ctx, "exercise.restore", ex)
 
@@ -239,9 +339,7 @@ async def _audit(session, ctx, action, ex, **details):
 
 async def create(session: AsyncSession, ctx: AuthContext, name: str, group: str) -> Exercise:
     _admin(ctx)
-    name = re.sub(r"\s+", " ", name or "").strip()
-    if len(name) < 2:
-        raise ExerciseError("نام حرکت خیلی کوتاه است.")
+    name = _clean_name(name)
     if group not in MUSCLE_GROUPS:
         raise ExerciseError("گروه عضلانی نامعتبر است.")
     dup = (await session.execute(select(Exercise.id).where(*_central(), func.lower(Exercise.name) == name.lower()))).first()
@@ -256,9 +354,7 @@ async def create(session: AsyncSession, ctx: AuthContext, name: str, group: str)
 
 async def rename(session: AsyncSession, ctx: AuthContext, ex: Exercise, name: str) -> None:
     _admin(ctx)
-    name = re.sub(r"\s+", " ", name or "").strip()
-    if len(name) < 2:
-        raise ExerciseError("نام حرکت خیلی کوتاه است.")
+    name = _clean_name(name)
     dup = (await session.execute(select(Exercise.id).where(
         *_central(), func.lower(Exercise.name) == name.lower(), Exercise.id != ex.id))).first()
     if dup:
@@ -266,6 +362,7 @@ async def rename(session: AsyncSession, ctx: AuthContext, ex: Exercise, name: st
     old, ex.name = ex.name, name[:120]
     ex.mark_customized("name")  # همگام‌سازی کتابخانه‌ی پیش‌فرض این نام را بازنویسی نمی‌کند
     await session.flush()
+    await localize_program_names(session)
     await _audit(session, ctx, "exercise.rename", ex, old=old, new=ex.name)
 
 
@@ -379,7 +476,7 @@ async def delete_exercise(session: AsyncSession, storage: LocalStorage, ctx: Aut
 
     * حرکتِ کتابخانه‌ی پیش‌فرض → فقط «غیرفعال» می‌شود (tombstone)؛ رسانه و شخصی‌سازی‌ها می‌مانند و ادمین هر وقت
       بخواهد بازمی‌گرداند. همگام‌سازی هم دوباره فعالش نمی‌کند.
-    * حرکت دستیِ استفاده‌شده در برنامه → بایگانی (تاریخچه حفظ شود) و فایل‌ها آزاد می‌شوند.
+    * حرکت دستیِ استفاده‌شده در برنامه → بایگانی؛ رسانه‌ها حفظ می‌شوند.
     * حرکت دستیِ بلااستفاده → حذف کامل.
     """
     _admin(ctx)
@@ -387,20 +484,16 @@ async def delete_exercise(session: AsyncSession, storage: LocalStorage, ctx: Aut
         select(func.count()).select_from(ProgramItem).where(ProgramItem.exercise_id == ex.id)
     )).scalar_one()
     if ex.source:
-        await _audit(session, ctx, "exercise.disable", ex, name=ex.name)
+        await disable(session, ctx, ex)
+        return "disabled"
+    await _audit(session, ctx, "exercise.delete", ex, name=ex.name, archived=bool(used))
+    if used:        # رسانه‌ها می‌مانند تا برنامه‌های قدیمی کامل نمایش داده شوند
         ex.is_archived = True
         await session.flush()
-        return "disabled"
+        return "archived"
     storage.delete(ex.gif_path)
     storage.delete(ex.video_path)
     storage.delete(ex.image_path)
-    await _audit(session, ctx, "exercise.delete", ex, name=ex.name, archived=bool(used))
-    if used:
-        ex.is_archived = True
-        ex.gif_path = ex.gif_file_id = ex.video_path = ex.video_file_id = ex.image_path = ex.image_file_id = None
-        ex.gif_size = ex.video_size = ex.image_size = 0
-        await session.flush()
-        return "archived"
     await session.delete(ex)
     await session.flush()
     return "deleted"

@@ -150,13 +150,14 @@ async def detail(cb: CallbackQuery, session: AsyncSession, state: FSMContext):
             rows.append(per_kind)
         if ex.video_url:
             rows.append([InlineKeyboardButton(text="👁 مشاهده ویدئو", url=ex.video_url)])
+    rows.append([btn("🔗 اشتراک‌گذاری", f"shr:{ex.id}")])
     rows.append([btn("⬅️ بازگشت", back)])
     have = [f"{es.KIND_ICON[k]} {es.KIND_LABEL[k]}" for k in es.KINDS if es.has_kind(ex, k)]
     info = [f"<b>{esc(ex.name)}</b>", f"گروه: {esc(ex.muscle_group)}"]
     if ex.equipment:
         info.append(f"🧰 تجهیزات: {esc(es.equipment_text(ex))}")
     info.append(f"آموزش: {'، '.join(have) if have else 'هنوز آموزشی ثبت نشده'}")
-    if ex.instructions:
+    if es.is_persian(ex.instructions):     # متن انگلیسیِ upstream نمایش داده نمی‌شود
         steps = [f"{i}. {esc(ln)}" for i, ln in enumerate(ex.instructions.splitlines(), 1)]
         info.append("\n<b>مراحل اجرا</b>\n" + "\n".join(steps))
     await show(cb, "\n".join(info)[:4000], kb(rows))

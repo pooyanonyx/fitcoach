@@ -67,6 +67,10 @@ async def run() -> int:
     files = LocalStorage(settings.storage_root)
     async with session_factory() as session:
         seeded = await exercise_service.seed_global(session)
+        await exercise_service.normalize_groups(session)
+        fixed, broken = await library_service.repair_local_gifs(session, files)
+        if fixed or broken:
+            log.warning("GIFهای ناقص: %d برای دانلود مجدد، %d آپلود ادمین نیازمند بارگذاری دوباره", fixed, broken)
         await session.commit()
     if seeded:
         log.info("کتابخانه‌ی عمومی حرکات با %d حرکت ساخته شد", seeded)

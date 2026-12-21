@@ -22,4 +22,6 @@ class ExerciseAdminStates(StatesGroup):
     search = State()
     url = State()     # دریافت لینک ویدئو
     media = State()   # دریافت GIF / MP4
+    bank_search = State()
+    bank_name = State()
     instr = State()   # متن مراحل اجرای حرکت

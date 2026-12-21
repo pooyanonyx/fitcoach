@@ -23,7 +23,7 @@ from app.config import Settings
 from app.database.models import Exercise, Role
 from app.handlers.helpers import PER_PAGE, arg, btn, kb, pager, reusable, show
 from app.security.authorization import AuthContext
-from app.services import exercise_service as es, library_service as lib, settings_service as cfg
+from app.services import exercise_service as es, gif, library_service as lib, settings_service as cfg
 from app.services.notification_service import send_exercise_media
 from app.services.storage import LocalStorage
 from app.utils.text import esc
@@ -63,7 +63,7 @@ async def _fail(target, text: str):
 
 
 # ======================= خانه =======================
-async def _home(target, session: AsyncSession, toast: str | None = None):
+async def _home(target, session: AsyncSession, toast: str | None = None, auth: AuthContext | None = None):
     st = await es.stats(session)
     rows = [[btn(f"➕ {ADD_TITLE[k]}", f"ax:ap:{k}") for k in pair] for pair in (ADD_ORDER[:2], ADD_ORDER[2:])]
     rows.append([btn("🗂 مرور گروه‌ها", "ax:G"), btn("🔍 جستجو", "ax:s")])
@@ -76,6 +76,9 @@ async def _home(target, session: AsyncSession, toast: str | None = None):
     if st["disabled"]:
         tools.insert(0, btn(f"♻️ غیرفعال‌شده‌ها ({st['disabled']})", "ax:dis:0"))
     rows.append(tools)
+    bank = (await es.list_bank(session, auth, limit=1))[1] if auth else 0
+    if bank:
+        rows.append([btn(f"📦 بانک کامل حرکات ({bank})", "ax:bk:0")])
     text = (f"<b>مدیریت کتابخانه‌ی حرکات</b>\nکل حرکات: <b>{st['total']}</b>\n"
             f"🎞 بدون GIF: {st['no_gif']}  |  🎬 بدون MP4: {st['no_mp4']}\n"
             f"👁 بدون لینک: {st['no_url']}  |  🖼 بدون عکس: {st['no_image']}\n\n"
@@ -85,15 +88,15 @@ async def _home(target, session: AsyncSession, toast: str | None = None):
 
 
 @router.message(F.text == M.A_LIBRARY)
-async def library_menu(message: Message, session: AsyncSession, state: FSMContext):
+async def library_menu(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
     await state.clear()
-    await _home(message, session)
+    await _home(message, session, auth=auth)
 
 
 @router.callback_query(F.data == "ax:home")
-async def home_cb(cb: CallbackQuery, session: AsyncSession, state: FSMContext):
+async def home_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
     await state.clear()
-    await _home(cb, session)
+    await _home(cb, session, auth=auth)
 
 
 # ======================= فهرست‌ها =======================
@@ -269,6 +272,11 @@ async def _detail(target, session, auth, ex_id: int, g: int, page: int, toast: s
     rows.append([btn("🧰 تجهیزات", f"ax:eq:{ex.id}:{ctx}"), btn("📝 آموزش متنی", f"ax:in:{ex.id}:{ctx}")])
     rows.append([btn("✏️ نام", f"ax:rn:{ex.id}:{ctx}"), btn("🗂 گروه", f"ax:gr:{ex.id}:{ctx}"),
                  btn("⛔ غیرفعال‌سازی" if ex.source else "🗑 حذف حرکت", f"ax:del:{ex.id}:{ctx}")])
+    if not legacy:
+        extra = [btn("🔗 اشتراک‌گذاری", f"shr:{ex.id}")]
+        if not ex.source:
+            extra.append(btn("⛔ غیرفعال‌سازی", f"ax:off:{ex.id}"))
+        rows.append(extra)
     rows.append([btn("⬅️ بازگشت", _back(g, page))])
     await show(target, "\n".join(text), kb(rows), toast)
 
@@ -364,7 +372,7 @@ async def _after_save(target, session, auth, state: FSMContext, ex: Exercise, ki
             return
         await state.clear()
         await target.answer(f"🎉 {NAME[kind]} همه‌ی حرکات (به‌جز ردشده‌ها) تکمیل شد.")
-        await _home(target, session)
+        await _home(target, session, auth=auth)
         return
     await state.clear()
     await _detail(target, session, auth, ex.id, data.get("ax_g", ALL), data.get("ax_page", 0), toast=None)
@@ -444,6 +452,14 @@ async def media_save(message: Message, session: AsyncSession, auth: AuthContext,
         await message.answer(f"❌ محتوای فایل برای «{NAME[kind]}» معتبر نیست"
                              f"{' (فایل خراب یا نوع دیگر)' if ftype is None else f' (نوع تشخیص‌داده‌شده: {ftype})'}.")
         return
+    note = ""
+    if ftype == "gif":
+        info = gif.inspect(raw)
+        if info is None:
+            await message.answer("❌ فایل GIF ناقص یا خراب است؛ نسخه‌ی سالم را به‌صورت File بفرستید.")
+            return
+        if info.frames == 1:
+            note = "\n⚠️ این GIF فقط یک فریم دارد و مثل عکس ثابت دیده می‌شود."
     rel = files.new_path(es.FOLDER[kind], ftype)
     files.write(rel, raw)
     try:
@@ -451,7 +467,7 @@ async def media_save(message: Message, session: AsyncSession, auth: AuthContext,
     except Exception:
         files.delete(rel)  # فایل یتیم نماند
         raise
-    await message.answer(f"✅ {NAME[kind]} «{esc(ex.name)}» ذخیره شد.")
+    await message.answer(f"✅ {NAME[kind]} «{esc(ex.name)}» ذخیره شد.{note}")
     await _after_save(message, session, auth, state, ex, kind, data)
 
 
@@ -467,7 +483,7 @@ async def queue_skip(cb: CallbackQuery, session: AsyncSession, auth: AuthContext
     if nxt is None:
         await state.clear()
         await cb.message.answer("پایان فهرست؛ موردی باقی نمانده است.")
-        await _home(cb, session)
+        await _home(cb, session, auth=auth)
         return
     await _begin(cb, session, state, nxt, kind, queue=True, skipped=skipped)
 
@@ -566,7 +582,7 @@ async def delete_do(cb: CallbackQuery, session: AsyncSession, auth: AuthContext,
         await cb.answer("پیدا نشد.", show_alert=True)
         return
     res = await es.delete_exercise(session, files, auth, ex)
-    await _home(cb, session, toast="غیرفعال شد" if res == "disabled" else "حذف شد")
+    await _home(cb, session, toast="غیرفعال شد" if res == "disabled" else "حذف شد", auth=auth)
 
 
 @router.callback_query(F.data.startswith("ax:ad:"))
@@ -668,17 +684,22 @@ async def disabled_list(cb: CallbackQuery, session: AsyncSession, auth: AuthCont
 
 
 @router.callback_query(F.data.startswith("ax:rs:"))
-async def disabled_restore(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+async def disabled_restore(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
     ex = await es.get_disabled(session, auth, arg(cb, 2))
     if ex is None:
         await cb.answer("پیدا نشد.", show_alert=True)
+        return
+    if not es.is_persian(ex.name):
+        await state.set_state(S.bank_name)
+        await state.update_data(ax_ex=ex.id)
+        await show(cb, f"برای فعال‌سازی «{esc(ex.name)}» نام فارسی آن را بفرستید:", kb([[btn("⬅️ انصراف", "ax:home")]]))
         return
     try:
         await es.restore(session, auth, ex)
     except es.ExerciseError as exc:
         await cb.answer(str(exc), show_alert=True)
         return
-    await _home(cb, session, toast=f"«{ex.name}» فعال شد")
+    await _home(cb, session, toast=f"«{ex.name}» فعال شد", auth=auth)
 
 
 async def _info(target, session: AsyncSession, settings: Settings, toast: str | None = None, extra: str = ""):
@@ -759,6 +780,71 @@ async def new_group(cb: CallbackQuery, session: AsyncSession, auth: AuthContext,
         return
     await state.clear()
     await _detail(cb, session, auth, ex.id, ALL, 0, toast="حرکت ثبت شد؛ حالا رسانه‌ها را اضافه کنید")
+
+
+# ======================= غیرفعال‌سازی و بانک کامل =======================
+@router.callback_query(F.data.startswith("ax:off:"))
+async def disable_now(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    ex = await es.get_for_admin(session, auth, arg(cb, 2))
+    if ex is None or ex.coach_id is not None:
+        await cb.answer("پیدا نشد.", show_alert=True)
+        return
+    await es.disable(session, auth, ex)
+    await _home(cb, session, toast="غیرفعال شد", auth=auth)
+
+
+async def _bank(target, session, auth, state: FSMContext, page: int):
+    q = (await state.get_data()).get("ax_bq")
+    rows, total = await es.list_bank(session, auth, query=q, offset=page * PER_PAGE, limit=PER_PAGE)
+    buttons = [[btn(e.name, f"ax:bp:{e.id}")] for e in rows]
+    buttons.append(pager("ax:bk", page, total))
+    buttons.append([btn("🏠 خانه", "ax:home")])
+    await state.set_state(S.bank_search)
+    await show(target, f"<b>بانک کامل حرکات</b> ({total})\nبرای جستجو بخشی از نام انگلیسی را بفرستید"
+                       + (f" (فیلتر فعلی: {esc(q)})" if q else "") + ".", kb([b for b in buttons if b]))
+
+
+@router.callback_query(F.data.startswith("ax:bk:"))
+async def bank_page(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await _bank(cb, session, auth, state, arg(cb, 2))
+
+
+@router.message(S.bank_search, F.text)
+async def bank_search(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.update_data(ax_bq=" ".join(message.text.split())[:60])
+    await _bank(message, session, auth, state, 0)
+
+
+@router.callback_query(F.data.startswith("ax:bp:"))
+async def bank_pick(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext,
+                    bot: Bot, files: LocalStorage):
+    ex = await es.get_disabled(session, auth, arg(cb, 2))
+    if ex is None:
+        await cb.answer("پیدا نشد.", show_alert=True)
+        return
+    await cb.answer()
+    if ex.has_gif:
+        await send_exercise_media(bot, files, cb.message.chat.id, ex, only="gif")
+    await state.set_state(S.bank_name)
+    await state.update_data(ax_ex=ex.id)
+    await cb.message.answer(f"برای فعال‌سازی «{esc(ex.name)}» نام فارسی آن را بفرستید:",
+                            reply_markup=kb([[btn("⬅️ انصراف", "ax:home")]]))
+
+
+@router.message(S.bank_name, F.text)
+async def bank_activate(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    ex = await es.get_disabled(session, auth, (await state.get_data()).get("ax_ex") or 0)
+    if ex is None:
+        await state.clear()
+        await message.answer("حرکت پیدا نشد.")
+        return
+    try:
+        await es.activate_from_bank(session, auth, ex, message.text)
+    except es.ExerciseError as exc:
+        await message.answer(f"❌ {exc}\nدوباره بفرستید.")
+        return
+    await state.clear()
+    await _detail(message, session, auth, ex.id, ALL, 0)
 
 
 def build_router() -> Router:

@@ -150,6 +150,9 @@ class Exercise(Base):
     def mark_customized(self, *fields: str) -> None:
         self.customized = ",".join(sorted(self.customized_fields | set(fields)))
 
+    def unmark_customized(self, *fields: str) -> None:
+        self.customized = ",".join(sorted(self.customized_fields - set(fields)))
+
     @property
     def has_gif(self) -> bool:
         return bool(self.gif_path or self.gif_file_id or self.gif_source_url)

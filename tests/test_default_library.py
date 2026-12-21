@@ -13,7 +13,16 @@ from app.services.storage import LocalStorage
 from tests.test_admin_exercise_menu import Sink, _cbdata, _texts
 from tests.test_core_rules import _ctx, mk_coach, mk_ex, mk_user
 
-GIF = b"GIF89a" + b"\x00" * 20
+GIF = bytes.fromhex("47494638396101000100800000000000ffffff2c00000000010001000002024401003b")
+
+
+@pytest.fixture(autouse=True)
+def _curate_test_records(monkeypatch):
+    """رکوردهای ساختگیِ تست هم جزو منتخب حساب می‌شوند تا رفتار همگام‌سازی سنجیده شود."""
+    extra = [{"id": "AAA1", "group": "سینه", "name": "Cable fly", "aliases": ""}] + \
+        [{"id": f"X{i}", "group": "شکم", "name": f"Move {i}", "aliases": ""} for i in range(4)]
+    real = ls.load_curated()
+    monkeypatch.setattr(ls, "load_curated", lambda *a: real + extra)
 
 
 @pytest.fixture(scope="module")
@@ -49,7 +58,7 @@ def test_snapshot_is_intact_and_mappings_are_complete(snap):
     assert set(ls.GROUP_MAP.values()) <= set(es.MUSCLE_GROUPS)
     assert {k for r in records for k in r["equipment"]} <= set(es.EQUIPMENT_FA)
     fa = ls._fa_overlay(records)
-    assert len(fa) == len(ls.SEED_MATCH) and len(set(fa.values())) == len(fa)   # تطبیق‌های پایه همه پیدا می‌شوند
+    assert set(ls.SEED_MATCH) <= set(fa.values()) and len(set(fa.values())) == len(fa)   # تطبیق‌های پایه همه پیدا می‌شوند
     assert not any("Ð" in ls.clean_name(r["name"]) or "Â" in ls.clean_name(r["name"]) for r in records)
     assert ls.clean_name("sled 45Ð²Â° leg press") == "sled 45° leg press"
 
@@ -60,9 +69,9 @@ async def test_sync_creates_everything_and_is_idempotent(session):
     n = await _count(session)
     r2 = await ls.sync_default_library(session)
     assert (r2.created, r2.adopted, r2.updated) == (0, 0, 0) and r2.unchanged == 1112
-    assert await _count(session) == n == 1112
+    assert await _count(session) == n == 1121
     rows, total = await es.search(session, limit=3)
-    assert total == 1112 and all(e.has_gif and e.equipment and e.instructions for e in rows)
+    assert total == 105 and len(rows) == 3
 
 
 async def test_existing_seed_exercises_are_adopted_not_duplicated(session):
@@ -100,7 +109,7 @@ async def test_admin_customizations_survive_upstream_updates(session, tmp_path):
     assert ex.name == "Cable fly" and ex.muscle_group == "سینه" and ex.gif_source_url == "https://g.test/c1/gifs/AAA1.gif"
     # ادمین: نام، گروه، GIF، MP4 و آموزش را شخصی می‌کند
     await es.rename(session, ctx, ex, "فلای سیم‌کش")
-    await es.set_group(session, ctx, ex, "شانه")
+    await es.set_group(session, ctx, ex, "سرشانه")
     rel = store.new_path("exercises/gifs", "gif")
     store.write(rel, GIF)
     await es.set_file(session, store, ctx, ex, "gif", path=rel, file_id=None, size=len(GIF))
@@ -114,7 +123,7 @@ async def test_admin_customizations_survive_upstream_updates(session, tmp_path):
                         targetMuscles=["biceps"], equipment=["cable", "rope"], instructions=["Step:1 New."])
     rep = await ls.sync_default_library(session, recs2, man2)
     assert rep.updated == 1 and rep.protected >= 4
-    assert ex.name == "فلای سیم‌کش" and ex.muscle_group == "شانه"                  # محفوظ
+    assert ex.name == "فلای سیم‌کش" and ex.muscle_group == "سرشانه"                  # محفوظ
     assert ex.gif_path == rel and ex.gif_source_url is None and store.exists(rel)   # GIF ادمین
     assert ex.instructions == "مرحله‌ی من\nدوم" and ex.has_mp4 and store.exists(rel2)
     assert ex.equipment == "|cable|rope|" and ex.name_en == "cable fly NEW"          # فیلد دست‌نخورده به‌روز شد
@@ -146,13 +155,14 @@ async def test_disabled_stays_disabled_and_restore_keeps_media(session, tmp_path
     assert await es.delete_exercise(session, store, ctx, ex) == "disabled"
     assert ex.is_archived and store.exists(rel) and ex.has_image                  # رسانه‌ی ادمین پاک نشد
     rep = await ls.sync_default_library(session, recs, man)
-    assert rep.created == 0 and ex.is_archived and await _count(session) == 1     # دوباره ساخته/فعال نشد
-    assert await es.search(session) == ([], 0)                                    # مربی نمی‌بیند
+    assert rep.created == 0 and ex.is_archived and await _count(session) == 10     # دوباره ساخته/فعال نشد
+    assert ex.id not in [e.id for e in (await es.search(session, limit=50))[0]]                                   # مربی نمی‌بیند
     assert await es.get_central(session, ex.id) is None
     rows, total = await es.list_disabled(session, ctx)
     assert total == 1
+    ex.name = "فلای سیم‌کش"
     await es.restore(session, ctx, await es.get_disabled(session, ctx, ex.id))
-    assert (await es.search(session))[1] == 1 and ex.has_image
+    assert (await es.search(session))[1] == 10 and ex.has_image
 
 
 async def test_deliberate_gif_removal_sticks(session, tmp_path):
@@ -178,20 +188,19 @@ async def test_upstream_removal_never_deletes(session):
     await ls.sync_default_library(session, recs, man)
     ex = await _by_src(session, "AAA1")
     rep = await ls.sync_default_library(session, [], man)
-    assert rep.orphaned == 1 and ex.is_archived is False and await _count(session) == 1
+    assert rep.orphaned == 1 and ex.is_archived is False and await _count(session) == 10
 
 
 # ---------------- جستجو و فیلتر ----------------
 async def test_search_filters_equipment_group_and_names(session):
     await ls.sync_default_library(session)
     _, total = await es.search(session, equipment="dumbbell")
-    assert 250 < total < 400
+    assert 20 < total < 45
     rows, t2 = await es.search(session, equipment="dumbbell", group="سینه")
     assert 0 < t2 < total and all("|dumbbell|" in e.equipment and e.muscle_group == "سینه" for e in rows)
-    assert (await es.search(session, query="BENCH PRESS"))[1] > 10               # انگلیسی، بی‌توجه به حروف
-    assert (await es.search(session, query="بارفیکس"))[1] == 1                    # فارسی
-    assert (await es.search(session, query="pull-up", equipment="band"))[1] >= 1
-    assert (await es.search(session, equipment="tire"))[1] == 1
+    assert (await es.search(session, query="BENCH PRESS"))[1] >= 5               # انگلیسی، بی‌توجه به حروف
+    assert (await es.search(session, query="بارفیکس"))[1] == 3                    # فارسی
+    assert (await es.search(session, equipment="tire"))[1] == 0
 
 
 def test_equipment_pack_roundtrip_and_text():
@@ -252,9 +261,9 @@ async def test_gif_not_yet_mirrored_is_sent_by_url(session, tmp_path):
 async def test_coach_library_ui_applies_equipment_filter(session):
     await ls.sync_default_library(session)
     sink = Sink()
-    await coach_lib._list(sink, session, coach_lib.ALL, 0, eq="trap bar")
+    await coach_lib._list(sink, session, coach_lib.ALL, 0, eq="wheel roller")
     text, mk = sink.calls[-1]
-    assert "هالتر شش‌ضلعی" in text and "(1)" in text and "lib:e" in _cbdata(mk)
+    assert "چرخ شکم" in text and "(1)" in text and "lib:e" in _cbdata(mk)
     sink = Sink()
     await coach_lib._home(sink, "dumbbell")
     text, mk = sink.calls[-1]

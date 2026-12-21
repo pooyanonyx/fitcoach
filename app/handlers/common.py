@@ -1,18 +1,22 @@
 """دستور /start و پاسخ به پیام‌ها/دکمه‌های نامعتبر برای همه‌ی نقش‌ها."""
 from __future__ import annotations
 
+import re
+from urllib.parse import quote
+
 from aiogram import Bot, F, Router
 from aiogram.filters import BaseFilter, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.keyboards.menus import menu_for_role
 from app.config import Settings
 from app.database.models import Coach, Role, User
 from app.security.authorization import AuthContext
-from app.services import code_service, settings_service as cfg
-from app.services.notification_service import safe_send
+from app.services import code_service, exercise_service as es, settings_service as cfg
+from app.services.notification_service import safe_send, send_exercise_media
+from app.services.storage import LocalStorage
 from app.utils.text import esc
 
 WELCOME = {
@@ -60,8 +64,16 @@ async def code_entry(message: Message, session: AsyncSession, current_user: User
 
 async def cmd_start(message: Message, command: CommandObject, state: FSMContext, session: AsyncSession,
                     current_user: User, role: Role | None, auth: AuthContext, settings: Settings,
-                    bot: Bot) -> None:
+                    bot: Bot, files: LocalStorage) -> None:
     await state.clear()
+    shared = re.fullmatch(r"ex_(\d{1,12})", command.args or "")
+    if shared:   # پیش از بررسی کد: لینک حرکت هرگز «کد اشتباه» حساب نمی‌شود
+        if role is None:
+            await message.answer("این لینک مخصوص اعضای FitCoach است.\n" + _no_role_text(auth),
+                                 reply_markup=menu_for_role(None))
+            return
+        await show_shared(message, session, bot, files, int(shared.group(1)), role)
+        return
     if role is None and command.args and auth.is_active:
         await try_redeem(message, session, current_user, command.args, settings, bot)
         return
@@ -69,6 +81,40 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
         await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None))
         return
     await message.answer(WELCOME[role], reply_markup=menu_for_role(role))
+
+
+def _share_button(ex_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔗 اشتراک‌گذاری", callback_data=f"shr:{ex_id}")]])
+
+
+async def show_shared(message: Message, session: AsyncSession, bot: Bot, files: LocalStorage,
+                      ex_id: int, role: Role) -> None:
+    """همیشه وضعیت فعلی: GIF جایگزین‌شده نمایش داده می‌شود و حرکت غیرفعال نه."""
+    ex = await es.get_central(session, ex_id)
+    if ex is None:
+        await message.answer("این حرکت دیگر در دسترس نیست.", reply_markup=menu_for_role(role))
+        return
+    lines = [f"<b>{esc(ex.name)}</b>", f"گروه: {esc(ex.muscle_group)}"]
+    if ex.equipment:
+        lines.append(f"🧰 تجهیزات: {esc(es.equipment_text(ex))}")
+    if es.is_persian(ex.instructions):
+        lines.append("\n" + esc(ex.instructions))
+    await message.answer("\n".join(lines)[:4000], reply_markup=_share_button(ex.id))
+    if ex.has_media:
+        await send_exercise_media(bot, files, message.chat.id, ex)
+
+
+async def share(cb: CallbackQuery, session: AsyncSession, role: Role | None, bot: Bot) -> None:
+    raw = cb.data.split(":")[1]
+    ex = await es.get_central(session, int(raw)) if role and raw.isdigit() else None
+    if ex is None:
+        await cb.answer("این حرکت در دسترس نیست.", show_alert=True)
+        return
+    link = f"https://t.me/{(await bot.me()).username}?start=ex_{ex.id}"
+    url = f"https://t.me/share/url?url={quote(link)}&text={quote(ex.name)}"
+    await cb.message.answer(f"لینک «{esc(ex.name)}»:\n{link}", reply_markup=InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="📤 ارسال به مخاطب", url=url)]]))
+    await cb.answer()
 
 
 async def unknown_message(message: Message, role: Role | None, auth: AuthContext) -> None:
@@ -86,6 +132,7 @@ async def unknown_callback(callback: CallbackQuery) -> None:
 def build_router() -> Router:
     router = Router(name="common")
     router.message.register(cmd_start, CommandStart())
+    router.callback_query.register(share, F.data.startswith("shr:"))
     router.message.register(code_entry, NoRoleFilter(), F.text, ~F.text.startswith("/"))
     return router
 

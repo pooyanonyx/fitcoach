@@ -258,7 +258,7 @@ async def ps_delete_used(session, store, ctx, ex):
     p = await ps.create_draft(session, coach.id, None, "x")
     await ps.add_exercise(session, p, ex)
     assert await es.delete_exercise(session, store, ctx, ex) == "archived"   # استفاده‌شده: بایگانی، نه حذف
-    assert ex.gif_path is None and p.items[0].exercise_name == ex.name       # تاریخچه سالم
+    assert store.exists(ex.gif_path) and p.items[0].exercise_name == ex.name   # تاریخچه و رسانه سالم
 
 
 def test_detect_file_type_uses_real_content():
