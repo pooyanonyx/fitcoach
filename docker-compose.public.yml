@@ -1,0 +1,5 @@
+# فقط وقتی لینک عمومی GIF می‌خواهید: docker compose -f docker-compose.yml -f docker-compose.public.yml up -d --build
+services:
+  bot:
+    ports:
+      - "${PUBLIC_PORT:-8080}:${PUBLIC_PORT:-8080}"

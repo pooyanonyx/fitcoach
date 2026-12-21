@@ -142,6 +142,8 @@ class Exercise(Base):
     gif_source_url: Mapped[str | None] = mapped_column(String(500))          # GIF پیش‌فرض (آدرس ثابت به commit)
     # فیلدهایی که ادمین دستی تغییر داده (csv: name,group,gif,equipment,instructions)؛ همگام‌سازی آن‌ها را بازنویسی نمی‌کند.
     customized: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    # توکن تصادفیِ لینک عمومی GIF؛ اولین بارِ اشتراک‌گذاری ساخته می‌شود.
+    public_token: Mapped[str | None] = mapped_column(String(32), unique=True)
 
     @property
     def customized_fields(self) -> set[str]:

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from app import public_web
 from app.bot.setup import create_bot, create_dispatcher
 from app.config import ConfigError, Settings
 from app.database.connection import (
@@ -57,7 +58,7 @@ async def run() -> int:
     engine = create_engine(settings.database_url)
     try:
         if not await database_is_migrated(engine):
-            log.error("جدول‌های دیتابیس ساخته نشده‌اند. دستور «alembic upgrade head» را اجرا کنید.")
+            log.error("دیتابیس ساخته یا به‌روز نشده است. دستور «alembic upgrade head» را اجرا کنید.")
             return 1
     except Exception:
         log.exception("اتصال به دیتابیس ناموفق بود")
@@ -88,13 +89,22 @@ async def run() -> int:
 
     bot = create_bot(settings)
     dp = create_dispatcher(settings, session_factory, files)
-    task = None
+    task = web_runner = None
     try:
         me = await bot.get_me()
         log.info("ربات آماده است | @%s | ادمین‌ها: %d", me.username, len(settings.admin_ids))
         task = asyncio.create_task(scheduler.run_forever(bot, session_factory, settings, files))
+        if settings.public_base_url:
+            try:
+                web_runner = await public_web.start(settings.public_base_url, settings.public_port,
+                                                    session_factory, files, bot)
+                log.info("لینک عمومی GIF روشن است | پورت %d", settings.public_port)
+            except OSError:
+                log.exception("پورت %d باز نشد؛ اشتراک‌گذاری با لینک تلگرام ادامه می‌یابد", settings.public_port)
         await dp.start_polling(bot)
     finally:
+        if web_runner:
+            await public_web.stop(web_runner)
         if task:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

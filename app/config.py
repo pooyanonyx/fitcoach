@@ -59,6 +59,18 @@ class Settings(BaseSettings):
     # ذخیره‌ی محلیِ GIFهای پیش‌فرض در پس‌زمینه (false = همیشه از آدرس ثابتِ GitHub ارسال می‌شود)
     library_mirror_gifs: bool = Field(default=True, alias="LIBRARY_MIRROR_GIFS")
 
+    # لینک عمومی GIF. خالی = خاموش. مثال: http://203.0.113.5:8080
+    public_base_url: str = Field(default="", alias="PUBLIC_BASE_URL")
+    public_port: int = Field(default=8080, ge=1, le=65535, alias="PUBLIC_PORT")
+
+    @field_validator("public_base_url")
+    @classmethod
+    def _validate_public_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value and not re.fullmatch(r"https?://(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?", value):
+            raise ValueError("PUBLIC_BASE_URL باید شبیه http://203.0.113.5:8080 باشد (بدون مسیر اضافه).")
+        return value
+
     @field_validator("admin_ids_raw")
     @classmethod
     def _validate_admin_ids(cls, value: str) -> str:

@@ -40,4 +40,9 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 async def database_is_migrated(engine: AsyncEngine) -> bool:
     """بررسی می‌کند جدول‌های اصلی ساخته شده‌اند (یعنی alembic upgrade head اجرا شده)."""
     async with engine.connect() as conn:
-        return await conn.run_sync(lambda sync_conn: inspect(sync_conn).has_table("users"))
+        def ready(sync_conn) -> bool:
+            db = inspect(sync_conn)
+            return db.has_table("users") and db.has_table("exercises") and any(
+                c["name"] == "public_token" for c in db.get_columns("exercises"))
+
+        return await conn.run_sync(ready)

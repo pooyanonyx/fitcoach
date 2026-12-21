@@ -14,7 +14,7 @@ from app.bot.keyboards.menus import menu_for_role
 from app.config import Settings
 from app.database.models import Coach, Role, User
 from app.security.authorization import AuthContext
-from app.services import code_service, exercise_service as es, settings_service as cfg
+from app.services import code_service, exercise_service as es, public_links, settings_service as cfg
 from app.services.notification_service import safe_send, send_exercise_media
 from app.services.storage import LocalStorage
 from app.utils.text import esc
@@ -110,7 +110,10 @@ async def share(cb: CallbackQuery, session: AsyncSession, role: Role | None, bot
     if ex is None:
         await cb.answer("این حرکت در دسترس نیست.", show_alert=True)
         return
-    link = es.exercise_link((await bot.me()).username, ex.id)
+    if public_links.shareable(ex) and public_links.enabled():
+        link = await public_links.link_for(session, ex)        # عمومی: فقط همین GIF
+    else:
+        link = es.exercise_link((await bot.me()).username, ex.id)
     url = f"https://t.me/share/url?url={quote(link)}&text={quote(ex.name)}"
     await cb.message.answer(f"لینک «{esc(ex.name)}»:\n{link}", reply_markup=InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text="📤 ارسال به مخاطب", url=url)]]))

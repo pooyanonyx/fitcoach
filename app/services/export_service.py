@@ -24,6 +24,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Athlete, Coach, Program
+from app.services import public_links
 from app.services.exercise_service import exercise_link
 from app.services.storage import LocalStorage
 from app.utils.dates import fmt_date, utcnow
@@ -45,7 +46,7 @@ class ItemView:
     thumb: bytes | None = None  # فریم اول GIF
     has_gif: bool = False
     group: str | None = None    # عنوان روز (فقط برنامه‌های قدیمی)
-    gif_link: str | None = None  # لینک مستقیم حرکت در ربات
+    gif_link: str | None = None  # لینک GIF: عمومی، یا (اگر خاموش است) لینک داخل ربات
 
 
 @dataclass
@@ -81,6 +82,13 @@ async def build_view(session: AsyncSession, storage: LocalStorage, program: Prog
     athlete = await session.get(Athlete, program.athlete_id) if program.athlete_id is not None else None
     cname = coach.display_name or coach.user.full_name or "مربی"
     day_titles = {d.id: d.title for d in program.days}  # فقط برنامه‌های قدیمی
+    # لینک‌ها پیش از حلقه ساخته می‌شوند (فقط برای خروجی متنی که bot_username دارد)
+    links: dict[int, str] = {}
+    if bot_username:
+        for ex in [it.exercise for it in program.items]:
+            if public_links.shareable(ex) and ex.id not in links:
+                links[ex.id] = (await public_links.link_for(session, ex) if public_links.enabled()
+                                else exercise_link(bot_username, ex.id))
     items = []
     for it in sorted(program.items, key=lambda i: i.position):
         ex = it.exercise
@@ -91,8 +99,7 @@ async def build_view(session: AsyncSession, storage: LocalStorage, program: Prog
             has_gif=bool(ex and ex.has_gif),
             group=day_titles.get(it.day_id),
             # فقط وقتی لینک واقعاً GIF را نشان می‌دهد: حرکت مرکزی، فعال و دارای GIF
-            gif_link=exercise_link(bot_username, ex.id)
-            if bot_username and ex and ex.coach_id is None and not ex.is_archived and ex.has_gif else None,
+            gif_link=links.get(ex.id) if ex else None,
         ))
     return ProgramView(program.title, cname, (athlete.user.full_name or "ورزشکار") if athlete else None,
                        fmt_date(program.published_at or program.created_at), program.notes, items)
