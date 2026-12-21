@@ -20,7 +20,7 @@ from app.database.models import Athlete, Program, ProgramStatus
 from app.handlers import exports
 from app.handlers.helpers import PER_PAGE, arg, btn, current_coach, kb, pager, reusable, show
 from app.handlers.render import STATUS_LABEL, details_text, items_block, media_marks, program_text
-from app.security.authorization import AuthContext
+from app.security.authorization import AuthContext, coach_can_access_athlete
 from app.services import exercise_service as es, program_service as ps, subscription_service as subs
 from app.services.notification_service import safe_send, send_exercise_media
 from app.services.storage import LocalStorage
@@ -288,7 +288,7 @@ async def _program_screen(target, session, p: Program, page: int = 0, notice: st
         rows.append([btn("✖️ انصراف و حذف پیش‌نویس", f"bld:cx:{pid}")])
         hint = "\n\n<i>برای تنظیم ست/تکرار/استراحت/توضیحات (اختیاری) یا جابه‌جایی، روی شماره‌ی حرکت بزنید؛ سپس «تأیید و ذخیره».</i>" if n else ""
     else:
-        rows += exports.export_rows("exp", pid)
+        rows += exports.export_rows("exp", pid, p.athlete_id is not None)
         if athlete and p.status == ProgramStatus.DRAFT:
             rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{pid}")])
         rows.append([btn("✏️ نام و توضیحات", f"bld:tt:{pid}")])
@@ -501,7 +501,7 @@ async def confirm(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, s
 
 
 async def _export_screen(target, session, p: Program):
-    rows = exports.export_rows("exp", p.id)
+    rows = exports.export_rows("exp", p.id, p.athlete_id is not None)
     if p.athlete_id is not None and p.status == ProgramStatus.DRAFT:
         rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{p.id}")])
     rows.append([btn("⏭ فعلاً خروجی نمی‌خواهم", f"bld:o:{p.id}:0")])
@@ -707,13 +707,13 @@ async def program_view(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
         return
     n, page = len(p.items), arg(cb, 3)
     page = min(max(page, 0), max(0, math.ceil(n / ITEMS_PER_PAGE) - 1))
-    rows = [pager(f"prg:v:{p.id}", page, n, ITEMS_PER_PAGE)] + exports.export_rows("exp", p.id)
+    rows = [pager(f"prg:v:{p.id}", page, n, ITEMS_PER_PAGE)] + exports.export_rows("exp", p.id, p.athlete_id is not None)
     if p.status != ProgramStatus.ARCHIVED:
         rows.append([btn("✏️ ویرایش", f"bld:o:{p.id}:0")])
     await show(cb, program_text(p, page=page, per=ITEMS_PER_PAGE), kb([r for r in rows if r]))
 
 
-@router.callback_query(F.data.regexp(r"^exp:(pdf|xlsx|txt|msg):\d+$"))
+@router.callback_query(F.data.regexp(r"^exp:(pdf|xlsx|txt|msg|html|htmlsend):\d+$"))
 async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, files: LocalStorage):
     """خروجی برای مربی منقضی هم آزاد است (فقط مالکیت بررسی می‌شود)."""
     kind = cb.data.split(":")[1]
@@ -722,8 +722,17 @@ async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, fi
     if p is None or not p.items:
         await cb.answer("برنامه پیدا نشد یا حرکتی ندارد.", show_alert=True)
         return
+    if kind == "htmlsend":
+        athlete = await session.get(Athlete, p.athlete_id) if p.athlete_id is not None else None
+        if (athlete is None or not athlete.user.is_active
+                or not await coach_can_access_athlete(session, auth.user_id, athlete.id)):
+            await cb.answer("ارسال به این ورزشکار ممکن نیست.", show_alert=True)
+            return
     await cb.answer("در حال آماده‌سازی…")
-    await exports.deliver(cb.message, session, files, p, kind)
+    if kind == "htmlsend":
+        await exports.send_html_to_athlete(cb.message, session, files, p)
+    else:
+        await exports.deliver(cb.message, session, files, p, kind)
 
 
 def build_router() -> Router:
