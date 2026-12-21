@@ -3,9 +3,9 @@ from __future__ import annotations
 from aiogram import BaseMiddleware
 from aiogram.types import Message
 
-from app.bot.keyboards.menus import MENUS
+from app.bot.keyboards.menus import BACK, MENUS, VISITOR_MENU
 
-ALL_MENU_TEXTS = frozenset(t for items in MENUS.values() for t in items)
+ALL_MENU_TEXTS = frozenset(t for items in (*MENUS.values(), VISITOR_MENU, [BACK]) for t in items)
 
 
 class MenuResetMiddleware(BaseMiddleware):

@@ -5,15 +5,16 @@ import re
 from urllib.parse import quote
 
 from aiogram import Bot, F, Router
-from aiogram.filters import BaseFilter, CommandObject, CommandStart
+from aiogram.filters import BaseFilter, Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot.keyboards.menus import menu_for_role
+from app.bot.keyboards.menus import BACK, V_CODE, back_keyboard, menu_for_role
+from app.bot.states import UserStates
 from app.config import Settings
 from app.database.models import Coach, Role, User
-from app.security.authorization import AuthContext
+from app.security.authorization import INACTIVE, AuthContext
 from app.services import code_service, exercise_service as es, public_links, settings_service as cfg
 from app.services.notification_service import safe_send, send_exercise_media
 from app.services.storage import LocalStorage
@@ -25,10 +26,11 @@ WELCOME = {
     Role.ATHLETE: "سلام 👋\nبه FitCoach خوش آمدید. برنامه‌ی تمرینی شما اینجا در دسترس است.",
 }
 NOT_ACTIVATED = (
-    "حساب شما هنوز فعال نشده است.\n"
-    "برای شروع، کد فعال‌سازی را از مدیر یا کد دعوت را از مربی خود دریافت کنید."
+    "سلام 👋 به FitCoach خوش آمدید.\n\n"
+    "• مربی هستید؟ «⭐ خرید اشتراک مربی» را بزنید؛ کدی لازم نیست.\n"
+    "• ورزشکار هستید؟ کد دعوت مربی‌تان را با «🔑 وارد کردن کد» ثبت کنید.\n"
+    "• سؤال دارید؟ از «🎫 پشتیبانی» به ادمین پیام بدهید."
 )
-INACTIVE = "حساب شما غیرفعال شده است. برای پیگیری با پشتیبانی تماس بگیرید."
 UNKNOWN_MESSAGE = "این پیام قابل‌تشخیص نبود. لطفاً از دکمه‌های منو استفاده کنید."
 
 
@@ -57,9 +59,35 @@ async def try_redeem(message: Message, session: AsyncSession, user: User, raw: s
 
 
 async def code_entry(message: Message, session: AsyncSession, current_user: User,
-                     settings: Settings, bot: Bot) -> None:
-    """کاربر فعال‌نشده هر متنی بفرستد، به‌عنوان کد فعال‌سازی/دعوت بررسی می‌شود."""
+                     settings: Settings, bot: Bot, auth: AuthContext) -> None:
+    """متنی که شکل کد دارد مصرف می‌شود؛ بقیه‌ی متن‌ها راهنما می‌گیرند (نه خطای «کد نامعتبر»)."""
+    if code_service.looks_like_code(message.text or ""):
+        await try_redeem(message, session, current_user, message.text, settings, bot)
+    else:
+        await message.answer(NOT_ACTIVATED, reply_markup=menu_for_role(None))
+
+
+async def code_ask(message: Message, state: FSMContext) -> None:
+    await state.set_state(UserStates.code)
+    await message.answer("🔑 کد فعال‌سازی یا دعوت را بفرستید:", reply_markup=back_keyboard())
+
+
+async def code_submit(message: Message, state: FSMContext, session: AsyncSession, current_user: User,
+                      settings: Settings, bot: Bot) -> None:
     await try_redeem(message, session, current_user, message.text or "", settings, bot)
+    if current_user.role is not None:
+        await state.clear()
+
+
+async def go_home(message: Message, state: FSMContext, role: Role | None, auth: AuthContext) -> None:
+    await state.clear()
+    await message.answer("منوی اصلی:", reply_markup=menu_for_role(role, auth.is_active))
+
+
+async def go_home_cb(cb: CallbackQuery, state: FSMContext, role: Role | None, auth: AuthContext) -> None:
+    await state.clear()
+    await cb.message.answer("منوی اصلی:", reply_markup=menu_for_role(role, auth.is_active))
+    await cb.answer()
 
 
 async def cmd_start(message: Message, command: CommandObject, state: FSMContext, session: AsyncSession,
@@ -78,7 +106,7 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
     if shared:   # پیش از بررسی کد: لینک حرکت هرگز «کد اشتباه» حساب نمی‌شود
         if role is None:
             await message.answer("این لینک مخصوص اعضای FitCoach است.\n" + _no_role_text(auth),
-                                 reply_markup=menu_for_role(None))
+                                 reply_markup=menu_for_role(None, auth.is_active))
             return
         await show_shared(message, session, bot, files, int(shared.group(1)), role)
         return
@@ -86,7 +114,7 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
         await try_redeem(message, session, current_user, command.args, settings, bot)
         return
     if role is None:
-        await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None))
+        await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None, auth.is_active))
         return
     await message.answer(WELCOME[role], reply_markup=menu_for_role(role))
 
@@ -131,7 +159,7 @@ async def share(cb: CallbackQuery, session: AsyncSession, role: Role | None, bot
 
 async def unknown_message(message: Message, role: Role | None, auth: AuthContext) -> None:
     if role is None:
-        await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None))
+        await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None, auth.is_active))
         return
     await message.answer(UNKNOWN_MESSAGE, reply_markup=menu_for_role(role))
 
@@ -145,7 +173,18 @@ def build_router() -> Router:
     router = Router(name="common")
     router.message.register(cmd_start, CommandStart())
     router.callback_query.register(share, F.data.startswith("shr:"))
-    router.message.register(code_entry, NoRoleFilter(), F.text, ~F.text.startswith("/"))
+    router.message.register(go_home, F.text == BACK)
+    router.message.register(go_home, Command("cancel"))
+    router.callback_query.register(go_home_cb, F.data == "nav:home")
+    return router
+
+
+def build_code_router() -> Router:
+    """بعد از روترهای منو ثبت می‌شود تا دکمه‌ها و رسید متنی به‌عنوان کد خوانده نشوند."""
+    router = Router(name="codes")
+    router.message.register(code_ask, NoRoleFilter(), F.text == V_CODE)
+    router.message.register(code_submit, NoRoleFilter(), UserStates.code, F.text)
+    router.message.register(code_entry, NoRoleFilter(), StateFilter(None), F.text, ~F.text.startswith("/"))
     return router
 
 

@@ -9,6 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import Coach, CoachAthlete, Role
 
 
+INACTIVE = "دسترسی شما به ربات غیرفعال شده است. برای پیگیری با مدیر تماس بگیرید."
+
+
 class PermissionDenied(Exception):
     """کاربر اجازه‌ی انجام این عملیات را ندارد."""
 

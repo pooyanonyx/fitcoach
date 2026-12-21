@@ -10,22 +10,35 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
-from app.database.models import Coach, Subscription
+from app.database.models import Coach, Invoice, InvoiceStatus, Subscription
 from app.services import payment_service, settings_service as cfg
 from app.services.notification_service import safe_send
 from app.services.storage import LocalStorage
 from app.utils.dates import as_utc, fmt_date, utcnow
 
 log = logging.getLogger(__name__)
-INTERVAL = 300
+INTERVAL = 60
 
 
 async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage: LocalStorage) -> None:
     for inv in await payment_service.expire_stale(session):
         await safe_send(bot, inv.coach.user.telegram_id,
-                        f"⌛ مهلت پرداخت فاکتور #{inv.id} تمام شد. برای ادامه از «اشتراک من» فاکتور جدید بسازید.")
+                        f"⌛ مهلت پرداخت فاکتور #{inv.id} تمام شد. برای ادامه فاکتور جدید بسازید.")
 
     now = utcnow()
+    for inv in (await session.execute(select(Invoice).where(
+            Invoice.status == InvoiceStatus.PENDING, Invoice.expiry_reminded.is_(False),
+            Invoice.expires_at <= now + timedelta(minutes=10), Invoice.expires_at > now))).scalars().all():
+        inv.expiry_reminded = True
+        await safe_send(bot, inv.coach.user.telegram_id,
+                        f"⏰ کمتر از ۱۰ دقیقه تا پایان مهلت فاکتور #{inv.id} مانده است. "
+                        "اگر واریز کرده‌اید رسید را بفرستید.")
+    for inv in (await session.execute(select(Invoice).where(
+            Invoice.status == InvoiceStatus.RECEIPT_SENT, Invoice.admin_reminded.is_(False),
+            Invoice.receipt_sent_at <= now - timedelta(minutes=30)))).scalars().all():
+        inv.admin_reminded = True
+        for admin_id in settings.admin_ids:
+            await safe_send(bot, admin_id, f"⏳ رسید فاکتور #{inv.id} بیش از ۳۰ دقیقه است منتظر بررسی است.")
     subs = (await session.execute(
         select(Subscription).where(Subscription.ends_at <= now + timedelta(days=3),
                                    Subscription.ends_at >= now - timedelta(days=30))

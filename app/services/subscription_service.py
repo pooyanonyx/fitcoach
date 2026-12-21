@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,3 +44,25 @@ async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan
     session.add(sub)
     await session.flush()
     return sub
+
+
+async def reduce_time(session: AsyncSession, coach_id: int, days: int | None) -> datetime | None:
+    """کم‌کردن از زمان باقی‌مانده (None = صفر کردن). ردیف‌ها حذف نمی‌شوند و حساب دست نمی‌خورد.
+
+    خروجی: پایان تازه، یا None اگر اشتراک فعالی نبود.
+    """
+    now = utcnow()
+    end = await active_until(session, coach_id)
+    if end is None or end <= now:
+        return None
+    new_end = now if days is None else max(now, end - timedelta(days=days))
+    rows = (await session.execute(
+        select(Subscription).where(Subscription.coach_id == coach_id).order_by(Subscription.id))).scalars().all()
+    cut = [r for r in rows if as_utc(r.ends_at) > new_end]
+    for r in cut:
+        r.ends_at, r.starts_at = new_end, min(as_utc(r.starts_at), new_end)
+        r.reminded_3d = r.reminded_1d = r.expired_notified = True   # جلوگیری از یادآوری تکراری
+    if new_end > now:   # فقط یک ردیف یادآوری‌های تازه را بفرستد
+        cut[-1].reminded_3d = cut[-1].reminded_1d = cut[-1].expired_notified = False
+    await session.flush()
+    return new_end

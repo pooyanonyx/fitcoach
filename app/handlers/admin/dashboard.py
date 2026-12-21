@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.filters.role import RoleFilter
 from app.bot.keyboards import menus as M
+from app.bot.keyboards.menus import back_keyboard, menu_for_role
 from app.bot.states import AdminStates
 from app.config import Settings
 from app.database.models import (
@@ -22,7 +23,7 @@ from app.services.exercise_service import storage_used, total_media_bytes
 from app.services.notification_service import safe_send
 from app.services.payment_notify import review_caption, review_keyboard
 from app.utils.dates import fmt_date, utcnow
-from app.utils.text import esc, money
+from app.utils.text import esc, money, parse_int
 
 router = Router(name="admin_dashboard")
 router.message.filter(RoleFilter(Role.ADMIN))
@@ -31,7 +32,7 @@ router.callback_query.filter(RoleFilter(Role.ADMIN))
 
 # ---------- مربیان ----------
 async def _coach_list(session: AsyncSession, page: int, only_sub_issue: bool = False):
-    stmt = select(Coach).join(User, User.id == Coach.user_id)
+    stmt = select(Coach).join(User, User.id == Coach.user_id).where(User.role == Role.COACH)
     rows = (await session.execute(stmt.order_by(Coach.id.desc()))).scalars().all()
     items = []
     for c in rows:
@@ -93,7 +94,8 @@ async def _coach_detail(cb: CallbackQuery, session: AsyncSession, coach_id: int,
     used = await storage_used(session, c.id)
     status = "—"
     if end:
-        status = ("فعال تا " if end > utcnow() else "منقضی از ") + fmt_date(end)
+        status = (f"فعال تا {fmt_date(end)} ({(end - utcnow()).days} روز مانده)" if end > utcnow()
+                  else f"منقضی از {fmt_date(end)}")
     u = c.user
     text = (f"<b>{esc(u.full_name)}</b> (@{esc(u.username or '-')})\nشناسه: <code>{u.telegram_id}</code>\n"
             f"وضعیت حساب: {'فعال' if u.is_active else '⛔ غیرفعال'}\nاشتراک: {status}\n"
@@ -101,6 +103,9 @@ async def _coach_detail(cb: CallbackQuery, session: AsyncSession, coach_id: int,
     markup = kb([
         [btn("🔒 غیرفعال‌سازی" if u.is_active else "🔓 فعال‌سازی", f"adm:ct:{c.id}:{page}")],
         [btn("➕ ۳۰ روز اشتراک", f"adm:cg:{c.id}:30:{page}"), btn("➕ ۳۶۵ روز", f"adm:cg:{c.id}:365:{page}")],
+        [btn("➖ ۷ روز", f"adm:sr:{c.id}:7:{page}"), btn("➖ ۳۰ روز", f"adm:sr:{c.id}:30:{page}"),
+         btn("➖ تعداد دلخواه", f"adm:sc:{c.id}")],
+        [btn("0️⃣ صفر کردن اشتراک", f"adm:sr:{c.id}:0:{page}")],
         [btn("⬅️ بازگشت", f"adm:cl:{page}")],
     ])
     await show(cb, text, markup)
@@ -191,13 +196,21 @@ async def code_revoke(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
 async def _render_pending(target, session, page=0):
     stmt = select(Invoice).where(Invoice.status == InvoiceStatus.RECEIPT_SENT)
     total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
-    rows = (await session.execute(stmt.order_by(Invoice.id).offset(page * PER_PAGE).limit(PER_PAGE))).scalars().all()
+    export = [btn("📤 خروجی فاکتورها (CSV)", "adm:csv")]
     if not total:
-        await show(target, "✅ رسید در انتظار بررسی وجود ندارد.")
+        await show(target, "✅ رسید در انتظار بررسی وجود ندارد.", kb([export]))
         return
-    buttons = [[btn(f"#{i.id} | {esc(i.coach.user.full_name)} | {money(i.amount)}", f"adm:pd:{i.id}")] for i in rows]
-    buttons.append(pager("adm:pl", page, total))
+    rows = (await session.execute(stmt.order_by(Invoice.id).offset(page * PER_PAGE).limit(PER_PAGE))).scalars().all()
+    buttons = [[btn(f"#{i.id} | {i.coach.user.full_name} | {money(i.amount)}", f"adm:pd:{i.id}")] for i in rows]
+    buttons += [pager("adm:pl", page, total), export]
     await show(target, f"<b>رسیدهای در انتظار بررسی</b> ({total})", kb([b for b in buttons if b]))
+
+
+@router.callback_query(F.data == "adm:csv")
+async def payments_csv(cb: CallbackQuery, session: AsyncSession):
+    await cb.message.answer_document(BufferedInputFile(await payment_service.export_csv(session), "invoices.csv"),
+                                     caption="همه‌ی فاکتورها")
+    await cb.answer()
 
 
 @router.message(F.text == M.A_PAYMENTS)
@@ -245,7 +258,8 @@ async def payment_approve(cb: CallbackQuery, session: AsyncSession, auth: AuthCo
         return
     inv = await session.get(Invoice, arg(cb, 2))
     await safe_send(bot, inv.coach.user.telegram_id,
-                    f"✅ پرداخت شما تأیید شد.\nاشتراک {subs.PLAN_LABEL[inv.plan]} تا <b>{fmt_date(sub.ends_at)}</b> فعال است.")
+                    f"✅ پرداخت شما تأیید شد.\nاشتراک {subs.PLAN_LABEL[inv.plan]} تا <b>{fmt_date(sub.ends_at)}</b> فعال است.",
+                    reply_markup=menu_for_role(Role.COACH, inv.coach.user.is_active))
     await _finish_review(cb, f"✅ فاکتور #{inv.id} تأیید و اشتراک فعال شد.")
 
 
@@ -257,7 +271,7 @@ async def payment_reject_start(cb: CallbackQuery, session: AsyncSession, state: 
         return
     await state.set_state(AdminStates.reject_reason)
     await state.update_data(invoice_id=inv.id)
-    await cb.message.answer("دلیل رد را بنویسید (برای بدون دلیل «-» بفرستید):")
+    await cb.message.answer("دلیل رد را بنویسید (برای بدون دلیل «-» بفرستید):", reply_markup=back_keyboard())
     await cb.answer()
 
 
@@ -270,12 +284,14 @@ async def payment_reject_finish(message: Message, session: AsyncSession, auth: A
     try:
         inv = await payment_service.reject(session, data["invoice_id"], auth.user_id, reason)
     except payment_service.PaymentError as exc:
-        await message.answer(f"⚠️ {esc(str(exc))}")
+        await message.answer(f"⚠️ {esc(str(exc))}", reply_markup=menu_for_role(Role.ADMIN))
         return
     await safe_send(bot, inv.coach.user.telegram_id,
                     f"❌ رسید فاکتور #{inv.id} رد شد." + (f"\nدلیل: {esc(reason)}" if reason else "")
-                    + "\nدر صورت نیاز از «اشتراک من» فاکتور جدید بسازید.")
-    await message.answer(f"❌ فاکتور #{inv.id} رد شد و به مربی اطلاع داده شد.")
+                    + "\nمی‌توانید دوباره فاکتور بسازید و رسید درست را بفرستید.",
+                    reply_markup=kb([[btn("🔁 فاکتور جدید همین طرح", f"sub:buy:{inv.plan.value}")]]))
+    await message.answer(f"❌ فاکتور #{inv.id} رد شد و به خریدار اطلاع داده شد.",
+                         reply_markup=menu_for_role(Role.ADMIN))
 
 
 # ---------- تنظیمات ----------
@@ -325,7 +341,7 @@ async def setting_edit(cb: CallbackQuery, session: AsyncSession, settings: Setti
         return
     await state.set_state(AdminStates.setting_value)
     await state.update_data(key=key)
-    await cb.message.answer(f"مقدار جدید «{d.label}» را بفرستید.\n{d.hint}".strip())
+    await cb.message.answer(f"مقدار جدید «{d.label}» را بفرستید.\n{d.hint}".strip(), reply_markup=back_keyboard())
     await cb.answer()
 
 
@@ -344,7 +360,7 @@ async def setting_save(message: Message, session: AsyncSession, settings: Settin
     await record_audit(session, action="setting.changed", actor_user_id=auth.user_id,
                        actor_telegram_id=auth.telegram_id, target_type="setting", target_id=d.key,
                        details=None if d.key.startswith("card") else {"value": value})
-    await message.answer("✅ ذخیره شد.")
+    await message.answer("✅ ذخیره شد.", reply_markup=menu_for_role(Role.ADMIN))
     await _render_settings(message, session, settings, d.group)
 
 
@@ -359,11 +375,15 @@ async def stats(message: Message, session: AsyncSession, state: FSMContext):
     revenue = await session.scalar(select(func.coalesce(func.sum(Invoice.amount), 0)).where(
         Invoice.status == InvoiceStatus.APPROVED, Invoice.is_simulated.is_(False)))
     media = await total_media_bytes(session)
+    coaches = await session.scalar(select(func.count(Coach.id)).join(User, User.id == Coach.user_id)
+                                   .where(User.role == Role.COACH))
+    by_status = dict((await session.execute(select(Invoice.status, func.count()).group_by(Invoice.status))).all())
+    invoices = " · ".join(f"{payment_service.STATUS_LABEL[k]}: {v}" for k, v in by_status.items()) or "—"
     await message.answer(
         "<b>آمار سیستم</b>\n"
-        f"مربیان: {await count(Coach)} (اشتراک فعال: {active})\nورزشکاران: {await count(Athlete)}\n"
+        f"مربیان: {coaches} (اشتراک فعال: {active})\nورزشکاران: {await count(Athlete)}\n"
         f"برنامه‌ها: {await count(Program)}\nرسید در انتظار: {await count(Invoice, Invoice.status == InvoiceStatus.RECEIPT_SENT)}\n"
-        f"درآمد تأییدشده: {money(revenue)} تومان\nفضای رسانه: {media / 1048576:.1f} MB")
+        f"درآمد تأییدشده: {money(revenue)} تومان\nفضای رسانه: {media / 1048576:.1f} MB\nفاکتورها: {invoices}")
 
 
 @router.message(F.text == M.A_AUDIT)
@@ -372,6 +392,59 @@ async def audit(message: Message, session: AsyncSession, state: FSMContext):
     rows = (await session.execute(select(AuditLog).order_by(AuditLog.id.desc()).limit(20))).scalars().all()
     lines = [f"{fmt_date(r.created_at, True)} | {esc(r.action)} | {esc(r.target_type or '')}:{esc(r.target_id or '')}" for r in rows]
     await message.answer("<b>۲۰ رویداد اخیر</b>\n" + ("\n".join(lines) or "—"))
+
+
+# ---------- کاهش / صفر کردن اشتراک ----------
+def _what(days: int) -> str:
+    return "کل اشتراک باقی‌مانده صفر شود" if days == 0 else f"{days} روز از اشتراک کم شود"
+
+
+@router.callback_query(F.data.startswith("adm:sr:"))
+async def reduce_confirm(cb: CallbackQuery):
+    coach_id, days, page = arg(cb, 2), arg(cb, 3), arg(cb, 4)
+    await show(cb, f"{_what(days)}؟\nحساب کاربر فعال می‌ماند و داده‌ای حذف نمی‌شود.",
+               kb([[btn("✅ بله", f"adm:sy:{coach_id}:{days}:{page}"), btn("⬅️ انصراف", f"adm:cd:{coach_id}:{page}")]]))
+
+
+async def _reduce(session: AsyncSession, auth: AuthContext, bot: Bot, coach_id: int, days: int) -> str:
+    c = await session.get(Coach, coach_id)
+    if c is None or days < 0:
+        return "پیدا نشد."
+    end = await subs.reduce_time(session, c.id, days or None)
+    if end is None:
+        return "این مربی اشتراک فعالی ندارد."
+    await record_audit(session, action="subscription.reduced", actor_user_id=auth.user_id,
+                       actor_telegram_id=auth.telegram_id, target_type="coach", target_id=c.id,
+                       details={"days": days or "all"})
+    result = f"اشتراک تا {fmt_date(end, True)} است." if end > utcnow() else "اشتراک به پایان رسید."
+    await safe_send(bot, c.user.telegram_id,
+                    f"ℹ️ مدیر زمان اشتراک شما را تغییر داد. {result}\nتمدید از «اشتراک من» ممکن است.")
+    return "✅ " + result
+
+
+@router.callback_query(F.data.startswith("adm:sy:"))
+async def reduce_apply(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, bot: Bot):
+    note = await _reduce(session, auth, bot, arg(cb, 2), arg(cb, 3, -1))
+    await show(cb, esc(note), kb([[btn("⬅️ بازگشت به مربی", f"adm:cd:{arg(cb, 2)}:{arg(cb, 4)}")]]))
+
+
+@router.callback_query(F.data.startswith("adm:sc:"))
+async def reduce_custom(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminStates.reduce_days)
+    await state.update_data(coach_id=arg(cb, 2))
+    await cb.message.answer("چند روز کم شود؟ یک عدد بفرستید.", reply_markup=back_keyboard())
+    await cb.answer()
+
+
+@router.message(AdminStates.reduce_days, F.text)
+async def reduce_custom_apply(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext, bot: Bot):
+    days = parse_int(message.text, 1, 3650)
+    if days is None:
+        await message.answer("یک عدد بین ۱ تا ۳۶۵۰ بفرستید.")
+        return
+    coach_id = (await state.get_data()).get("coach_id", 0)
+    await state.clear()
+    await message.answer(esc(await _reduce(session, auth, bot, coach_id, days)), reply_markup=menu_for_role(Role.ADMIN))
 
 
 def build_router() -> Router:

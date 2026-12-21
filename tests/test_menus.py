@@ -9,11 +9,11 @@ def _texts(markup):
 
 
 def test_menus_match_spec_sizes_and_contents():
-    assert len(ADMIN_MENU) == 10 and len(COACH_MENU) == 10 and len(ATHLETE_MENU) == 5
+    assert len(ADMIN_MENU) == 12 and len(COACH_MENU) == 11 and len(ATHLETE_MENU) == 6
     assert _texts(menu_for_role(Role.COACH)) == COACH_MENU
     assert _texts(menu_for_role(Role.ADMIN)) == ADMIN_MENU
     assert _texts(menu_for_role(Role.ATHLETE)) == ATHLETE_MENU
 
 
 def test_no_role_gets_no_menu():
-    assert isinstance(menu_for_role(None), ReplyKeyboardRemove)
+    assert isinstance(menu_for_role(None, active=False), ReplyKeyboardRemove)

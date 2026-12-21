@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
     ActivationCode, Athlete, CodeAttempt, CodeKind, CodeStatus, Coach, CoachAthlete,
-    Plan, Role, User,
+    Invoice, InvoiceStatus, Plan, Role, User,
 )
 from app.security.audit import record_audit
 from app.utils.dates import utcnow
@@ -127,6 +127,15 @@ async def redeem(session: AsyncSession, user: User, raw_code: str, *, admin_ids:
         if coach is None or not coach.user.is_active:
             raise CodeError("مربی این دعوت‌نامه در دسترس نیست.")
 
+    own = (await session.execute(select(Coach).where(Coach.user_id == user.id))).scalar_one_or_none()
+    if own is not None and row.kind == CodeKind.ATHLETE_INVITE:
+        if (await session.execute(select(Invoice.id).where(
+                Invoice.coach_id == own.id, Invoice.status == InvoiceStatus.RECEIPT_SENT).limit(1))).first():
+            raise CodeError("رسید خرید اشتراک شما در انتظار بررسی است؛ تا اعلام نتیجه کد دعوت ثبت نمی‌شود.")
+        await session.execute(update(Invoice).where(
+            Invoice.coach_id == own.id, Invoice.status == InvoiceStatus.PENDING)
+            .values(status=InvoiceStatus.CANCELLED))
+
     claimed = await session.execute(
         update(ActivationCode)
         .where(ActivationCode.id == row.id, ActivationCode.status == CodeStatus.ACTIVE)
@@ -137,7 +146,7 @@ async def redeem(session: AsyncSession, user: User, raw_code: str, *, admin_ids:
 
     if row.kind == CodeKind.COACH_ACTIVATION:
         user.role = Role.COACH
-        coach = Coach(user_id=user.id)
+        coach = own or Coach(user_id=user.id)
         session.add(coach)
         await session.flush()
         if trial_days > 0:

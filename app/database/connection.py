@@ -42,7 +42,7 @@ async def database_is_migrated(engine: AsyncEngine) -> bool:
     async with engine.connect() as conn:
         def ready(sync_conn) -> bool:
             db = inspect(sync_conn)
-            return db.has_table("users") and db.has_table("exercises") and any(
+            return db.has_table("users") and db.has_table("exercises") and db.has_table("ticket_messages") and any(
                 c["name"] == "public_token" for c in db.get_columns("exercises"))
 
         return await conn.run_sync(ready)

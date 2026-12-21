@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from aiogram import BaseMiddleware
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove
 
-from app.security.authorization import AuthContext, resolve_role
+from app.security.authorization import INACTIVE, AuthContext, resolve_role
 from app.services.user_service import get_or_create_user
 
 
@@ -40,4 +40,13 @@ class AuthMiddleware(BaseMiddleware):
             telegram_id=tg_user.id, user_id=user.id, role=role, is_active=user.is_active
         )
         data["role"] = role
+        # دسترسی غیرفعال = هیچ بخشی از ربات (ادمین‌ها هرگز مسدود نمی‌شوند). داده‌ها دست نمی‌خورند.
+        # تنها استثنا: لینک عمومی GIF که برای هر کسی باز است.
+        public = isinstance(event, Message) and (event.text or "").startswith("/start g_")
+        if not user.is_active and tg_user.id not in self.admin_ids and not public:
+            if isinstance(event, CallbackQuery):
+                await event.answer(INACTIVE, show_alert=True)
+            elif isinstance(event, Message):
+                await event.answer(INACTIVE, reply_markup=ReplyKeyboardRemove())
+            return None
         return await handler(event, data)

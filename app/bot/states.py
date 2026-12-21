@@ -4,6 +4,8 @@ from aiogram.fsm.state import State, StatesGroup
 class AdminStates(StatesGroup):
     reject_reason = State()
     setting_value = State()
+    ticket_reply = State()
+    reduce_days = State()
 
 
 class CoachStates(StatesGroup):
@@ -25,3 +27,8 @@ class ExerciseAdminStates(StatesGroup):
     bank_search = State()
     bank_name = State()
     instr = State()   # متن مراحل اجرای حرکت
+
+
+class UserStates(StatesGroup):
+    ticket = State()   # پیام پشتیبانی
+    code = State()     # کد فعال‌سازی/دعوت

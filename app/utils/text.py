@@ -25,8 +25,8 @@ def money(amount) -> str:
 
 
 def format_card(card: str) -> str:
-    s = re.sub(r"\D", "", card or "")
-    return " ".join(s[i:i + 4] for i in range(0, len(s), 4))
+    """بدون فاصله: در متن راست‌به‌چپ، گروه‌های فاصله‌دار برعکس چیده می‌شوند."""
+    return re.sub(r"\D", "", en_digits(card))
 
 
 def parse_int(raw: str, lo: int = 0, hi: int = 10**12) -> int | None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    BigInteger, Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint,
+    BigInteger, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -72,8 +72,38 @@ class Invoice(Base):
     reviewed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reject_reason: Mapped[str | None] = mapped_column(String(300))
+    receipt_text: Mapped[str | None] = mapped_column(String(1000))   # رسید متنی
+    expiry_reminded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    admin_reminded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
     coach: Mapped["Coach"] = relationship(lazy="joined")  # noqa: F821
+
+
+class Ticket(Base):
+    """گفتگوی پشتیبانی. هر کاربر حداکثر یک تیکت باز دارد (قید یکتای جزئی)."""
+
+    __tablename__ = "tickets"
+    __table_args__ = (Index("uq_tickets_one_open", "user_id", unique=True,
+                            sqlite_where=text("status = 'OPEN'"), postgresql_where=text("status = 'OPEN'")),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(8), default="OPEN", index=True)  # OPEN | CLOSED
+    created_at: Mapped[datetime] = _ts()
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+class TicketMessage(Base):
+    __tablename__ = "ticket_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id"), index=True)
+    sender_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    from_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    text: Mapped[str] = mapped_column(Text, default="")
+    photo_file_id: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = _ts()
 
 
 class Subscription(Base):

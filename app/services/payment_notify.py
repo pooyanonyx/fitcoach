@@ -20,14 +20,16 @@ def review_caption(inv: Invoice, duplicate: Invoice | None = None) -> str:
             if duplicate else "")
     sim = "🧪 <b>فاکتور شبیه‌سازی (توسعه)</b>\n" if inv.is_simulated else ""
     return (f"🧾 <b>رسید پرداخت</b>\n{sim}{warn}"
-            f"فاکتور: #{inv.id}\nمربی: {esc(u.full_name)} (@{esc(u.username or '-')})\n"
+            f"فاکتور: #{inv.id}\nخریدار: {esc(u.full_name)} (@{esc(u.username or '-')})\n"
             f"شناسه: <code>{u.telegram_id}</code>\nطرح: {PLAN_LABEL[inv.plan]}\n"
             f"مبلغ: <b>{money(inv.amount)}</b> تومان\nکارت مقصد: <code>{format_card(inv.card_number) or '—'}</code>\n"
-            f"زمان ارسال: {fmt_date(inv.receipt_sent_at, True)}")
+            f"زمان ارسال: {fmt_date(inv.receipt_sent_at, True)}"
+            + (f"\n\n📝 رسید متنی:\n{esc(inv.receipt_text[:500])}" if inv.receipt_text else ""))
 
 
 def review_keyboard(invoice_id: int):
-    return kb([[btn("✅ تأیید", f"adm:pa:{invoice_id}"), btn("❌ رد", f"adm:pr:{invoice_id}")]])
+    return kb([[btn("✅ تأیید", f"adm:pa:{invoice_id}"), btn("❌ رد", f"adm:pr:{invoice_id}")],
+               [btn("💬 پیام به خریدار", f"adm:pm:{invoice_id}")]])
 
 
 async def send_review(bot: Bot, chat_id: int, inv: Invoice, duplicate: Invoice | None = None) -> bool:
@@ -36,7 +38,7 @@ async def send_review(bot: Bot, chat_id: int, inv: Invoice, duplicate: Invoice |
         if inv.receipt_file_id:
             await bot.send_photo(chat_id, inv.receipt_file_id, caption=cap, reply_markup=markup)
         else:
-            await bot.send_message(chat_id, cap + "\n(رسید تصویری ندارد)", reply_markup=markup)
+            await bot.send_message(chat_id, cap + ("" if inv.receipt_text else "\n(رسید تصویری ندارد)"), reply_markup=markup)
         return True
     except TelegramAPIError:
         try:  # شاید فایل سند باشد نه عکس

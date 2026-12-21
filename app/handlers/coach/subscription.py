@@ -4,14 +4,17 @@ from __future__ import annotations
 import logging
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import BaseFilter, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import BufferedInputFile, CallbackQuery, Message
+from aiogram.types import CallbackQuery, CopyTextButton, InlineKeyboardButton, Message
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.keyboards import menus as M
 from app.bot.states import CoachStates
 from app.config import Settings
-from app.database.models import Invoice, InvoiceStatus, Plan
+from app.database.models import Invoice, InvoiceStatus, Plan, Role
 from app.handlers.helpers import arg, btn, current_coach, kb, show
 from app.security.authorization import AuthContext
 from app.services import payment_service as pay, settings_service as cfg, subscription_service as subs
@@ -23,6 +26,21 @@ from app.utils.text import esc, format_card, money
 
 log = logging.getLogger(__name__)
 router = Router(name="coach_subscription")
+
+
+class BuyerFilter(BaseFilter):
+    """مربی، یا کاربر هنوز فعال‌نشده (خرید بدون کد). ورزشکار و ادمین نه."""
+
+    async def __call__(self, event, role: Role | None = None, auth: AuthContext | None = None) -> bool:
+        return role == Role.COACH or (role is None and auth is not None and auth.is_active)
+
+
+router.message.filter(BuyerFilter())
+router.callback_query.filter(BuyerFilter())
+
+
+def menu_button() -> list:
+    return [btn(M.BACK, "nav:home")]
 MAX_RECEIPT_BYTES = 10 * 1024 * 1024
 
 
@@ -32,48 +50,102 @@ def invoice_text(inv: Invoice, minutes_left: int) -> str:
     return (f"🧾 <b>فاکتور #{inv.id}</b> — اشتراک {subs.PLAN_LABEL[inv.plan]}\n"
             f"💰 مبلغ: <b>{money(inv.amount)}</b> تومان\n{card}"
             f"⏳ اعتبار فاکتور: {minutes_left} دقیقه (تا {fmt_date(inv.expires_at, True)})\n\n"
-            "پس از واریز، «ارسال رسید» را بزنید و عکس رسید را بفرستید.")
+            "⚠️ مبلغ را دقیق واریز کنید. پس از واریز، «پرداخت کردم» را بزنید و عکس رسید "
+            "(یا متن آن با شماره پیگیری) را بفرستید.")
 
 
-@router.message(F.text == M.C_SUB)
+def invoice_keyboard(inv: Invoice):
+    rows = []
+    if inv.card_number:
+        rows.append([InlineKeyboardButton(text="📋 کپی شماره کارت",
+                                          copy_text=CopyTextButton(text=format_card(inv.card_number)))])
+    rows.append([btn("✅ پرداخت کردم | ارسال رسید", f"sub:rc:{inv.id}")])
+    if inv.is_simulated:
+        rows.append([btn("🧪 شبیه‌سازی پرداخت (توسعه)", f"sub:sim:{inv.id}")])
+    rows.append([btn("❌ لغو فاکتور", f"sub:x:{inv.id}")])
+    rows.append(menu_button())
+    return kb(rows)
+
+
+def _minutes_left(inv: Invoice) -> int:
+    return max(1, int((as_utc(inv.expires_at) - utcnow()).total_seconds() // 60))
+
+
+@router.message(F.text.in_({M.C_SUB, M.V_BUY}))
 async def sub_menu(message: Message, session: AsyncSession, auth: AuthContext, settings: Settings, state: FSMContext):
     await state.clear()
     coach = await current_coach(session, auth)
-    end = await subs.active_until(session, coach.id)
+    end = await subs.active_until(session, coach.id) if coach else None
     if end and end > utcnow():
         status = f"✅ فعال تا <b>{fmt_date(end)}</b> ({(end - utcnow()).days} روز مانده)"
     elif end:
         status = (f"⛔ منقضی‌شده در {fmt_date(end)}\nبرنامه‌های قبلی را می‌توانید ببینید و خروجی بگیرید؛ "
                   "برای ساخت برنامه‌ی جدید تمدید کنید.")
     else:
-        status = "هنوز اشتراکی ندارید."
+        status = "طرح را انتخاب کنید؛ پس از تأیید پرداخت حساب مربی خودکار فعال می‌شود."
     pm, py = await cfg.get_value(session, settings, "price_monthly"), await cfg.get_value(session, settings, "price_yearly")
     await message.answer(
-        f"<b>اشتراک من</b>\n{status}\n\nتعداد ورزشکار نامحدود است.",
+        f"<b>اشتراک مربی</b>\n{status}\n\nتعداد ورزشکار نامحدود است.",
         reply_markup=kb([[btn(f"ماهانه — {money(pm)} تومان", "sub:buy:MONTHLY")],
-                         [btn(f"سالانه — {money(py)} تومان", "sub:buy:YEARLY")]]))
+                         [btn(f"سالانه — {money(py)} تومان", "sub:buy:YEARLY")],
+                         [btn("🧾 فاکتورهای من", "sub:list")], menu_button()]))
+
+
+async def _invoice_list(message: Message, session: AsyncSession, auth: AuthContext):
+    coach = await current_coach(session, auth)
+    rows = [] if coach is None else (await session.execute(
+        select(Invoice).where(Invoice.coach_id == coach.id).order_by(Invoice.id.desc()).limit(10))).scalars().all()
+    lines = [f"#{i.id} | {subs.PLAN_LABEL[i.plan]} | {money(i.amount)} تومان | {pay.STATUS_LABEL[i.status]}"
+             + (f"\nدلیل رد: {esc(i.reject_reason)}" if i.reject_reason else "") for i in rows]
+    buttons = [[btn(f"💳 ادامه‌ی پرداخت #{i.id}", f"sub:show:{i.id}")]
+               for i in rows if i.status == InvoiceStatus.PENDING and not pay.is_expired(i)]
+    buttons.append(menu_button())
+    await message.answer("<b>فاکتورهای من</b>\n" + ("\n".join(lines) or "هنوز فاکتوری ندارید."),
+                         reply_markup=kb(buttons))
+
+
+@router.message(F.text == M.V_INVOICES)
+async def invoices_menu(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.clear()
+    await _invoice_list(message, session, auth)
+
+
+@router.callback_query(F.data == "sub:list")
+async def invoices_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    await _invoice_list(cb.message, session, auth)
+    await cb.answer()
+
+
+@router.message(F.text == M.V_HELP)
+async def buy_help(message: Message, role: Role | None):
+    await message.answer("<b>راهنمای خرید</b>\n۱) «خرید اشتراک مربی» و طرح را انتخاب کنید.\n"
+                         "۲) مبلغ را کارت‌به‌کارت کنید.\n۳) «پرداخت کردم» را بزنید و رسید را بفرستید.\n"
+                         "۴) پس از تأیید ادمین، منوی مربی خودکار باز می‌شود.", reply_markup=M.menu_for_role(role))
 
 
 @router.callback_query(F.data.startswith("sub:buy:"))
 async def buy(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, settings: Settings):
-    coach = await current_coach(session, auth)
+    coach = await pay.coach_for_purchase(session, auth.user_id)
     try:
         inv = await pay.create_invoice(session, settings, coach.id, Plan(cb.data.split(":")[2]))
     except (pay.PaymentError, ValueError) as exc:
         await cb.answer(str(exc), show_alert=True)
         return
-    rows = [[btn("📤 ارسال رسید", f"sub:rc:{inv.id}")]]
-    if inv.is_simulated:
-        rows.append([btn("🧪 شبیه‌سازی پرداخت (توسعه)", f"sub:sim:{inv.id}")])
-    rows.append([btn("❌ لغو فاکتور", f"sub:x:{inv.id}")])
-    minutes = max(1, int((as_utc(inv.expires_at) - utcnow()).total_seconds() // 60))
-    await cb.message.answer(invoice_text(inv, minutes), reply_markup=kb(rows))
+    await cb.message.answer(invoice_text(inv, _minutes_left(inv)), reply_markup=invoice_keyboard(inv))
     await cb.answer()
+
+
+@router.callback_query(F.data.startswith("sub:show:"))
+async def show_invoice(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    inv = await _own_pending(cb, session, auth)
+    if inv:
+        await cb.message.answer(invoice_text(inv, _minutes_left(inv)), reply_markup=invoice_keyboard(inv))
+        await cb.answer()
 
 
 async def _own_pending(cb: CallbackQuery, session: AsyncSession, auth: AuthContext) -> Invoice | None:
     coach = await current_coach(session, auth)
-    inv = await pay.get_open_invoice(session, coach.id, arg(cb, 2))
+    inv = await pay.get_open_invoice(session, coach.id, arg(cb, 2)) if coach else None
     if inv is None or inv.status != InvoiceStatus.PENDING:
         await cb.answer("این فاکتور دیگر فعال نیست.", show_alert=True)
         return None
@@ -89,7 +161,7 @@ async def cancel_invoice(cb: CallbackQuery, session: AsyncSession, auth: AuthCon
     if inv:
         inv.status = InvoiceStatus.CANCELLED
         await state.clear()
-        await show(cb, f"فاکتور #{inv.id} لغو شد.")
+        await show(cb, f"فاکتور #{inv.id} لغو شد.", kb([menu_button()]))
 
 
 @router.callback_query(F.data.startswith("sub:rc:"))
@@ -98,7 +170,8 @@ async def ask_receipt(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
     if inv:
         await state.set_state(CoachStates.receipt)
         await state.update_data(invoice_id=inv.id)
-        await cb.message.answer("📸 عکس رسید پرداخت را بفرستید (برای انصراف /start).")
+        await cb.message.answer("📸 عکس رسید را بفرستید (یا متن رسید با شماره پیگیری).",
+                                reply_markup=M.back_keyboard())
         await cb.answer()
 
 
@@ -108,13 +181,27 @@ async def _notify_admins(bot: Bot, session: AsyncSession, settings: Settings, in
         await send_review(bot, admin_id, inv, dup)
 
 
-async def _receipt_common(message: Message, session, auth, state, bot, settings, *, file_id, data: bytes | None, ext: str, files: LocalStorage):
-    st = await state.get_data()
+async def _pending_invoice(session: AsyncSession, auth: AuthContext, state: FSMContext) -> Invoice | None:
+    """فاکتورِ انتخاب‌شده؛ و اگر حالت گفتگو از دست رفته (مثلاً ری‌استارت)، آخرین فاکتور منتظر پرداخت."""
     coach = await current_coach(session, auth)
-    inv = await pay.get_open_invoice(session, coach.id, st.get("invoice_id", 0))
+    if coach is None:
+        return None
+    wanted = (await state.get_data()).get("invoice_id")
+    if wanted:
+        return await pay.get_open_invoice(session, coach.id, wanted)
+    inv = (await session.execute(select(Invoice).where(
+        Invoice.coach_id == coach.id, Invoice.status == InvoiceStatus.PENDING)
+        .order_by(Invoice.id.desc()).limit(1))).scalar_one_or_none()
+    return inv if inv and not pay.is_expired(inv) else None
+
+
+async def _receipt_common(message: Message, session, auth, state, bot, settings, role, files: LocalStorage, *,
+                          file_id: str | None = None, data: bytes | None = None, ext: str = "jpg",
+                          text: str | None = None):
+    inv = await _pending_invoice(session, auth, state)
     if inv is None:
         await state.clear()
-        await message.answer("فاکتوری پیدا نشد.")
+        await message.answer("فاکتور منتظر پرداختی ندارید.", reply_markup=M.menu_for_role(role))
         return
     path = fhash = None
     if data is not None:
@@ -122,44 +209,68 @@ async def _receipt_common(message: Message, session, auth, state, bot, settings,
         path = files.new_path("receipts", ext)
         files.write(path, data)
     try:
-        await pay.submit_receipt(session, inv, file_id=file_id, path=path, file_hash=fhash)
+        await pay.submit_receipt(session, inv, file_id=file_id, path=path, file_hash=fhash, text=text)
     except pay.PaymentError as exc:
         files.delete(path)
         await state.clear()
-        await message.answer(f"⚠️ {esc(str(exc))}")
+        await message.answer(f"⚠️ {esc(str(exc))}", reply_markup=M.menu_for_role(role))
         return
+    await session.commit()   # رسید پیش از اطلاع‌رسانی ذخیره شود
     await state.clear()
-    await message.answer("✅ رسید دریافت شد و برای بررسی ادمین ارسال شد. نتیجه به شما اطلاع داده می‌شود.")
+    await message.answer("✅ رسید دریافت شد و برای بررسی ادمین ارسال شد. نتیجه به شما اطلاع داده می‌شود.",
+                         reply_markup=M.menu_for_role(role))
     await _notify_admins(bot, session, settings, inv)
 
 
-@router.message(CoachStates.receipt, F.photo)
+async def _download(message: Message, bot: Bot, file_id: str) -> bytes | None:
+    try:
+        buf = await bot.download(file_id)
+        return buf.read()
+    except TelegramAPIError as exc:
+        log.warning("دانلود رسید ناموفق: %s", exc)
+        await message.answer("دریافت عکس از تلگرام ناموفق بود؛ دوباره بفرستید.")
+        return None
+
+
+@router.message(StateFilter(CoachStates.receipt, None), F.photo)
 async def receipt_photo(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext,
-                        bot: Bot, settings: Settings, files: LocalStorage):
+                        bot: Bot, settings: Settings, files: LocalStorage, role: Role | None):
     photo = message.photo[-1]
     if (photo.file_size or 0) > MAX_RECEIPT_BYTES:
         await message.answer("حجم عکس زیاد است.")
         return
-    buf = await bot.download(photo.file_id)
-    await _receipt_common(message, session, auth, state, bot, settings, file_id=photo.file_id,
-                          data=buf.read() if buf else None, ext="jpg", files=files)
+    data = await _download(message, bot, photo.file_id)
+    if data is not None:
+        await _receipt_common(message, session, auth, state, bot, settings, role, files,
+                              file_id=photo.file_id, data=data)
 
 
-@router.message(CoachStates.receipt, F.document)
+@router.message(StateFilter(CoachStates.receipt, None), F.document)
 async def receipt_doc(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext,
-                      bot: Bot, settings: Settings, files: LocalStorage):
+                      bot: Bot, settings: Settings, files: LocalStorage, role: Role | None):
     doc = message.document
     if not (doc.mime_type or "").startswith("image/") or (doc.file_size or 0) > MAX_RECEIPT_BYTES:
         await message.answer("فقط تصویر رسید (حداکثر ۱۰MB) پذیرفته می‌شود.")
         return
-    buf = await bot.download(doc.file_id)
-    await _receipt_common(message, session, auth, state, bot, settings, file_id=doc.file_id,
-                          data=buf.read() if buf else None, ext=(doc.mime_type.split("/")[1] or "jpg"), files=files)
+    data = await _download(message, bot, doc.file_id)
+    if data is not None:
+        await _receipt_common(message, session, auth, state, bot, settings, role, files,
+                              file_id=doc.file_id, data=data, ext=doc.mime_type.split("/")[1] or "jpg")
+
+
+@router.message(CoachStates.receipt, F.text, ~F.text.startswith("/"))
+async def receipt_text(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext,
+                       bot: Bot, settings: Settings, files: LocalStorage, role: Role | None):
+    body = message.text.strip()
+    if len(body) < 5:
+        await message.answer("متن رسید خیلی کوتاه است؛ مبلغ، تاریخ و شماره پیگیری را بنویسید.")
+        return
+    await _receipt_common(message, session, auth, state, bot, settings, role, files, text=body[:1000])
 
 
 @router.message(CoachStates.receipt)
 async def receipt_other(message: Message):
-    await message.answer("لطفاً «عکس» رسید را بفرستید. برای انصراف /start را بزنید.")
+    await message.answer("عکس یا متن رسید را بفرستید، یا «🔙 منوی اصلی» را بزنید.")
 
 
 @router.callback_query(F.data.startswith("sub:sim:"))

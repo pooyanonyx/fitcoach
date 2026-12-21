@@ -8,16 +8,19 @@ from app.database.models import Role
 ADMIN_MENU = [
     "مدیریت مربیان", "ساخت کد فعال‌سازی", "کدهای فعال‌سازی", "درخواست‌های پرداخت",
     "مدیریت اشتراک‌ها", "مدیریت حرکات", "تنظیمات پرداخت", "آمار سیستم",
-    "گزارش عملیات", "تنظیمات ربات",
+    "گزارش عملیات", "تنظیمات ربات", "🎫 تیکت‌ها", "👥 کاربران",
 ]
 COACH_MENU = [
     "افزودن ورزشکار", "ورزشکاران من", "ساخت برنامه مستقل (PDF / Excel)", "ساخت برنامه برای ورزشکار",
     "برنامه‌های من",
-    "کتابخانه حرکات", "خروجی PDF و Excel", "اشتراک من", "راهنما", "تنظیمات حساب",
+    "کتابخانه حرکات", "خروجی PDF و Excel", "اشتراک من", "راهنما", "تنظیمات حساب", "🎫 پشتیبانی",
 ]
 ATHLETE_MENU = [
-    "برنامه تمرینی من", "روزهای تمرین", "مشاهده حرکات", "اطلاعات مربی", "راهنما",
+    "برنامه تمرینی من", "روزهای تمرین", "مشاهده حرکات", "اطلاعات مربی", "راهنما", "🎫 پشتیبانی",
 ]
+# کاربری که هنوز فعال نشده است
+VISITOR_MENU = ["⭐ خرید اشتراک مربی", "🧾 فاکتورهای من", "🎫 پشتیبانی", "🔑 وارد کردن کد", "ℹ️ راهنمای خرید"]
+BACK = "🔙 منوی اصلی"
 
 MENUS: dict[Role, list[str]] = {
     Role.ADMIN: ADMIN_MENU,
@@ -26,17 +29,29 @@ MENUS: dict[Role, list[str]] = {
 }
 
 
-def menu_for_role(role: Role | None) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:
-    if role is None:
-        return ReplyKeyboardRemove()
+def _reply(texts: list[str], *sizes: int) -> ReplyKeyboardMarkup:
     builder = ReplyKeyboardBuilder()
-    for text in MENUS[role]:
+    for text in texts:
         builder.button(text=text)
-    builder.adjust(2)
-    return builder.as_markup(resize_keyboard=True)
+    builder.adjust(*sizes)
+    return builder.as_markup(resize_keyboard=True, is_persistent=True)
+
+
+def menu_for_role(role: Role | None, active: bool = True) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:
+    if not active:
+        return ReplyKeyboardRemove()
+    if role is None:
+        return _reply(VISITOR_MENU, 1, 2, 2)
+    return _reply(MENUS[role], 2)
+
+
+def back_keyboard() -> ReplyKeyboardMarkup:
+    """هنگام انتظار برای ورودی کاربر."""
+    return _reply([BACK], 1)
 
 
 # نام‌های ثابت دکمه‌های منو (از همان فهرست‌ها گرفته می‌شود تا نویسه‌ها دقیقاً یکی باشند)
-(A_COACHES, A_NEWCODE, A_CODES, A_PAYMENTS, A_SUBS, A_LIBRARY, A_PAYSET, A_STATS, A_AUDIT, A_SETTINGS) = ADMIN_MENU
-(C_ADD_ATHLETE, C_ATHLETES, C_BUILD_STANDALONE, C_BUILD_ATHLETE, C_PROGRAMS, C_LIBRARY, C_EXPORT, C_SUB, C_HELP, C_ACCOUNT) = COACH_MENU
-(T_PROGRAM, T_DAYS, T_EXERCISES, T_COACH, T_HELP) = ATHLETE_MENU
+(A_COACHES, A_NEWCODE, A_CODES, A_PAYMENTS, A_SUBS, A_LIBRARY, A_PAYSET, A_STATS, A_AUDIT, A_SETTINGS, A_TICKETS, A_USERS) = ADMIN_MENU
+(C_ADD_ATHLETE, C_ATHLETES, C_BUILD_STANDALONE, C_BUILD_ATHLETE, C_PROGRAMS, C_LIBRARY, C_EXPORT, C_SUB, C_HELP, C_ACCOUNT, SUPPORT) = COACH_MENU
+(T_PROGRAM, T_DAYS, T_EXERCISES, T_COACH, T_HELP, _) = ATHLETE_MENU
+(V_BUY, V_INVOICES, _, V_CODE, V_HELP) = VISITOR_MENU

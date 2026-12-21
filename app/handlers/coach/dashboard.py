@@ -7,9 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.filters.role import RoleFilter
 from app.bot.keyboards import menus as M
+from app.bot.keyboards.menus import back_keyboard, menu_for_role
 from app.bot.states import CoachStates
 from app.database.models import Role
-from app.handlers.coach import athletes, builder, subscription
+from app.handlers.coach import athletes, builder
 from app.handlers.helpers import current_coach
 from app.security.authorization import AuthContext
 from app.utils.text import clean_text, esc
@@ -35,7 +36,8 @@ async def account(message: Message, session: AsyncSession, auth: AuthContext, st
     coach = await current_coach(session, auth)
     await state.set_state(CoachStates.display_name)
     await message.answer(f"نام نمایشی فعلی: <b>{esc(coach.display_name or coach.user.full_name)}</b>\n"
-                         "این نام به ورزشکاران و در خروجی‌ها نشان داده می‌شود. نام جدید را بفرستید (یا /start برای انصراف):")
+                         "این نام به ورزشکاران و در خروجی‌ها نشان داده می‌شود. نام جدید را بفرستید:",
+                         reply_markup=back_keyboard())
 
 
 async def account_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
@@ -45,7 +47,7 @@ async def account_save(message: Message, session: AsyncSession, auth: AuthContex
         return
     (await current_coach(session, auth)).display_name = name
     await state.clear()
-    await message.answer("✅ ذخیره شد.")
+    await message.answer("✅ ذخیره شد.", reply_markup=menu_for_role(Role.COACH))
 
 
 def build_router() -> Router:
@@ -56,6 +58,6 @@ def build_router() -> Router:
     router.message.register(help_, F.text == M.C_HELP)
     router.message.register(account, F.text == M.C_ACCOUNT)
     router.message.register(account_save, CoachStates.display_name, F.text)
-    for sub in (subscription, athletes, builder):
+    for sub in (athletes, builder):
         router.include_router(sub.build_router())
     return router
