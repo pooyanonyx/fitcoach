@@ -100,7 +100,7 @@ async def _coach_detail(cb: CallbackQuery, session: AsyncSession, coach_id: int,
     u = c.user
     text = (f"<b>{esc(u.full_name)}</b> (@{esc(u.username or '-')})\nشناسه: <code>{u.telegram_id}</code>\n"
             f"وضعیت حساب: {'فعال' if u.is_active else '⛔ غیرفعال'}\nاشتراک: {status}\n"
-            f"ورزشکاران: {n_ath} | برنامه‌ها: {n_prog}\nفضای رسانه: {used / 1048576:.1f} MB")
+            f"برنامه‌ها: {n_prog}\nفضای رسانه: {used / 1048576:.1f} MB")
     markup = kb([
         [btn("🔒 غیرفعال‌سازی" if u.is_active else "🔓 فعال‌سازی", f"adm:ct:{c.id}:{page}")],
         [btn("➕ ۳۰ روز اشتراک", f"adm:cg:{c.id}:30:{page}"), btn("➕ ۳۶۵ روز", f"adm:cg:{c.id}:365:{page}")],
@@ -423,7 +423,7 @@ async def _stats_text(session: AsyncSession) -> str:
     invoices = " · ".join(f"{payment_service.STATUS_LABEL[k]}: {v}" for k, v in by_status.items()) or "—"
     return (
         "<b>آمار سیستم</b>\n"
-        f"مربیان: {coaches} (اشتراک فعال: {active})\nورزشکاران: {await count(Athlete)}\n"
+        f"مربیان: {coaches} (اشتراک فعال: {active})\n"
         f"برنامه‌ها: {await count(Program)}\nرسید در انتظار: {await count(Invoice, Invoice.status == InvoiceStatus.RECEIPT_SENT)}\n"
         f"درآمد تأییدشده: {money(revenue)} تومان\nفضای رسانه: {media / 1048576:.1f} MB\nفاکتورها: {invoices}")
 

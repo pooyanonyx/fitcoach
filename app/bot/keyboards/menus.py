@@ -14,13 +14,10 @@ ADMIN_MENU = [
     "📚 حرکات", "📊 گزارش و تیکت", "⚙️ تنظیمات",
 ]
 COACH_MENU = [
-    "📋 برنامه‌ها", "👥 ورزشکاران من", "📚 کتابخانه حرکات",
+    "📋 برنامه‌ها", "📚 کتابخانه حرکات",
     "💼 مالی و اشتراک", "👤 حساب کاربری", "🎫 پشتیبانی",
 ]
-ATHLETE_MENU = [
-    "برنامه تمرینی من", "روزهای تمرین", "مشاهده حرکات",
-    "اطلاعات مربی", "راهنما", "🎫 پشتیبانی",
-]
+ATHLETE_MENU = []
 # کاربری که هنوز فعال نشده است
 VISITOR_MENU = ["🛒 خرید اشتراک", "🧾 فاکتورهای من", "🔑 وارد کردن کد", "🎫 پشتیبانی"]
 BACK = "🏠 منوی اصلی"
@@ -28,13 +25,14 @@ BACK = "🏠 منوی اصلی"
 MENUS: dict[Role, list[str]] = {
     Role.ADMIN: ADMIN_MENU,
     Role.COACH: COACH_MENU,
-    Role.ATHLETE: ATHLETE_MENU,
+    Role.ATHLETE: VISITOR_MENU,
 }
 
 # Category button names used by the navigation router.
-CAT_PLANS, CAT_ATHLETES, CAT_LIBRARY, CAT_FINANCE, CAT_ACCOUNT, SUPPORT = COACH_MENU
+CAT_PLANS, CAT_LIBRARY, CAT_FINANCE, CAT_ACCOUNT, SUPPORT = COACH_MENU
 ADM_USERS, ADM_PAY, ADM_PRODUCTS, ADM_EXERCISES, ADM_REPORTS, ADM_SETTINGS = ADMIN_MENU
-(T_PROGRAM, T_DAYS, T_EXERCISES, T_COACH, T_HELP, _SUP) = ATHLETE_MENU
+# Athlete menu removed; constants kept as None for backward compatibility.
+T_PROGRAM = T_DAYS = T_EXERCISES = T_COACH = T_HELP = _SUP = None
 (V_BUY, V_INVOICES, V_CODE, _VSUP) = VISITOR_MENU
 
 # Legacy/internal action labels. They are not on the permanent keyboard anymore,
@@ -55,7 +53,7 @@ _LEGACY_COACH = [
 V_REF = "🎁 کد معرف"
 V_HELP = "ℹ️ راهنمای خرید"
 
-ALL_CATEGORY_TEXTS = frozenset(ADMIN_MENU + COACH_MENU + ATHLETE_MENU + [V_BUY])
+ALL_CATEGORY_TEXTS = frozenset(ADMIN_MENU + COACH_MENU + [V_BUY])
 ALL_MENU_TEXTS = frozenset(t for items in (*MENUS.values(), VISITOR_MENU, [BACK],
                                           _LEGACY_ADMIN, _LEGACY_COACH, [V_REF, V_HELP]) for t in items)
 

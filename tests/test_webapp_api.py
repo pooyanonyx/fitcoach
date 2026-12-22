@@ -77,10 +77,7 @@ async def test_api_auth_role_and_full_plan_wallet_referral_flow(client, session_
     assert me["credits"]["remaining"] == 3 and me["plans"] == []
     assert me["referral_link"].startswith("https://t.me/imfitcoach_bot?start=ref_")
 
-    # ساخت برنامه: نام ورزشکار لازم است و ۱ اعتبار مصرف می‌شود
-    r = await client.post("/api/plans", headers=auth(COACH_TG_ID),
-                          json={"title": "P1", "sessions": [{"title": "S1", "items": [{"id": ex_id, "sets": "3", "reps": "10"}]}]})
-    assert r.status == 400
+    # ساخت برنامه: ۱ اعتبار مصرف می‌شود (بدون نیاز به ورزشکار)
     body = {"title": "P1", "athlete": {"name": "علی", "weight": "80", "height": "180", "notes": "زانو"},
             "sessions": [{"title": "جلسه اول", "items": [{"id": ex_id, "sets": "3", "reps": "10"}]}]}
     r = await client.post("/api/plans", headers=auth(COACH_TG_ID), json=body)

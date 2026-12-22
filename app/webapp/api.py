@@ -299,27 +299,25 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 p = await ps.copy_plan(s, coach.id, src)
                 await ps.set_title(s, p, title)
                 name, weight, height, notes = _athlete_from_body(body)
-                if not name:
-                    name = ps.athlete_display(src, await ps.athlete_of_program(s, src))
-                if len(name) < 2:
-                    raise ps.ProgramError("نام ورزشکار را وارد کنید (برای کپی برنامه با ورزشکار جدید).")
-                await ps.set_athlete_info(s, p, name=name, weight=weight, height=height, notes=notes)
+                if any(k in body for k in ("athlete", "athlete_name", "athlete_weight", "athlete_height", "athlete_notes")):
+                    if not name:
+                        name = ps.athlete_display(src, await ps.athlete_of_program(s, src))
+                    await ps.set_athlete_info(s, p, name=name or None, weight=weight, height=height, notes=notes)
                 if body.get("sessions"):
                     await _apply_sessions(s, p, body["sessions"], notes_fallback=False)
             else:
                 name, weight, height, notes = _athlete_from_body(body)
-                if len(name) < 2:
-                    raise ps.ProgramError("نام ورزشکار را وارد کنید.")
                 # دو کلیک سریع با همان عنوان = همان برنامه (مصرف دوباره‌ی اعتبار نمی‌شود)
                 recent, _ = await ps.list_for_coach(s, coach.id, limit=1)
                 recent_plan = recent[0] if recent else None
-                if (recent_plan and recent_plan.title == title and recent_plan.athlete_name == name
+                if (recent_plan and recent_plan.title == title
                         and recent_plan.confirmed_at and recent_plan.temp
                         and (ps.utcnow() - as_utc(recent_plan.confirmed_at)).total_seconds() < 40):
                     return await plan_detail_for(s, recent[0])
                 p = await ps.create_draft(s, coach.id, None)
                 await ps.set_title(s, p, title)
-                await ps.set_athlete_info(s, p, name=name, weight=weight, height=height, notes=notes)
+                if any(k in body for k in ("athlete", "athlete_name", "athlete_weight", "athlete_height", "athlete_notes")):
+                    await ps.set_athlete_info(s, p, name=name or None, weight=weight, height=height, notes=notes)
                 await _apply_sessions(s, p, body.get("sessions"), notes_fallback=False)
             if body.get("notes") is not None:
                 await ps.set_notes(s, p, str(body["notes"]))
@@ -372,8 +370,6 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             if "sessions" in body:
                 await _apply_sessions(s, p, body["sessions"], notes_fallback=False)
             if p.confirmed_at is None:
-                if p.athlete_id is None and len((p.athlete_name or "").strip()) < 2:
-                    raise ps.ProgramError("نام ورزشکار را وارد کنید.")
                 await ps.complete(s, p)   # ساخت/کپی تازه: ۱ اعتبار هنگام تأیید
             else:
                 if not p.items:

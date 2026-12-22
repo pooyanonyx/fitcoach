@@ -24,35 +24,32 @@ from app.utils.text import esc
 
 router = Router(name="navigation")
 
-COACH_KEYS = {"plans": M.CAT_PLANS, "athletes": M.CAT_ATHLETES, "library": M.CAT_LIBRARY,
+COACH_KEYS = {"plans": M.CAT_PLANS, "library": M.CAT_LIBRARY,
               "finance": M.CAT_FINANCE, "account": M.CAT_ACCOUNT, "support": M.SUPPORT}
 ADMIN_KEYS = {"users": M.ADM_USERS, "pay": M.ADM_PAY, "products": M.ADM_PRODUCTS,
               "exercises": M.ADM_EXERCISES, "reports": M.ADM_REPORTS, "settings": M.ADM_SETTINGS}
-ATHLETE_KEYS = {"program": M.T_PROGRAM, "days": M.T_DAYS, "exercises": M.T_EXERCISES,
-                "coach": M.T_COACH, "help": M.T_HELP, "support": M.SUPPORT}
-
 
 def main_menu_kb(role: Role | None, active: bool = True) -> InlineKeyboardMarkup | None:
     """Inline main menu for the role. Only categories of that role are shown."""
     if not active:
         return None
     if role == Role.COACH:
-        items = [("📋 برنامه‌ها", "plans"), ("👥 ورزشکاران من", "athletes"),
+        items = [("📋 برنامه‌ها", "plans"),
                  ("📚 کتابخانه حرکات", "library"), ("💼 مالی و اشتراک", "finance"),
                  ("👤 حساب کاربری", "account"), ("🎫 پشتیبانی", "support")]
     elif role == Role.ADMIN:
         items = [("👥 کاربران و دسترسی", "users"), ("💳 پرداخت‌ها و مالی", "pay"),
                  ("📦 محصولات و تخفیف", "products"), ("📚 حرکات", "exercises"),
                  ("📊 گزارش و تیکت", "reports"), ("⚙️ تنظیمات", "settings")]
-    elif role == Role.ATHLETE:
-        items = [("برنامه تمرینی من", "program"), ("روزهای تمرین", "days"),
-                 ("مشاهده حرکات", "exercises"), ("اطلاعات مربی", "coach"),
-                 ("راهنما", "help"), ("🎫 پشتیبانی", "support")]
     else:
         items = [("🛒 خرید اشتراک", "buy"), ("🧾 فاکتورهای من", "invoices"),
                  ("🔑 وارد کردن کد", "code"), ("🎫 پشتیبانی", "support")]
-    rows = [[btn(items[i][0], f"nv:c:{items[i][1]}"), btn(items[i + 1][0], f"nv:c:{items[i + 1][1]}")]
-            for i in range(0, len(items), 2)]
+    rows = []
+    for i in range(0, len(items), 2):
+        row = [btn(items[i][0], f"nv:c:{items[i][1]}")]
+        if i + 1 < len(items):
+            row.append(btn(items[i + 1][0], f"nv:c:{items[i + 1][1]}"))
+        rows.append(row)
     return kb(rows)
 
 
@@ -64,15 +61,8 @@ def _submenu_rows(key: str) -> tuple[str, list] | None:
     if key == "plans":
         return ("<b>📋 برنامه‌ها</b>\nچه کاری انجام شود؟", [
             [btn("📋 برنامه‌های من", "prg:m:0:0")],
-            [btn("➕ ساخت برنامه‌ی مستقل", "bld:standalone")],
-            [btn("🏋️ ساخت برنامه برای ورزشکار", "bld:pick:0")],
+            [btn("➕ ساخت برنامه‌ی جدید", "bld:standalone")],
             [btn("📤 خروجی PDF / Excel", "prg:m:0:0")],
-            _home_row(),
-        ])
-    if key == "athletes":
-        return ("<b>👥 ورزشکاران من</b>\nورزشکاران، دعوت‌نامه‌ها و ساخت برنامه:", [
-            [btn("📋 فهرست ورزشکاران", "ath:l:0"), btn("🎟 کدهای دعوت", "ath:inv:0")],
-            [btn("🏋️ ساخت برنامه برای ورزشکار", "bld:pick:0")],
             _home_row(),
         ])
     if key == "finance":
@@ -88,9 +78,9 @@ def _submenu_rows(key: str) -> tuple[str, list] | None:
             _home_row(),
         ])
     if key == "users":
-        return ("<b>👥 کاربران و دسترسی</b>\nمدیریت مربیان، ورزشکاران و کاربران فعال‌نشده:", [
-            [btn("👨‍🏫 مربیان", "adm:cl:0"), btn("🏋️ ورزشکاران", "adm:ul:a:0")],
-            [btn("👤 فعال‌نشده‌ها", "adm:ul:n:0"), btn("🔍 جستجو با کد شخصی", "adm:us")],
+        return ("<b>👥 کاربران و دسترسی</b>\nمدیریت مربیان و کاربران:", [
+            [btn("👨‍🏫 مربیان", "adm:cl:0"), btn("👤 فعال‌نشده‌ها", "adm:ul:n:0")],
+            [btn("🔍 جستجو با کد شخصی", "adm:us")],
             [btn("➕ ساخت کد دعوت مربی (۳ روز آزمایشی)", "adm:kn")],
             [btn("🔑 کدهای فعال‌سازی", "adm:kl:0")],
             _home_row(),
@@ -165,20 +155,6 @@ async def _render_category(target, key: str, session: AsyncSession, auth: AuthCo
         await state.set_state(UserStates.code)
         await msg.answer("🔑 کد فعال‌سازی یا دعوت را بفرستید:", reply_markup=M.back_keyboard())
         return
-    if key in ("program", "days", "exercises", "coach", "help"):
-        from app.handlers.athlete import dashboard as ath
-        msg = target.message if isinstance(target, CallbackQuery) else target
-        if key == "program":
-            await ath._program_home(target, session, await ath.current_athlete(session, auth))
-        elif key == "days":
-            await ath.days_menu(msg, session, auth, state)
-        elif key == "exercises":
-            await ath.exercises_menu(msg, session, auth, state)
-        elif key == "coach":
-            await ath.coach_info(msg, session, auth, state)
-        else:
-            await msg.answer(ath.HELP)
-        return
     data = _submenu_rows(key)
     if data is None:
         await show(target, "این بخش در دسترس نیست.", main_menu_kb(role))
@@ -209,18 +185,6 @@ async def admin_message(message: Message, session: AsyncSession, auth: AuthConte
     else:
         from app.handlers.common import unknown_message
         await unknown_message(message, Role.ADMIN, auth)
-
-
-@router.message(RoleFilter(Role.ATHLETE), F.text.in_(set(ATHLETE_KEYS.values())))
-async def athlete_message(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext,
-                          settings: Settings):
-    await state.clear()
-    key = next((k for k, v in ATHLETE_KEYS.items() if v == message.text), None)
-    if key:
-        await _render_category(message, key, session, auth, state, settings, Role.ATHLETE)
-    else:
-        from app.handlers.common import unknown_message
-        await unknown_message(message, Role.ATHLETE, auth)
 
 
 @router.message(F.text == M.V_BUY)

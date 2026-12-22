@@ -210,7 +210,11 @@ label{font-size:.8rem;color:var(--soft);display:block;margin-top:10px;font-weigh
 #toast.bad{background:var(--bad);color:#fff}
 #toast.ok{background:var(--ok);color:#fff}
 /* add exercise picker */
-.picker-results{max-height:44vh;overflow:auto;margin-top:8px;padding-left:2px}
+.picker-results{max-height:none;overflow:visible;margin-top:8px;padding-left:2px}
+.picker-sheet{display:flex;flex-direction:column;max-height:92vh}
+.picker-body{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:8px}
+.picker-footer{position:sticky;bottom:0;background:var(--card);padding:10px 0 calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);z-index:2}
+.picker-footer .btn{width:100%}
 .picker-plus{transition:background .2s,color .2s,border-color .2s}
 .picker-plus.selected{background:var(--bad);color:#fff;border-color:var(--bad)}
 .picker-plus.selected:hover{filter:brightness(1.05)}
@@ -484,12 +488,11 @@ async function apiBlob(path) {
 /* ------------------------------------------------------------------ shell */
 const TABS = {
   visitor: [['intro', 'معرفی', 'home'], ['shop', 'خرید', 'cart'], ['orders', 'سفارش‌ها', 'receipt'], ['referral', 'کد معرف', 'gift']],
-  athlete: [['intro', 'Fit Coach', 'home']],
   coach: [['plans', 'برنامه‌ها', 'dumbbell'], ['new', 'برنامه‌ی جدید', 'plus'], ['wallet', 'کیف پول', 'wallet'], ['shop', 'خرید', 'cart'], ['account', 'حساب', 'user']],
   admin: [['dashboard', 'داشبورد', 'chart'], ['pay', 'پرداخت‌ها', 'card'], ['coaches', 'مربیان', 'users'], ['users', 'کاربران', 'user'], ['finance', 'مالی', 'wallet'], ['discounts', 'تخفیف‌ها', 'ticket'], ['products', 'محصولات', 'box'], ['exercises', 'حرکات', 'activity']],
 };
-const HOME = {visitor: 'intro', athlete: 'intro', coach: 'plans', admin: 'dashboard'};
-const ROLE_LABEL = {coach: 'مربی', admin: 'مدیر', athlete: 'ورزشکار', visitor: 'کاربر'};
+const HOME = {visitor: 'intro', coach: 'plans', admin: 'dashboard'};
+const ROLE_LABEL = {coach: 'مربی', admin: 'مدیر', visitor: 'کاربر'};
 const roleKey = () => (TABS[me.role] ? me.role : 'visitor');
 
 function render(frame) {
@@ -536,6 +539,7 @@ function route(k) {
 async function refreshMe() {
   const start = new URLSearchParams(tg.initData).get('start_param') || '';
   me = await api('me?s=' + encodeURIComponent(start));
+  if (me && me.role === 'athlete') me.role = 'visitor';
 }
 const reload = async (k) => { await refreshMe(); route(k || tab || HOME[roleKey()]); };
 
@@ -901,8 +905,16 @@ function openExercisePicker(onConfirm) {
       close();
     };
     body.append(T('h3', 'انتخاب حرکت از کتابخانه'), T('p', 'چند حرکت را پیاپی انتخاب کنید، سپس «تأیید» را بزنید.', 'muted small'),
-      T('label', 'دسته‌بندی‌ها'), cats, input, results,
-      el('div', {className: 'btnrow'}, confirmBtn));
+      T('label', 'دسته‌بندی‌ها'), cats, input, results);
+    // Sticky confirmation footer (mobile-friendly)
+    const sheet = body.parentElement;
+    if (sheet) {
+      sheet.classList.add('picker-sheet');
+      body.classList.add('picker-body');
+      const footer = el('div', {className: 'picker-footer'});
+      footer.append(confirmBtn);
+      sheet.append(footer);
+    }
     updateConfirm();
     const first = await api('exercises?limit=1').catch(() => null);
     if (first && first.groups) { groups = first.groups; drawCats(group); }
@@ -971,9 +983,7 @@ function planRowActions(p, refresh) {
 function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = null) {
   const state = {
     title: initial.title || '', notes: initial.notes || '',
-    athlete_name: initial.athlete_name || initial.athlete || '',
-    athlete_weight: initial.athlete_weight || '', athlete_height: initial.athlete_height || '',
-    athlete_notes: initial.athlete_notes || '', copy_from: mode === 'copy' ? planId : null,
+    copy_from: mode === 'copy' ? planId : null,
     edit_id: editId || ('e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)),
     sessions: (initial.sessionsData && initial.sessionsData.length ? initial.sessionsData : [{title: '', notes: '', items: []}])
       .map(s => ({title: s.title || '', notes: s.notes || '',
@@ -981,27 +991,18 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
           rest: it.rest ?? '', notes: it.notes ?? ''}))})),
   };
   return {
-    title: mode === 'edit' ? 'ویرایش برنامه' : mode === 'copy' ? 'کپی برنامه برای ورزشکار جدید' : 'ساخت برنامه‌ی جدید',
+    title: mode === 'edit' ? 'ویرایش برنامه' : mode === 'copy' ? 'کپی برنامه' : 'ساخت برنامه‌ی جدید',
     tab: mode === 'new' ? 'new' : 'plans',
     subtitle: mode === 'edit' ? 'ویرایش موفق = ۱ اعتبار' : `ذخیره = ۱ اعتبار · ${me.retention || ''}`,
     build: m => {
       const title = el('input', {placeholder: 'نام برنامه', maxLength: 120, value: state.title});
       title.oninput = () => state.title = title.value;
-      const an = el('input', {placeholder: 'نام ورزشکار (الزامی)', maxLength: 120, value: state.athlete_name});
-      an.oninput = () => state.athlete_name = an.value;
-      const aw = el('input', {placeholder: 'وزن (مثلاً ۷۵ کیلوگرم)', maxLength: 20, value: state.athlete_weight});
-      aw.oninput = () => state.athlete_weight = aw.value;
-      const ah = el('input', {placeholder: 'قد (مثلاً ۱۸۰ سانتی‌متر)', maxLength: 20, value: state.athlete_height});
-      ah.oninput = () => state.athlete_height = ah.value;
-      const anotes = el('textarea', {placeholder: 'توضیحات ورزشکار / سابقه (اختیاری)', maxLength: 1000});
-      anotes.value = state.athlete_notes; anotes.oninput = () => state.athlete_notes = anotes.value;
       const pnotes = el('textarea', {placeholder: 'توضیحات برنامه (اختیاری)', maxLength: 1000});
       pnotes.value = state.notes; pnotes.oninput = () => state.notes = pnotes.value;
-      m.append(card(el('h3', {}, ico('clipboard'), 'مشخصات برنامه و ورزشکار'), T('label', 'نام برنامه'), title, T('label', 'نام ورزشکار (الزامی)'), an,
-        el('div', {className: 'row'}, el('div', {className: 'grow'}, T('label', 'وزن'), aw), el('div', {className: 'grow'}, T('label', 'قد'), ah)),
-        T('label', 'توضیحات ورزشکار / سابقه (اختیاری)'), anotes, T('label', 'توضیحات برنامه'), pnotes,
+      m.append(card(el('h3', {}, ico('clipboard'), 'مشخصات برنامه'), T('label', 'نام برنامه'), title,
+        T('label', 'توضیحات برنامه'), pnotes,
         T('p', mode === 'edit' ? 'ویرایش این برنامه ۱ اعتبار مصرف می‌کند؛ فقط پس از ذخیره‌ی موفق و یک بار.' :
-          'هر برنامه به یک ورزشکار اختصاص دارد و ساخت یا کپی آن ۱ اعتبار مصرف می‌کند.', 'muted small')));
+          'ساخت یا کپی برنامه ۱ اعتبار مصرف می‌کند.', 'muted small')));
       const sessionsWrap = el('div');
       const renderSessions = () => {
         sessionsWrap.replaceChildren();
@@ -1043,7 +1044,6 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
         btn('افزودن جلسه‌ی تمرین', () => { state.sessions.push({title: '', notes: '', items: []}); renderSessions(); }, 'alt', 'plus'));
       m.append(el('div', {className: 'btnrow'},
         btn(mode === 'edit' ? 'ذخیره‌ی تغییرات (۱ اعتبار)' : 'ذخیره‌ی برنامه (۱ اعتبار)', async () => {
-          if (!state.athlete_name.trim()) throw new Error('نام ورزشکار را وارد کنید.');
           if (!state.title.trim()) throw new Error('نام برنامه را وارد کنید.');
           if (state.sessions.some(s => !s.items.length)) throw new Error('هر جلسه باید حداقل یک حرکت داشته باشد.');
           if (mode === 'edit') {
@@ -1055,7 +1055,6 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
               text: `${me.retention || ''}\nبا ذخیره‌ی موفق، ۱ اعتبار مصرف می‌شود. ادامه می‌دهید؟`, confirmText: 'ذخیره کن'})) return;
           }
           const body = {title: state.title, notes: state.notes, edit_id: state.edit_id,
-            athlete: {name: state.athlete_name, weight: state.athlete_weight, height: state.athlete_height, notes: state.athlete_notes},
             sessions: state.sessions.map(s => ({title: s.title, notes: s.notes,
               items: s.items.map(it => ({id: it.id, sets: it.sets, reps: it.reps, rest: it.rest, notes: it.notes}))}))};
           const saved = mode === 'edit'
@@ -1119,12 +1118,12 @@ const PAGES = {
   /* ---------- coach: plans table ---------- */
   plans: () => ({title: 'برنامه‌های من', tab: 'plans', subtitle: 'جدول مدیریت برنامه‌ها', build: async m => {
     const d = await api('plans');
-    const q = el('input', {placeholder: 'جستجوی نام برنامه یا ورزشکار'});
+    const q = el('input', {placeholder: 'جستجوی نام برنامه'});
     const list = el('div');
     const refresh = () => reload('plans');
     const draw = () => {
       const text = q.value.trim();
-      const rows = text ? d.filter(p => (p.title + ' ' + (p.athlete || '')).includes(text)) : d;
+      const rows = text ? d.filter(p => (p.title || '').includes(text)) : d;
       list.replaceChildren();
       if (!rows.length) {
         list.append(card(EMPTY('هنوز برنامه‌ای نساخته‌اید.', 'dumbbell', btn('ساخت اولین برنامه', () => route('new'), '', 'plus'))));
@@ -1133,17 +1132,17 @@ const PAGES = {
       const tbody = el('tbody');
       rows.forEach(p => {
         const tr = el('tr', {},
-          el('td', {'data-label': 'ورزشکار'}, el('span', {className: 'iclab'}, ico('user'), T('span', p.athlete || 'بدون ورزشکار'))),
           el('td', {'data-label': 'برنامه'}, T('span', p.title, 'plan-name')),
-          el('td', {'data-label': 'آخرین به‌روزرسانی'}, T('span', p.updated || p.created)),
+          el('td', {'data-label': 'تاریخ ایجاد'}, T('span', p.created)),
           el('td', {'data-label': 'جلسه‌ها'}, T('span', fa(p.sessions))),
+          el('td', {'data-label': 'حرکات'}, T('span', fa(p.items))),
           el('td', {'data-label': 'وضعیت'}, T('span', PLAN_STATUS[p.status] || p.status, 'tag ' + STATUS_TAG(p.status))),
           el('td', {'data-label': 'عملیات', className: 'actions'}));
         tr.lastChild.append(planRowActions(p, refresh));
         tbody.append(tr);
       });
       const table = el('table', {className: 'ptable'},
-        el('thead', {}, el('tr', {}, ...['ورزشکار', 'برنامه', 'آخرین به‌روزرسانی', 'جلسه‌ها', 'وضعیت', 'عملیات']
+        el('thead', {}, el('tr', {}, ...['برنامه', 'تاریخ ایجاد', 'جلسه‌ها', 'حرکات', 'وضعیت', 'عملیات']
           .map(h => el('th', {textContent: h})))),
         tbody);
       list.append(table);
@@ -1157,23 +1156,18 @@ const PAGES = {
       q, list);
   }}),
 
-  plan: p => ({title: p.title, tab: 'plans', subtitle: p.athlete || '', build: async (m, frame) => {
+  plan: p => ({title: p.title, tab: 'plans', subtitle: '', build: async (m, frame) => {
     const d = await api(`plans/${p.id}`);
     const refresh = () => reload('plans');
     const wrap = card(
       el('div', {className: 'row', style: 'justify-content:space-between'},
         el('h3', {}, ico('clipboard'), d.title),
         T('span', PLAN_STATUS[d.status] || d.status, 'tag ' + STATUS_TAG(d.status))),
-      el('div', {className: 'row'},
-        el('span', {className: 'tag'}, ico('user'), d.athlete_name || '—'),
-        d.athlete_weight ? T('span', `وزن: ${d.athlete_weight}`, 'tag info') : null,
-        d.athlete_height ? T('span', `قد: ${d.athlete_height}`, 'tag info') : null),
-      d.athlete_notes ? T('p', d.athlete_notes, 'small') : null,
       d.notes ? T('p', d.notes, 'muted small') : null,
       d.retention ? el('p', {className: 'iclab muted small'}, ico('clock'), T('span', `ماندگاری برنامه تا ${d.retention}`)) : null,
       el('div', {className: 'btnrow'},
         btn('ویرایش برنامه', () => openEditConfirm(p), '', 'edit'),
-        btn('کپی برای ورزشکار دیگر', () => openCopyFlow(p), 'alt', 'copy'),
+        btn('کپی برنامه', () => openCopyFlow(p), 'alt', 'copy'),
         btn('لینک اشتراک', () => openPlanLinkModal(p, refresh), 'alt', 'link')),
       el('div', {className: 'btnrow'},
         ...['pdf', 'xlsx', 'txt', 'html'].map(k => btn(k.toUpperCase(), () => exportPlan(p, k), 'alt sm', 'download')),

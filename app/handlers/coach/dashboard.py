@@ -10,15 +10,14 @@ from app.bot.keyboards import menus as M
 from app.bot.keyboards.menus import back_keyboard, menu_for_role
 from app.bot.states import CoachStates
 from app.database.models import Role
-from app.handlers.coach import athletes, builder
+from app.handlers.coach import builder
 from app.handlers.helpers import current_coach
 from app.security.authorization import AuthContext
 from app.utils.text import clean_text, esc
 
 HELP = (
     "<b>راهنمای مربی</b>\n"
-    "1) «ساخت برنامه مستقل (PDF / Excel)» یا «ساخت برنامه برای ورزشکار»: نام برنامه و نام ورزشکار را وارد کنید؛ "
-    "وزن، قد و توضیحات اختیاری‌اند. ورزشکار فقط با لینک برنامه، آن را می‌بیند و نیازی به ثبت‌نام ندارد.\n"
+    "1) «ساخت برنامه‌ی جدید»: نام برنامه را وارد کنید و حرکات را انتخاب کنید. هر برنامه مستقل است.\n"
     "2) بعد از «تأیید و ذخیره» قالب خروجی را خودتان انتخاب می‌کنید. هر برنامه‌ی تازه ۱ اعتبار مصرف می‌کند؛ "
     "ویرایش برنامه‌ی موجود رایگان است.\n"
     "3) «کتابخانه حرکات»: حرکات و آموزش‌ها را ببینید.\n"
@@ -61,6 +60,5 @@ def build_router() -> Router:
     router.message.register(help_, F.text == M.C_HELP)
     router.message.register(account, F.text == M.C_ACCOUNT)
     router.message.register(account_save, CoachStates.display_name, F.text)
-    for sub in (athletes, builder):
-        router.include_router(sub.build_router())
+    router.include_router(builder.build_router())
     return router

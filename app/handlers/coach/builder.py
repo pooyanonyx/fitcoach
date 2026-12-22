@@ -184,69 +184,6 @@ async def build_standalone(message: Message, session: AsyncSession, auth: AuthCo
     await _start(message, session, state, coach, None)
 
 
-@router.message(F.text == M.C_BUILD_ATHLETE)
-async def build_for_athlete(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    await state.clear()
-    coach = await current_coach(session, auth)
-    if not (await ents.for_coach(session, coach)).can_create_plan:
-        await message.answer(RENEW)
-        return
-    await _pick_athlete(message, session, coach.id, 0)
-
-
-async def _pick_athlete(target, session, coach_id, page):
-    rows, total = await ps.coach_athletes(session, coach_id, offset=page * PER_PAGE, limit=PER_PAGE)
-    if not total:
-        await show(target, "هنوز ورزشکار ثبت‌شده‌ای ندارید.\nاز «" + M.C_BUILD_STANDALONE +
-                   "» استفاده کنید و نام ورزشکار را روی خود برنامه وارد کنید؛ برای ورزشکار دارای حساب هم "
-                   "از «ورزشکاران من ← کدهای دعوت» دعوت‌نامه بسازید.")
-        return
-    buttons = [[btn(a.user.full_name or str(a.user.telegram_id), f"bld:new:{a.id}")] for a in rows]
-    buttons.append(pager("bld:pl", page, total))
-    await show(target, "برنامه برای کدام ورزشکار ساخته شود؟", kb([b for b in buttons if b]))
-
-
-@router.callback_query(F.data == "bld:standalone")
-async def build_standalone_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    await state.clear()
-    coach = await current_coach(session, auth)
-    if not (await ents.for_coach(session, coach)).can_create_plan:
-        await cb.answer(RENEW, show_alert=True)
-        return
-    await _start(cb, session, state, coach, None)
-    await cb.answer()
-
-
-@router.callback_query(F.data.startswith("bld:pick:"))
-async def build_pick_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    await state.clear()
-    coach = await current_coach(session, auth)
-    if not (await ents.for_coach(session, coach)).can_create_plan:
-        await cb.answer(RENEW, show_alert=True)
-        return
-    await _pick_athlete(cb, session, coach.id, arg(cb, 2))
-    await cb.answer()
-
-
-@router.callback_query(F.data.startswith("bld:pl:"))
-async def pick_page(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    await _pick_athlete(cb, session, (await current_coach(session, auth)).id, arg(cb, 2))
-
-
-@router.callback_query(F.data.startswith("bld:new:"))
-async def new_for_athlete(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    await state.clear()
-    coach = await current_coach(session, auth)
-    if not (await ents.for_coach(session, coach)).can_create_plan:
-        await cb.answer(RENEW, show_alert=True)
-        return
-    if await ps.athlete_of_coach(session, coach.id, arg(cb, 2)) is None:
-        await cb.answer("ورزشکار پیدا نشد.", show_alert=True)
-        return
-    await _start(cb, session, state, coach, arg(cb, 2))
-
-
-# ======================= انتخاب حرکت (چندتایی) =======================
 async def _picker(target, session, p: Program, g: int, page: int, *, q: str | None = None,
                   intro: bool = False, toast: str | None = None, eq: str | None = None, sid: int = 0):
     sid = _pick_sid(p, sid)
@@ -462,7 +399,7 @@ def _athlete_line(p: Program, athlete=None) -> str:
     """خط اطلاعات ورزشکار برای سرصفحه‌ی برنامه."""
     name = ps.athlete_display(p, athlete)
     if not name:
-        who = "📄 بدون ورزشکار"
+        who = "📄 برنامه مستقل"
     else:
         extra = []
         if p.athlete_weight:
@@ -479,15 +416,13 @@ def _footer(p: Program, athlete) -> list:
     """دکمه‌های کلِ برنامه؛ مشترک بین برنامه‌ی تک‌جلسه‌ای و فهرست جلسه‌ها."""
     pid, rows = p.id, []
     if _building(p):
-        rows.append([btn("👤 اطلاعات ورزشکار (نام/وزن/قد)", f"bld:ai:{pid}")])
+        rows.append([btn("👤 اطلاعات تکمیلی (نام/وزن/قد)", f"bld:ai:{pid}")])
         if p.items:
             rows.append([btn("✅ تأیید و ذخیره", f"bld:ok:{pid}")])
         rows.append([btn("✖️ انصراف و حذف پیش‌نویس", f"bld:cx:{pid}")])
         return rows
-    rows += exports.export_rows("exp", pid, p.athlete_id is not None)
-    if athlete and p.status == ProgramStatus.DRAFT:
-        rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{pid}")])
-    rows.append([btn("👤 اطلاعات ورزشکار", f"bld:ai:{pid}"), btn("📄 کپی برنامه", f"bld:cp:{pid}")])
+    rows += exports.export_rows("exp", pid, False)
+    rows.append([btn("👤 اطلاعات تکمیلی", f"bld:ai:{pid}"), btn("📄 کپی برنامه", f"bld:cp:{pid}")])
     rows.append([btn("✏️ نام و توضیحات", f"bld:tt:{pid}")])
     rows.append([btn("🗑 حذف پیش‌نویس", f"bld:cx:{pid}")] if p.status == ProgramStatus.DRAFT
                 else [btn("📦 بایگانی", f"bld:ar:{pid}")])
@@ -1078,29 +1013,7 @@ async def notes_skip(cb: CallbackQuery, session: AsyncSession, auth: AuthContext
     await _finish_edit(cb, session, r[1], state)
 
 
-# ======================= انتشار / حذف / بایگانی =======================
-@router.callback_query(F.data.startswith("bld:pub:"))
-async def publish(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, bot: Bot):
-    r = await _editable(cb, session, auth, arg(cb, 2))
-    if not r:
-        return
-    _, p = r
-    if p.athlete_id is None:
-        await cb.answer("این برنامه مستقل است؛ از دکمه‌های PDF، Excel و TXT استفاده کنید.", show_alert=True)
-        return
-    try:
-        await ps.publish(session, p)
-    except ps.ProgramError as exc:
-        await cb.answer(str(exc), show_alert=True)
-        return
-    athlete = await session.get(Athlete, p.athlete_id)
-    await safe_send(bot, athlete.user.telegram_id,
-                    f"🏋️ مربی شما برنامه‌ی جدید «{esc(p.title)}» را منتشر کرد.\nاز «{M.T_PROGRAM}» ببینید.")
-    await _program_screen(cb, session, p, 0,
-                          notice=f"✅ برنامه منتشر شد و به {esc(athlete.user.full_name)} اطلاع داده شد.\n"
-                                 "برنامه‌ی فعال قبلی (اگر بود) بایگانی شد و حذف نشده است.")
-
-
+# ======================= حذف / بایگانی =======================
 @router.callback_query(F.data.startswith("bld:cx:"))
 async def cancel_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
     await state.clear()
@@ -1136,7 +1049,6 @@ async def archive(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
 
 
 # ======================= فهرست برنامه‌ها و خروجی =======================
-MODES = {0: "همه", 1: "📄 مستقل", 2: "👤 ورزشکاران"}
 
 
 def _table_cell(text: str, width: int) -> str:
@@ -1145,22 +1057,19 @@ def _table_cell(text: str, width: int) -> str:
 
 
 async def _render_programs(target, session, coach_id, athlete_id, mode, page):
-    """جدول برنامه‌ها: ورزشکار | برنامه | تاریخ | جلسات | وضعیت + دکمه‌های عملیات هر ردیف."""
-    standalone = {0: None, 1: True, 2: False}.get(mode)
-    rows, total = await ps.list_for_coach(session, coach_id, athlete_id=athlete_id or None, standalone=standalone,
+    """جدول برنامه‌ها: برنامه | تاریخ | جلسات | وضعیت + دکمه‌های عملیات هر ردیف."""
+    rows, total = await ps.list_for_coach(session, coach_id, athlete_id=athlete_id or None,
                                           offset=page * PER_PAGE, limit=PER_PAGE)
-    chips = [] if athlete_id else [[btn(("• " if m == mode else "") + label, f"prg:m:{m}:0") for m, label in MODES.items()]]
+    chips = []
     if not total:
         await show(target, "برنامه‌ای در این بخش نیست.\nبرای شروع از منو «" + M.C_BUILD_STANDALONE + "» را بزنید.",
                    kb(chips) if chips else None)
         return
-    head = f"{'ورزشکار':<12} {'برنامه':<16} {'تاریخ':<10} {'جلسه':<4} وضعیت"
-    lines = [head, "─" * 52]
+    head = f"{'برنامه':<16} {'تاریخ':<10} {'جلسه':<4} وضعیت"
+    lines = [head, "─" * 40]
     for p in rows:
-        athlete = await ps.athlete_of_program(session, p) if p.athlete_id is not None else None
-        who = ps.athlete_display(p, athlete) or "بدون ورزشکار"
         status = STATUS_LABEL.get(p.status, str(p.status))[:2]
-        lines.append(f"{_table_cell(who, 12):<12} {_table_cell(p.title, 16):<16} "
+        lines.append(f"{_table_cell(p.title, 16):<16} "
                      f"{_table_cell(fmt_date(p.updated_at or p.created_at), 10):<10} "
                      f"{len(p.days) or 1:>4}  {status}")
     buttons = []

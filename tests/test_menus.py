@@ -9,12 +9,12 @@ def _texts(markup):
 
 
 def test_reply_keyboards_are_small_category_menus():
-    for menu in (ADMIN_MENU, COACH_MENU, ATHLETE_MENU, VISITOR_MENU):
+    for menu in (ADMIN_MENU, COACH_MENU, VISITOR_MENU):
         assert 1 <= len(menu) <= 6
-    assert len(set(ADMIN_MENU + COACH_MENU + ATHLETE_MENU + VISITOR_MENU)) >= 18
+    assert len(set(ADMIN_MENU + COACH_MENU + VISITOR_MENU)) >= 14
     assert _texts(menu_for_role(Role.COACH)) == COACH_MENU
     assert _texts(menu_for_role(Role.ADMIN)) == ADMIN_MENU
-    assert _texts(menu_for_role(Role.ATHLETE)) == ATHLETE_MENU
+    assert _texts(menu_for_role(Role.ATHLETE)) == VISITOR_MENU
     assert _texts(menu_for_role(None)) == VISITOR_MENU
 
 

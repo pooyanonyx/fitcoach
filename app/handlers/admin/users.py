@@ -31,7 +31,7 @@ KINDS = {"c": ("مربیان", Role.COACH), "a": ("ورزشکاران", Role.ATH
 
 
 def _tabs():
-    return [btn(title, f"adm:ul:{key}:0") for key, (title, _) in KINDS.items()]
+    return [btn(title, f"adm:ul:{key}:0") for key, (title, _) in KINDS.items() if key != "a"]
 
 
 @router.message(F.text == M.A_USERS)
