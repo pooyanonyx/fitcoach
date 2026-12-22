@@ -50,6 +50,19 @@ async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan
     return sub
 
 
+async def set_plan_type(session: AsyncSession, coach_id: int, plan: Plan) -> int:
+    """تغییر نوع اشتراک(های) فعال مربی؛ پایان زمانی تغییر نمی‌کند."""
+    now = utcnow()
+    rows = (await session.execute(
+        select(Subscription).where(Subscription.coach_id == coach_id)
+        .order_by(Subscription.id.desc()))).scalars().all()
+    active = [r for r in rows if as_utc(r.ends_at) > now]
+    for r in active:
+        r.plan = plan
+    await session.flush()
+    return len(active)
+
+
 async def reduce_time(session: AsyncSession, coach_id: int, days: int | None) -> datetime | None:
     """کم‌کردن از زمان باقی‌مانده (None = صفر کردن). ردیف‌ها حذف نمی‌شوند و حساب دست نمی‌خورد.
 

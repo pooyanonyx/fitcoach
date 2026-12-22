@@ -148,16 +148,28 @@ async def coach_grant(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
 
 
 # ---------- کدهای فعال‌سازی ----------
+async def _make_coach_code(session: AsyncSession, auth: AuthContext, bot: Bot) -> str:
+    code = await code_service.create_code(session, kind=CodeKind.COACH_ACTIVATION, created_by_user_id=auth.user_id)
+    link = f"https://t.me/{await bot_username(bot)}?start={code}"
+    return (
+        f"✅ کد دعوت مربی ساخته شد:\n\n<code>{code_service.display(code)}</code>\n\n"
+        f"لینک مستقیم:\n{link}\n\n"
+        "🎁 با مصرف این دعوت، حساب مربی فعال می‌شود و <b>۳ روز دوره‌ی آزمایشی رایگان</b> از لحظه‌ی "
+        "مصرف کد شروع می‌شود. پس از پایان ۳ روز، در صورت نبود اشتراک، داده‌های آزمایشی پاک می‌شوند.\n\n"
+        "⚠️ این کد فقط همین‌جا نمایش داده می‌شود (در سیستم فقط هش آن ذخیره می‌شود). تک‌مصرف است "
+        "و از «کدهای فعال‌سازی» قابل ابطال است.")
+
+
 @router.message(F.text == M.A_NEWCODE)
 async def new_code(message: Message, session: AsyncSession, auth: AuthContext, bot: Bot, state: FSMContext):
     await state.clear()
-    code = await code_service.create_code(session, kind=CodeKind.COACH_ACTIVATION, created_by_user_id=auth.user_id)
-    link = f"https://t.me/{await bot_username(bot)}?start={code}"
-    await message.answer(
-        f"✅ کد فعال‌سازی مربی ساخته شد:\n\n<code>{code_service.display(code)}</code>\n\n"
-        f"لینک مستقیم:\n{link}\n\n"
-        "⚠️ این کد فقط همین‌جا نمایش داده می‌شود (در سیستم فقط هش آن ذخیره می‌شود). تک‌مصرف است، "
-        "انقضای خودکار ندارد و از «کدهای فعال‌سازی» قابل ابطال است.")
+    await message.answer(await _make_coach_code(session, auth, bot))
+
+
+@router.callback_query(F.data == "adm:kn")
+async def new_code_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, bot: Bot, state: FSMContext):
+    await state.clear()
+    await show(cb, await _make_coach_code(session, auth, bot), kb([[btn("🏠 منوی اصلی", "nv:home")]]))
 
 
 async def _render_codes(target, session, page=0):
@@ -312,8 +324,32 @@ async def _render_settings(target, session, settings: Settings, group: str):
         shown = ("روشن" if v else "خاموش") if d.kind == "bool" else (money(v) if d.kind == "int" else (v or "—"))
         lines.append(f"• {d.label}: <b>{esc(shown)}</b>")
         rows.append([btn(f"✏️ {d.label}", f"adm:se:{d.key}")])
+    if group == "payment":
+        await payment_service.ensure_default_products(session, settings)
+        products = await payment_service.list_products(session, active_only=False)
+        lines.append("\n<b>📦 محصولات (مشترک بین ربات و Mini App)</b>")
+        for p in products:
+            kind = "اشتراک" if p.kind == "subscription" else f"{p.credits} اعتبار"
+            lines.append(f"#{p.id} | {esc(p.title)} | {kind} | {money(p.price)} تومان | "
+                         f"{'فعال' if p.active else 'غیرفعال'}")
+            rows.append([btn(f"✏️ قیمت {p.title[:18]}", f"af:pe:{p.id}"),
+                         btn(f"✏️ نام/نوع #{p.id}", f"af:pedit:{p.id}")])
+        rows.append([btn("📦 مدیریت کامل محصولات", "af:p"), btn("➕ محصول جدید", "af:pn")])
+    rows.append([btn("🏠 منوی اصلی", "nv:home")])
     title = "تنظیمات پرداخت" if group == "payment" else "تنظیمات ربات و محدودیت‌ها"
     await show(target, f"<b>{title}</b>\n" + "\n".join(lines), kb(rows))
+
+
+@router.callback_query(F.data == "adm:pg")
+async def payset_cb(cb: CallbackQuery, session: AsyncSession, settings: Settings, state: FSMContext):
+    await state.clear()
+    await _render_settings(cb, session, settings, "payment")
+
+
+@router.callback_query(F.data == "adm:sg")
+async def botset_cb(cb: CallbackQuery, session: AsyncSession, settings: Settings, state: FSMContext):
+    await state.clear()
+    await _render_settings(cb, session, settings, "limits")
 
 
 @router.message(F.text == M.A_PAYSET)
@@ -373,9 +409,7 @@ async def setting_save(message: Message, session: AsyncSession, settings: Settin
 
 
 # ---------- آمار و گزارش ----------
-@router.message(F.text == M.A_STATS)
-async def stats(message: Message, session: AsyncSession, state: FSMContext):
-    await state.clear()
+async def _stats_text(session: AsyncSession) -> str:
     count = lambda model, *w: session.scalar(select(func.count()).select_from(model).where(*w))  # noqa: E731
     now = utcnow()
     from app.database.models import Subscription
@@ -387,19 +421,39 @@ async def stats(message: Message, session: AsyncSession, state: FSMContext):
                                    .where(User.role == Role.COACH))
     by_status = dict((await session.execute(select(Invoice.status, func.count()).group_by(Invoice.status))).all())
     invoices = " · ".join(f"{payment_service.STATUS_LABEL[k]}: {v}" for k, v in by_status.items()) or "—"
-    await message.answer(
+    return (
         "<b>آمار سیستم</b>\n"
         f"مربیان: {coaches} (اشتراک فعال: {active})\nورزشکاران: {await count(Athlete)}\n"
         f"برنامه‌ها: {await count(Program)}\nرسید در انتظار: {await count(Invoice, Invoice.status == InvoiceStatus.RECEIPT_SENT)}\n"
         f"درآمد تأییدشده: {money(revenue)} تومان\nفضای رسانه: {media / 1048576:.1f} MB\nفاکتورها: {invoices}")
 
 
+async def _audit_text(session: AsyncSession) -> str:
+    rows = (await session.execute(select(AuditLog).order_by(AuditLog.id.desc()).limit(20))).scalars().all()
+    lines = [f"{fmt_date(r.created_at, True)} | {esc(r.action)} | {esc(r.target_type or '')}:{esc(r.target_id or '')}" for r in rows]
+    return "<b>۲۰ رویداد اخیر</b>\n" + ("\n".join(lines) or "—")
+
+
+@router.message(F.text == M.A_STATS)
+async def stats(message: Message, session: AsyncSession, state: FSMContext):
+    await state.clear()
+    await message.answer(await _stats_text(session))
+
+
+@router.callback_query(F.data == "adm:stats")
+async def stats_cb(cb: CallbackQuery, session: AsyncSession):
+    await show(cb, await _stats_text(session), kb([[btn("🏠 منوی اصلی", "nv:home")]]))
+
+
 @router.message(F.text == M.A_AUDIT)
 async def audit(message: Message, session: AsyncSession, state: FSMContext):
     await state.clear()
-    rows = (await session.execute(select(AuditLog).order_by(AuditLog.id.desc()).limit(20))).scalars().all()
-    lines = [f"{fmt_date(r.created_at, True)} | {esc(r.action)} | {esc(r.target_type or '')}:{esc(r.target_id or '')}" for r in rows]
-    await message.answer("<b>۲۰ رویداد اخیر</b>\n" + ("\n".join(lines) or "—"))
+    await message.answer(await _audit_text(session))
+
+
+@router.callback_query(F.data == "adm:audit")
+async def audit_cb(cb: CallbackQuery, session: AsyncSession):
+    await show(cb, await _audit_text(session), kb([[btn("🏠 منوی اصلی", "nv:home")]]))
 
 
 # ---------- کاهش / صفر کردن اشتراک ----------

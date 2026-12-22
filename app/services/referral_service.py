@@ -3,7 +3,7 @@
 قواعد جدید:
 - کد معرف فقط هنگام خرید وارد و اعمال می‌شود؛ صرف واردکردن کد هیچ ردیف/پاداشی نمی‌سازد.
 - پاداش فقط پس از تأیید پرداخت توسط ادمین پرداخت می‌شود؛ فاکتور در انتظار/رد/لغو/منقضی پاداشی ندارد.
-- معرف: پاداش پلکانی ۱۰۰٬۰۰۰ / ۱۵۰٬۰۰۰ / ۲۰۰٬۰۰۰ بر اساس تعداد معرفی‌های موفق.
+- معرف: پاداش پلکانی: اولی ۱۰۰٬۰۰۰، دومی ۱۵۰٬۰۰۰، سومی و هر معرفی بعدی ۲۰۰٬۰۰۰ تومان (بدون سقف تعداد).
 - خریدار معرفی‌شده: همیشه و دقیقاً ۱۰۰٬۰۰۰ تومان، بدون افزایش پلکانی.
 - هر کاربر حداکثر یک بار پاداش معرفی می‌گیرد؛ خودمعرفی و پاداش تکراری مسدود است.
 - پرداخت هر دو پاداش در یک تراکنش دیتابیس با ref یکتا انجام می‌شود.
@@ -26,8 +26,8 @@ REWARD_TIERS = {1: 100_000, 2: 150_000}
 REWARD_DEFAULT = 200_000
 BUYER_REWARD = 100_000
 RULES = ("کد معرف را هنگام خرید وارد کنید. پس از تأیید پرداخت، معرفِ شما پاداش پلکانی می‌گیرد "
-         "(اولی ۱۰۰٬۰۰۰، دومی ۱۵۰٬۰۰۰، سومی و بعد ۲۰۰٬۰۰۰ تومان) و شما همیشه ۱۰۰٬۰۰۰ تومان "
-         "به کیف پول می‌گیرید. کد خودتان را نمی‌توانید استفاده کنید و هر کاربر فقط یک بار معرفی می‌شود.")
+         "(اولی ۱۰۰٬۰۰۰، دومی ۱۵۰٬۰۰۰، و از سومی به بعد برای هر معرفی ۲۰۰٬۰۰۰ تومان، بدون محدودیت تعداد) "
+         "و شما همیشه ۱۰۰٬۰۰۰ تومان به کیف پول می‌گیرید. کد خودتان را نمی‌توانید استفاده کنید و هر کاربر فقط یک بار معرفی می‌شود.")
 
 
 class ReferralError(Exception):
@@ -52,20 +52,16 @@ def _new_code() -> str:
 
 
 async def get_or_create_code(session: AsyncSession, coach: Coach) -> str:
-    if coach.referral_code:
-        return coach.referral_code
-    for _ in range(20):
-        code = _new_code()
-        exists = (await session.execute(select(Coach.id).where(Coach.referral_code == code))).first()
-        if exists is None:
-            res = await session.execute(
-                update(Coach).where(Coach.id == coach.id, Coach.referral_code.is_(None))
-                .values(referral_code=code).execution_options(synchronize_session=False)
-            )
-            await session.refresh(coach, ["referral_code"])
-            if res.rowcount == 1 or coach.referral_code:
-                return coach.referral_code or code
-    raise ReferralError("ساخت کد معرف ناموفق بود؛ دوباره تلاش کنید.")
+    """کد معرف مربی همان کد شخصی دائمی کاربر او است."""
+    from app.services import user_service
+    code = await user_service.ensure_personal_code(session, coach.user)
+    if coach.referral_code != code:
+        await session.execute(
+            update(Coach).where(Coach.id == coach.id)
+            .values(referral_code=code).execution_options(synchronize_session=False)
+        )
+        await session.refresh(coach, ["referral_code"])
+    return code
 
 
 def referral_link(code: str, bot_username: str = "imfitcoach_bot") -> str:
@@ -76,7 +72,12 @@ async def find_coach_by_code(session: AsyncSession, raw: str) -> Coach | None:
     code = _normalize(raw)
     if not code:
         return None
-    return (await session.execute(select(Coach).where(Coach.referral_code == code))).scalar_one_or_none()
+    coach = (await session.execute(select(Coach).where(Coach.referral_code == code))).scalar_one_or_none()
+    if coach is not None:
+        return coach
+    return (await session.execute(
+        select(Coach).join(User, User.id == Coach.user_id).where(User.personal_code == code)
+    )).scalar_one_or_none()
 
 
 async def get_for_user(session: AsyncSession, user_id: int) -> Referral | None:

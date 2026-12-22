@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
-    BigInteger, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
+    BigInteger, Boolean, Date, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -143,6 +143,7 @@ class ActivationCode(Base):
     used_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _ts()
 
 
@@ -416,3 +417,18 @@ class WorkoutLog(Base):
     day_id: Mapped[int | None] = mapped_column(ForeignKey("program_days.id"))  # خالی = ثبت کل برنامه
     day_title: Mapped[str] = mapped_column(String(120))
     completed_at: Mapped[datetime] = _ts(index=True)
+
+
+class ExportQuota(Base):
+    """سهمیه‌ی روزانه‌ی خروجی آفلاین هر مربی (حداکثر یک خروجی موفق در روز)."""
+
+    __tablename__ = "export_quotas"
+    __table_args__ = (UniqueConstraint("coach_id", "day", name="uq_export_quota_coach_day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | completed | failed
+    kind: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    created_at: Mapped[datetime] = _ts()
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

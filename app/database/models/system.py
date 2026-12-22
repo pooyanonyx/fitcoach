@@ -26,6 +26,25 @@ class AuditLog(Base):
     )
 
 
+class ActivityEvent(Base):
+    """رویدادهای معنادار حساب مربی و ادمین. جایگزین ledger مالی یا audit امنیتی نیست."""
+
+    __tablename__ = "activity_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    target_coach_id: Mapped[int | None] = mapped_column(ForeignKey("coaches.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(64), index=True)
+    entity_type: Mapped[str | None] = mapped_column(String(64))
+    entity_id: Mapped[str | None] = mapped_column(String(64))
+    summary: Mapped[str] = mapped_column(String(300), default="")
+    old_value: Mapped[dict | None] = mapped_column(JSON)
+    new_value: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
 class AppSetting(Base):
     """تنظیمات قابل‌ویرایش توسط ادمین (قیمت‌ها، اطلاعات کارت و ...) در فازهای بعد."""
 

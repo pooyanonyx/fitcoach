@@ -159,6 +159,10 @@ async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, fi
     if p is None:
         await cb.answer("پیدا نشد.", show_alert=True)
         return
+    coach = await session.get(Coach, p.coach_id)
+    if coach is not None and coach.demo_expires_at is not None and coach.demo_converted_at is None:
+        await cb.answer("خروجی آفلاین در دوره‌ی آزمایشی مربی در دسترس نیست.", show_alert=True)
+        return
     await cb.answer("در حال آماده‌سازی…")
     await exports.deliver(cb.message, session, files, p, cb.data.split(":")[1])
 

@@ -55,13 +55,15 @@ async def seed(session_factory, telegram_id, role, active=True):
 async def test_stranger_start_gets_not_activated(dp_and_bot, fake):
     dp, bot = dp_and_bot
     await send(dp, bot, STRANGER_TG_ID, "/start")
-    assert fake.sent[-1].text == NOT_ACTIVATED
+    assert any(m.text == NOT_ACTIVATED for m in fake.sent)
+    assert fake.sent[-1].reply_markup is not None   # inline main menu for the role
 
 
 async def test_admin_start_gets_admin_menu_and_menu_item_works(dp_and_bot, fake):
     dp, bot = dp_and_bot
     await send(dp, bot, ADMIN_TG_ID, "/start")
-    assert "ادمین" in fake.sent[-1].text
+    assert any("ادمین" in m.text for m in fake.sent)
+    assert fake.sent[-1].reply_markup is not None
     await send(dp, bot, ADMIN_TG_ID, A_STATS, update_id=2)
     assert fake.sent[-1].text.startswith("<b>آمار سیستم</b>")
 

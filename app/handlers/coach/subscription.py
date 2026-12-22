@@ -99,8 +99,18 @@ async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: 
     if coach:
         status += f"\n{await credit_service.summary(session, coach.id)}"
         status += f"\n👛 موجودی کیف پول: <b>{money(await wallet_service.balance(session, coach.id))}</b> تومان"
+        if coach.demo_expires_at is not None and coach.demo_converted_at is None and coach.demo_started_at is not None:
+            if end and end > utcnow():
+                left = max(0, (as_utc(coach.demo_expires_at) - utcnow()).days)
+                status += (f"\n🎁 <b>دوره‌ی آزمایشی ۳ روزه فعال است</b> — تا {fmt_date(coach.demo_expires_at, True)}"
+                           f" ({left} روز مانده). با خرید اشتراک، حساب شما دائمی می‌شود و داده‌هایتان حفظ می‌شود.")
+            else:
+                status += "\n⌛ دوره‌ی آزمایشی ۳ روزه به پایان رسیده است."
     status += f"\n<i>{credit_service.RULES}</i>"
-    pm, py = await cfg.get_value(session, settings, "price_monthly"), await cfg.get_value(session, settings, "price_yearly")
+    pm = next((p.price for p in await pay.list_products(session, kind="subscription", active_only=False)
+               if p.plan == Plan.MONTHLY and p.active), await cfg.get_value(session, settings, "price_monthly"))
+    py = next((p.price for p in await pay.list_products(session, kind="subscription", active_only=False)
+               if p.plan == Plan.YEARLY and p.active), await cfg.get_value(session, settings, "price_yearly"))
     text = (
         f"<b>اشتراک مربی</b>\n{status}\n\nتعداد ورزشکار نامحدود است.\n"
         "💡 هنگام خرید می‌توانید کد تخفیف، کد معرف و موجودی کیف پول را با هم استفاده کنید.")
@@ -119,7 +129,7 @@ async def sub_menu(message: Message, session: AsyncSession, auth: AuthContext, s
     await message.answer(text, reply_markup=markup)
 
 
-async def _invoice_list(message: Message, session: AsyncSession, auth: AuthContext):
+async def _invoice_list(target, session: AsyncSession, auth: AuthContext):
     coach = await current_coach(session, auth)
     rows = [] if coach is None else (await session.execute(
         select(Invoice).where(Invoice.coach_id == coach.id).order_by(Invoice.id.desc()).limit(10))).scalars().all()
@@ -128,8 +138,7 @@ async def _invoice_list(message: Message, session: AsyncSession, auth: AuthConte
     buttons = [[btn(f"💳 ادامه‌ی پرداخت #{i.id}", f"sub:show:{i.id}")]
                for i in rows if i.status == InvoiceStatus.PENDING and not pay.is_expired(i)]
     buttons.append(menu_button())
-    await message.answer("<b>فاکتورهای من</b>\n" + ("\n".join(lines) or "هنوز فاکتوری ندارید."),
-                         reply_markup=kb(buttons))
+    await show(target, "<b>فاکتورهای من</b>\n" + ("\n".join(lines) or "هنوز فاکتوری ندارید."), kb(buttons))
 
 
 @router.message(F.text == M.V_INVOICES)
@@ -140,8 +149,14 @@ async def invoices_menu(message: Message, session: AsyncSession, auth: AuthConte
 
 @router.callback_query(F.data == "sub:list")
 async def invoices_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    await _invoice_list(cb.message, session, auth)
+    await _invoice_list(cb, session, auth)
     await cb.answer()
+
+
+@router.callback_query(F.data == "sub:menu")
+async def sub_menu_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, settings: Settings):
+    text, markup = await _sub_menu_payload(session, auth, settings)
+    await show(cb, text, markup)
 
 
 @router.message(F.text == M.V_HELP)

@@ -15,7 +15,9 @@ from app.database.models import (
     Invoice, InvoiceStatus, Plan, Role, User,
 )
 from app.security.audit import record_audit
-from app.utils.dates import utcnow
+from app.utils.dates import as_utc, utcnow
+
+DEMO_DAYS = 3
 
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # بدون نویسه‌های گیج‌کننده
 PREFIX = {CodeKind.COACH_ACTIVATION: "C", CodeKind.ATHLETE_INVITE: "A"}
@@ -121,6 +123,8 @@ async def redeem(session: AsyncSession, user: User, raw_code: str, *, admin_ids:
         raise CodeError("این کد قبلاً استفاده شده است.")
     if row.status == CodeStatus.REVOKED:
         raise CodeError("این کد باطل شده است.")
+    if row.expires_at is not None and as_utc(row.expires_at) <= utcnow():
+        raise CodeError("مهلت این کد تمام شده است.")
 
     if row.kind == CodeKind.ATHLETE_INVITE:
         coach = await session.get(Coach, row.coach_id)
@@ -128,6 +132,9 @@ async def redeem(session: AsyncSession, user: User, raw_code: str, *, admin_ids:
             raise CodeError("مربی این دعوت‌نامه در دسترس نیست.")
 
     own = (await session.execute(select(Coach).where(Coach.user_id == user.id))).scalar_one_or_none()
+    if (own is not None and row.kind == CodeKind.COACH_ACTIVATION
+            and (own.demo_started_at is not None or own.demo_cleaned_at is not None)):
+        raise CodeError("دوره‌ی آزمایشی برای این حساب قبلاً فعال شده است.")
     if own is not None and row.kind == CodeKind.ATHLETE_INVITE:
         if (await session.execute(select(Invoice.id).where(
                 Invoice.coach_id == own.id, Invoice.status == InvoiceStatus.RECEIPT_SENT).limit(1))).first():
@@ -147,13 +154,29 @@ async def redeem(session: AsyncSession, user: User, raw_code: str, *, admin_ids:
     if row.kind == CodeKind.COACH_ACTIVATION:
         user.role = Role.COACH
         coach = own or Coach(user_id=user.id)
-        session.add(coach)
-        await session.flush()
-        if trial_days > 0:
-            from app.services.subscription_service import grant_days
-            await grant_days(session, coach.id, trial_days, Plan.TRIAL)
+        if own is None:
+            session.add(coach)
+            await session.flush()
+        from app.config import Settings
+        from app.services import credit_service, settings_service, user_service
+        from app.services.subscription_service import grant_days
+        await user_service.ensure_personal_code(session, user)
+        if not coach.referral_code:
+            coach.referral_code = user.personal_code
+        now = utcnow()
+        coach.demo_started_at = now
+        coach.demo_expires_at = now + timedelta(days=DEMO_DAYS)
+        # دوره‌ی آزمایشی دقیقاً از لحظه‌ی مصرف دعوت شروع می‌شود: سه روز کامل.
+        await grant_days(session, coach.id, DEMO_DAYS, Plan.TRIAL)
+        demo_credits = int(await settings_service.get_value(session, Settings(), "demo_credits"))
+        if demo_credits > 0:
+            await credit_service.add(session, coach.id, demo_credits, "demo", f"demo:{coach.id}")
         await record_audit(session, action="coach.activated", actor_user_id=user.id,
-                           actor_telegram_id=user.telegram_id, target_type="coach", target_id=coach.id)
+                           actor_telegram_id=user.telegram_id, target_type="coach", target_id=coach.id,
+                           details={"demo_days": DEMO_DAYS, "demo_expires_at": coach.demo_expires_at.isoformat()})
+        await record_audit(session, action="demo.activated", actor_user_id=user.id,
+                           actor_telegram_id=user.telegram_id, target_type="coach", target_id=coach.id,
+                           details={"demo_days": DEMO_DAYS})
         return Role.COACH, None
 
     user.role = Role.ATHLETE

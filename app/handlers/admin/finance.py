@@ -150,40 +150,111 @@ async def wallet_adjust_reason(message: Message, session: AsyncSession, auth: Au
                          reply_markup=M.menu_for_role(Role.ADMIN))
 
 
-@router.callback_query(F.data == "af:p")
-async def products_list(cb: CallbackQuery, session: AsyncSession, settings: Settings):
+def _product_lines(products) -> list[str]:
+    lines = ["<b>📦 محصولات (مشترک بین ربات و Mini App)</b>"]
+    for p in products:
+        kind = "اشتراک " + ("ماهانه" if p.plan and p.plan.value == "MONTHLY" else "سالانه") if p.kind == "subscription" \
+            else f"{p.credits} اعتبار"
+        lines.append(f"#{p.id} | {esc(p.title)} | {kind} | {money(p.price)} تومان | "
+                     f"{'🟢 فعال' if p.active else '🔴 غیرفعال'} | کد {p.code}")
+    return lines
+
+
+async def _products_screen(target, session: AsyncSession, settings: Settings):
     await pay.ensure_default_products(session, settings)
     products = await pay.list_products(session, active_only=False)
-    lines = ["<b>📦 بسته‌های اعتبار</b>"]
     rows = []
     for p in products:
-        lines.append(f"#{p.id} | {esc(p.title)} | {p.credits} اعتبار | {money(p.price)} تومان | "
-                     f"{'🟢 فعال' if p.active else '🔴 غیرفعال'}")
         rows.append([btn(("⛔ غیرفعال" if p.active else "✅ فعال") + f" #{p.id}", f"af:pt:{p.id}"),
                      btn(f"✏️ قیمت #{p.id}", f"af:pe:{p.id}")])
-    rows.append([btn("➕ بسته‌ی جدید", "af:pn")])
-    rows.append([btn("⬅️ بازگشت", "af:h")])
-    await show(cb, "\n".join(lines), kb(rows))
+        rows.append([btn(f"✏️ نام / نوع #{p.id}", f"af:pedit:{p.id}")])
+    rows.append([btn("➕ محصول جدید", "af:pn"), btn("⚙️ تنظیمات پرداخت", "adm:pg")])
+    rows.append([btn("🏠 منوی اصلی", "nv:home")])
+    await show(target, "\n".join(_product_lines(products)), kb(rows))
+
+
+@router.callback_query(F.data == "af:p")
+async def products_list(cb: CallbackQuery, session: AsyncSession, settings: Settings):
+    await _products_screen(cb, session, settings)
 
 
 @router.callback_query(F.data.startswith("af:pt:"))
-async def product_toggle(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+async def product_toggle(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, settings: Settings):
     p = await session.get(Product, arg(cb, 2))
     if p:
         await pay.update_product(session, p, active=not p.active)
         await record_audit(session, action="product.toggled", actor_user_id=auth.user_id,
                            actor_telegram_id=auth.telegram_id, target_type="product", target_id=p.id,
                            details={"active": p.active})
-    products = await pay.list_products(session, active_only=False)
-    lines = ["<b>📦 بسته‌های اعتبار</b>"]
-    rows = []
-    for x in products:
-        lines.append(f"#{x.id} | {esc(x.title)} | {x.credits} اعتبار | {money(x.price)} تومان | "
-                     f"{'🟢 فعال' if x.active else '🔴 غیرفعال'}")
-        rows.append([btn(("⛔ غیرفعال" if x.active else "✅ فعال") + f" #{x.id}", f"af:pt:{x.id}"),
-                     btn(f"✏️ قیمت #{x.id}", f"af:pe:{x.id}")])
-    rows += [[btn("➕ بسته‌ی جدید", "af:pn")], [btn("⬅️ بازگشت", "af:h")]]
-    await show(cb, "\n".join(lines), kb(rows))
+    await _products_screen(cb, session, settings)
+
+
+@router.callback_query(F.data.startswith("af:pedit:"))
+async def product_edit_menu(cb: CallbackQuery, session: AsyncSession):
+    p = await session.get(Product, arg(cb, 2))
+    if p is None:
+        await cb.answer("محصول پیدا نشد.", show_alert=True)
+        return
+    kind = "اشتراک " + ("ماهانه" if p.plan and p.plan.value == "MONTHLY" else "سالانه") if p.kind == "subscription" \
+        else f"بسته {p.credits} اعتبار"
+    await show(cb, f"<b>ویرایش محصول #{p.id}</b>\n{esc(p.title)} | {kind} | {money(p.price)} تومان | "
+                   f"{'فعال' if p.active else 'غیرفعال'}",
+               kb([[btn("✏️ تغییر نام", f"af:ptitle:{p.id}")],
+                   [btn("✏️ تغییر تعداد اعتبار", f"af:pcred:{p.id}")] if p.kind == "credits" else [],
+                   [btn("✏️ تغییر قیمت", f"af:pe:{p.id}")],
+                   [btn("⬅️ بازگشت", "af:p")]]))
+
+
+@router.callback_query(F.data.startswith("af:ptitle:"))
+async def product_title_ask(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminStates.product_edit_title)
+    await state.update_data(product_id=arg(cb, 2))
+    await show(cb, "نام جدید محصول را بفرستید:", kb([[btn("❌ انصراف", "af:p")]]))
+
+
+@router.message(AdminStates.product_edit_title, F.text)
+async def product_title_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    pid = (await state.get_data()).get("product_id")
+    await state.clear()
+    p = await session.get(Product, pid)
+    if p:
+        try:
+            await pay.update_product(session, p, title=message.text)
+        except pay.PaymentError as exc:
+            await message.answer(f"⚠️ {esc(str(exc))}")
+            return
+        await record_audit(session, action="product.updated", actor_user_id=auth.user_id,
+                           actor_telegram_id=auth.telegram_id, target_type="product", target_id=p.id,
+                           details={"title": p.title})
+    await message.answer("✅ نام محصول ذخیره شد.", reply_markup=M.menu_for_role(Role.ADMIN))
+
+
+@router.callback_query(F.data.startswith("af:pcred:"))
+async def product_credits_ask(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminStates.product_edit_credits)
+    await state.update_data(product_id=arg(cb, 2))
+    await show(cb, "تعداد اعتبار جدید را بفرستید (۱ تا ۱۰۰۰):", kb([[btn("❌ انصراف", "af:p")]]))
+
+
+@router.message(AdminStates.product_edit_credits, F.text)
+async def product_credits_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    credits = parse_int(message.text, 1, 1000)
+    if credits is None:
+        await message.answer("عدد ۱ تا ۱۰۰۰ بفرستید.")
+        return
+    pid = (await state.get_data()).get("product_id")
+    await state.clear()
+    p = await session.get(Product, pid)
+    if p:
+        try:
+            await pay.update_product(session, p, credits=credits)
+        except pay.PaymentError as exc:
+            await message.answer(f"⚠️ {esc(str(exc))}")
+            return
+        await record_audit(session, action="product.updated", actor_user_id=auth.user_id,
+                           actor_telegram_id=auth.telegram_id, target_type="product", target_id=p.id,
+                           details={"credits": p.credits})
+    await message.answer("✅ تعداد اعتبار ذخیره شد.", reply_markup=M.menu_for_role(Role.ADMIN))
 
 
 @router.callback_query(F.data.startswith("af:pe:"))
@@ -212,8 +283,26 @@ async def product_price_save(message: Message, session: AsyncSession, auth: Auth
 
 @router.callback_query(F.data == "af:pn")
 async def product_new_start(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await show(cb, "<b>➕ محصول جدید</b>\nنوع محصول را انتخاب کنید:", kb([
+        [btn("📦 بسته‌ی اعتبار", "af:pnk:credits")],
+        [btn("💳 اشتراک ماهانه", "af:pnk:MONTHLY")],
+        [btn("💳 اشتراک سالانه", "af:pnk:YEARLY")],
+        [btn("❌ انصراف", "af:p")],
+    ]))
+
+
+@router.callback_query(F.data.startswith("af:pnk:"))
+async def product_new_kind(cb: CallbackQuery, state: FSMContext):
+    kind = cb.data.split(":")[2]
+    if kind in ("MONTHLY", "YEARLY"):
+        await state.update_data(kind="subscription", plan=kind)
+        prompt = "نام محصول اشتراک را بفرستید (مثلاً «اشتراک ماهانه مربی»):"
+    else:
+        await state.update_data(kind="credits", plan=None)
+        prompt = "نام بسته‌ی جدید را بفرستید (مثلاً «بسته ۵۰ اعتبار»):"
     await state.set_state(AdminStates.product_title)
-    await show(cb, "نام بسته‌ی جدید را بفرستید (مثلاً «بسته ۵۰ اعتبار»):", kb([[btn("⬅️ انصراف", "af:p")]]))
+    await show(cb, prompt, kb([[btn("❌ انصراف", "af:p")]]))
 
 
 @router.message(AdminStates.product_title, F.text)
@@ -222,8 +311,12 @@ async def product_new_title(message: Message, state: FSMContext):
     if len(title) < 2:
         await message.answer("نام کوتاه است؛ دوباره بفرستید.")
         return
-    await state.set_state(AdminStates.product_credits)
     await state.update_data(title=title)
+    if (await state.get_data()).get("kind") == "subscription":
+        await state.set_state(AdminStates.product_price)
+        await message.answer("قیمت اشتراک را به تومان بفرستید:", reply_markup=M.back_keyboard())
+        return
+    await state.set_state(AdminStates.product_credits)
     await message.answer("تعداد اعتبار بسته را بفرستید (عدد ۱ تا ۱۰۰۰):", reply_markup=M.back_keyboard())
 
 
@@ -239,23 +332,29 @@ async def product_new_credits(message: Message, state: FSMContext):
 
 
 @router.message(AdminStates.product_price, F.text)
-async def product_new_price(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+async def product_new_price(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext, settings: Settings):
     price = parse_int(message.text, 1, 10**11)
     if price is None:
         await message.answer("یک عدد مثبت بفرستید.")
         return
     data = await state.get_data()
     await state.clear()
+    raw_kind = str(data.get("kind") or "credits")
+    plan = None
+    if raw_kind == "subscription" and data.get("plan") in ("MONTHLY", "YEARLY"):
+        plan = Plan(data["plan"])
     try:
         p = await pay.create_product(session, title=data.get("title", ""), credits=int(data.get("credits", 0)),
-                                     price=price)
+                                     price=price, kind="subscription" if plan else "credits", plan=plan)
     except pay.PaymentError as exc:
         await message.answer(f"⚠️ {esc(str(exc))}", reply_markup=M.menu_for_role(Role.ADMIN))
         return
+    await session.flush()
     await record_audit(session, action="product.created", actor_user_id=auth.user_id,
                        actor_telegram_id=auth.telegram_id, target_type="product", target_id=p.id,
-                       details={"title": p.title, "credits": p.credits, "price": p.price})
-    await message.answer("✅ بسته‌ی جدید ساخته شد.", reply_markup=M.menu_for_role(Role.ADMIN))
+                       details={"title": p.title, "credits": p.credits, "price": p.price, "kind": p.kind})
+    await message.answer("✅ محصول جدید ساخته شد و در ربات و Mini App قابل مشاهده است.",
+                         reply_markup=M.menu_for_role(Role.ADMIN))
 
 
 async def _refs_screen(target, session, page: int = 0):

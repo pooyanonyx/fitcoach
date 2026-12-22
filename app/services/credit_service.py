@@ -21,22 +21,31 @@ RULES = (
 )
 
 
+async def _converted(session: AsyncSession, coach_id: int) -> bool:
+    coach = await session.get(Coach, coach_id)
+    return bool(coach is not None and coach.demo_converted_at is not None)
+
+
 async def balance(session: AsyncSession, coach_id: int) -> int:
-    return int((await session.execute(select(func.coalesce(func.sum(CreditEntry.amount), 0))
-                                      .where(CreditEntry.coach_id == coach_id))).scalar_one())
+    q = select(func.coalesce(func.sum(CreditEntry.amount), 0)).where(CreditEntry.coach_id == coach_id)
+    if await _converted(session, coach_id):
+        q = q.where(CreditEntry.source != "demo")
+    return int((await session.execute(q)).scalar_one())
 
 
 async def breakdown(session: AsyncSession, coach_id: int) -> dict[str, int]:
-    rows = dict((await session.execute(
-        select(CreditEntry.source, func.sum(CreditEntry.amount))
-        .where(CreditEntry.coach_id == coach_id).group_by(CreditEntry.source)
-    )).all())
+    q = (select(CreditEntry.source, func.sum(CreditEntry.amount))
+         .where(CreditEntry.coach_id == coach_id).group_by(CreditEntry.source))
+    if await _converted(session, coach_id):
+        q = q.where(CreditEntry.source != "demo")
+    rows = dict((await session.execute(q)).all())
     sub = int(rows.get("sub", 0))
     pkg = int(rows.get("pkg", 0))
     admin = int(rows.get("admin", 0))
+    demo = int(rows.get("demo", 0))
     used = int(-rows.get("plan", 0))
-    return {"included": sub, "purchased": pkg, "admin": admin, "used": used,
-            "remaining": sub + pkg + admin - used}
+    return {"included": sub, "purchased": pkg, "admin": admin, "demo": demo, "used": used,
+            "remaining": sub + pkg + admin + demo - used}
 
 
 async def history(session: AsyncSession, coach_id: int, limit: int = 50) -> list[CreditEntry]:
@@ -49,7 +58,7 @@ async def history(session: AsyncSession, coach_id: int, limit: int = 50) -> list
 async def summary(session: AsyncSession, coach_id: int) -> str:
     b = await breakdown(session, coach_id)
     return (f"اعتبار ساخت برنامه: {b['remaining']} (از اشتراک: {b['included']}، "
-            f"بسته‌ی خریداری‌شده: {b['purchased']}، تنظیم ادمین: {b['admin']}، مصرف‌شده: {b['used']})")
+            f"بسته‌ی خریداری‌شده: {b['purchased']}، آزمایشی: {b['demo']}، تنظیم ادمین: {b['admin']}، مصرف‌شده: {b['used']})")
 
 
 async def add(session: AsyncSession, coach_id: int, amount: int, source: str, ref: str | None = None,

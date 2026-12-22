@@ -5,10 +5,13 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import Exercise, Invoice, Program
+from app.database.models import (
+    Athlete, Coach, CoachAthlete, Exercise, Invoice, Program, ProgramDay, ProgramItem,
+    Role, User, WorkoutLog,
+)
 from app.services import plan_links
 from app.services.storage import LocalStorage
 from app.utils.dates import as_utc, utcnow
@@ -33,6 +36,62 @@ async def purge_plans(session: AsyncSession, now=None) -> int:
             await plan_links.delete_plan(session, p)   # لینک و برنامه با هم؛ اعتبار برنمی‌گردد
             n += 1
     return n
+
+
+async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=None) -> list[tuple[int, int]]:
+    """پایان دوره‌ی آزمایشی دعوت: حذف کامل داده‌های مالکیت مربی آزمایشی.
+
+    داده‌های مشترک (کتابخانه‌ی مرکزی، رسانه‌های آن)، سایر مربیان، سوابق مالی/حسابرسی و تنظیمات
+    دست نمی‌خورند. اجرای دوباره بی‌خطر است (claim شرطی روی demo_cleaned_at).
+    """
+    now = now or utcnow()
+    rows = (await session.execute(
+        select(Coach).where(Coach.demo_expires_at.is_not(None), Coach.demo_expires_at <= now,
+                            Coach.demo_cleaned_at.is_(None), Coach.demo_converted_at.is_(None))
+    )).scalars().all()
+    done: list[tuple[int, int]] = []
+    for coach in rows:
+        claimed = await session.execute(
+            update(Coach).where(Coach.id == coach.id, Coach.demo_cleaned_at.is_(None),
+                                Coach.demo_converted_at.is_(None), Coach.demo_expires_at.is_not(None),
+                                Coach.demo_expires_at <= now)
+            .values(demo_cleaned_at=now).execution_options(synchronize_session=False)
+        )
+        if claimed.rowcount != 1:
+            continue   # هم‌زمان تبدیل/پاک شد
+        athlete_ids = list((await session.execute(
+            select(CoachAthlete.athlete_id).where(CoachAthlete.coach_id == coach.id))).scalars())
+        athlete_user_ids = list((await session.execute(
+            select(Athlete.user_id).where(Athlete.id.in_(athlete_ids)))).scalars()) if athlete_ids else []
+        program_ids = list((await session.execute(
+            select(Program.id).where(Program.coach_id == coach.id))).scalars())
+        if program_ids or athlete_ids:
+            cond = []
+            if program_ids:
+                cond.append(WorkoutLog.program_id.in_(program_ids))
+            if athlete_ids:
+                cond.append(WorkoutLog.athlete_id.in_(athlete_ids))
+            await session.execute(delete(WorkoutLog).where(or_(*cond)))
+        if program_ids:
+            await session.execute(delete(ProgramItem).where(ProgramItem.program_id.in_(program_ids)))
+            await session.execute(delete(ProgramDay).where(ProgramDay.program_id.in_(program_ids)))
+            await session.execute(delete(Program).where(Program.id.in_(program_ids)))
+        await session.execute(delete(CoachAthlete).where(CoachAthlete.coach_id == coach.id))
+        if athlete_ids:
+            await session.execute(delete(Athlete).where(Athlete.id.in_(athlete_ids)))
+        if athlete_user_ids:
+            await session.execute(update(User).where(User.id.in_(athlete_user_ids), User.role == Role.ATHLETE)
+                                  .values(role=None))
+        # فقط حرکات اختصاصیِ همین مربی؛ کتابخانه‌ی مرکزی (coach_id خالی) دست نمی‌خورد.
+        own = (await session.execute(select(Exercise).where(Exercise.coach_id == coach.id))).scalars().all()
+        for ex in own:
+            for rel in (ex.gif_path, ex.video_path, ex.image_path, ex.media_path):
+                if rel:
+                    storage.delete(rel)
+            await session.delete(ex)
+        await session.flush()
+        done.append((coach.id, coach.user.telegram_id))
+    return done
 
 
 async def purge_orphans(session: AsyncSession, storage: LocalStorage, now=None) -> int:

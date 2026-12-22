@@ -8,6 +8,7 @@ from aiogram import Bot, F, Router
 from aiogram.filters import BaseFilter, Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.keyboards.menus import BACK, V_CODE, V_REF, back_keyboard, menu_for_role
@@ -45,14 +46,24 @@ class NoRoleFilter(BaseFilter):
 
 async def try_redeem(message: Message, session: AsyncSession, user: User, raw: str,
                      settings: Settings, bot: Bot) -> None:
-    trial = await cfg.get_value(session, settings, "trial_days")
     try:
         new_role, coach_id = await code_service.redeem(
-            session, user, raw, admin_ids=settings.admin_ids, trial_days=trial)
+            session, user, raw, admin_ids=settings.admin_ids)
     except code_service.CodeError as exc:
         await message.answer(f"❌ {esc(str(exc))}")
         return
-    await message.answer(WELCOME[new_role] + "\n✅ حساب شما فعال شد.", reply_markup=menu_for_role(new_role))
+    extra = "\n✅ حساب شما فعال شد."
+    if new_role == Role.COACH:
+        coach = (await session.execute(select(Coach).where(Coach.user_id == user.id))).scalar_one_or_none()
+        if coach is not None and coach.demo_expires_at is not None:
+            from app.utils.dates import fmt_date
+            extra = (f"\n🎁 دوره‌ی آزمایشی ۳ روزه‌ی شما از همین حالا فعال شد و تا "
+                     f"<b>{fmt_date(coach.demo_expires_at, True)}</b> اعتبار دارد.\n"
+                     "همه‌ی امکانات مربی را می‌توانید امتحان کنید. اگر پیش از پایان دوره اشتراک بخرید، "
+                     "حساب شما دائمی می‌شود و داده‌هایتان حفظ می‌شود.")
+    await message.answer(WELCOME[new_role] + extra, reply_markup=menu_for_role(new_role))
+    from app.handlers.navigation import main_menu_kb
+    await message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(new_role))
     if new_role == Role.ATHLETE and coach_id:
         coach = await session.get(Coach, coach_id)
         await safe_send(bot, coach.user.telegram_id, f"🎉 ورزشکار جدید به شما پیوست: {esc(user.full_name)}")
@@ -90,11 +101,17 @@ async def open_app(message: Message, settings: Settings) -> None:
 async def go_home(message: Message, state: FSMContext, role: Role | None, auth: AuthContext) -> None:
     await state.clear()
     await message.answer("منوی اصلی:", reply_markup=menu_for_role(role, auth.is_active))
+    from app.handlers.navigation import main_menu_kb
+    if auth.is_active:
+        await message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(role, auth.is_active))
 
 
 async def go_home_cb(cb: CallbackQuery, state: FSMContext, role: Role | None, auth: AuthContext) -> None:
     await state.clear()
     await cb.message.answer("منوی اصلی:", reply_markup=menu_for_role(role, auth.is_active))
+    from app.handlers.navigation import main_menu_kb
+    if auth.is_active:
+        await cb.message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(role, auth.is_active))
     await cb.answer()
 
 
@@ -134,8 +151,13 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
         return
     if role is None:
         await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None, auth.is_active))
+        if auth.is_active:
+            from app.handlers.navigation import main_menu_kb
+            await message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(None, True))
         return
     await message.answer(WELCOME[role], reply_markup=menu_for_role(role))
+    from app.handlers.navigation import main_menu_kb
+    await message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(role))
 
 
 async def show_shared(message: Message, session: AsyncSession, bot: Bot, files: LocalStorage,

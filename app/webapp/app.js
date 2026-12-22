@@ -288,6 +288,21 @@ h1,h2,h3,h4,p,span,div,td,th,strong{overflow-wrap:anywhere}
   .sheet{padding:14px;border-radius:18px}
   nav button{min-width:52px;font-size:.68rem}
 }
+/* shop hierarchy: section headings are clearly not products */
+.shop-section{margin:14px 0 4px}
+.section-head{display:flex;align-items:center;gap:10px;padding:10px 4px 8px;margin-bottom:2px;border-bottom:1px solid var(--line, #dbe7e5)}
+.section-head .section-ic{width:34px;height:34px;flex:0 0 34px;border-radius:11px;display:grid;place-items:center;background:var(--card2);color:var(--brand)}
+.section-head h2{font-size:1.02rem;font-weight:800;margin:0;color:var(--ink);line-height:1.5}
+.section-head p{margin:2px 0 0}
+.product-list{display:grid;gap:10px}
+.product-card{border:1px solid var(--line);border-radius:18px;padding:14px;background:var(--card);box-shadow:var(--shadow)}
+.product-card .product-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.product-card .product-title{font-size:1.02rem;font-weight:800;margin:0}
+.product-card .product-desc{color:var(--soft);font-size:.8rem;margin:4px 0 0}
+.product-card .product-buy{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;justify-content:space-between}
+.product-card .price{font-size:1.08rem;font-weight:900;color:var(--brand);white-space:nowrap}
+.demo-banner{display:flex;gap:10px;align-items:flex-start;border:1px dashed var(--warn);background:var(--warnBg);color:var(--warn);border-radius:16px;padding:12px 14px;margin-bottom:10px}
+.demo-banner .ic{flex:0 0 auto;display:grid;place-items:center}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 `);
 try { document.adoptedStyleSheets = [css]; }
@@ -442,7 +457,7 @@ function shareUrl(url) {
 let me, stack = [], tab = '';
 const KIND_LABEL = {purchase: 'پرداخت خرید', refund: 'برگشت کیف پول', referral_reward: 'پاداش معرفی',
   referral_reversal: 'برگشت پاداش معرفی', admin_adjust: 'تنظیم ادمین', other: 'تراکنش'};
-const SOURCE_LABEL = {sub: 'اشتراک', pkg: 'بسته‌ی اعتبار', admin: 'تنظیم ادمین', plan: 'ساخت/ویرایش/واگذاری برنامه'};
+const SOURCE_LABEL = {sub: 'اشتراک', pkg: 'بسته‌ی اعتبار', admin: 'تنظیم ادمین', plan: 'ساخت/ویرایش/واگذاری برنامه', demo: 'اعتبار آزمایشی'};
 const STATUS_TAG = key => ({APPROVED: 'ok', REWARDED: 'ok', ACTIVE: 'ok', PENDING: 'warn', RECEIPT_SENT: 'warn',
   DRAFT: 'warn', REJECTED: 'bad', REVERSED: 'bad', REFUNDED: 'bad', CANCELLED: 'bad', EXPIRED: 'bad', ARCHIVED: ''}[key] || '');
 const PLAN_STATUS = {DRAFT: 'پیش‌نویس', ACTIVE: 'فعال', ARCHIVED: 'بایگانی'};
@@ -468,9 +483,9 @@ const TABS = {
   visitor: [['intro', 'معرفی', 'home'], ['shop', 'خرید', 'cart'], ['orders', 'سفارش‌ها', 'receipt'], ['referral', 'کد معرف', 'gift']],
   athlete: [['intro', 'Fit Coach', 'home']],
   coach: [['plans', 'برنامه‌ها', 'dumbbell'], ['new', 'برنامه‌ی جدید', 'plus'], ['wallet', 'کیف پول', 'wallet'], ['shop', 'خرید', 'cart'], ['account', 'حساب', 'user']],
-  admin: [['pay', 'پرداخت‌ها', 'card'], ['coaches', 'مربیان', 'users'], ['finance', 'مالی', 'chart'], ['discounts', 'تخفیف‌ها', 'ticket'], ['products', 'محصولات', 'box'], ['exercises', 'حرکات', 'activity']],
+  admin: [['dashboard', 'داشبورد', 'chart'], ['pay', 'پرداخت‌ها', 'card'], ['coaches', 'مربیان', 'users'], ['users', 'کاربران', 'user'], ['finance', 'مالی', 'wallet'], ['discounts', 'تخفیف‌ها', 'ticket'], ['products', 'محصولات', 'box'], ['exercises', 'حرکات', 'activity']],
 };
-const HOME = {visitor: 'intro', athlete: 'intro', coach: 'plans', admin: 'pay'};
+const HOME = {visitor: 'intro', athlete: 'intro', coach: 'plans', admin: 'dashboard'};
 const ROLE_LABEL = {coach: 'مربی', admin: 'مدیر', athlete: 'ورزشکار', visitor: 'کاربر'};
 const roleKey = () => (TABS[me.role] ? me.role : 'visitor');
 
@@ -609,6 +624,25 @@ async function buildInvoicePage(inv, m) {
     }, 'alt', 'x'))));
 }
 
+function shopSection(icon, title, subtitle, productCards) {
+  return el('section', {className: 'shop-section'},
+    el('div', {className: 'section-head'},
+      el('div', {className: 'section-ic'}, ico(icon)),
+      el('div', {className: 'grow'}, T('h2', title), subtitle ? T('p', subtitle, 'muted small') : null)),
+    el('div', {className: 'product-list'}, ...productCards));
+}
+
+function productCard({icon, title, desc, price, cta, onBuy}) {
+  return el('div', {className: 'product-card'},
+    el('div', {className: 'product-top'},
+      el('div', {className: 'grow'}, el('div', {className: 'row'},
+        el('span', {className: 'stat-ic'}, ico(icon)), T('h3', title, 'product-title')),
+        desc ? T('p', desc, 'product-desc') : null)),
+    el('div', {className: 'product-buy'},
+      T('span', money(price), 'price'),
+      btn(cta, onBuy, '', 'cart')));
+}
+
 async function buildShop(m) {
   const s = await api('shop');
   if (me.role === 'coach' || s.wallet > 0) {
@@ -617,23 +651,17 @@ async function buildShop(m) {
       T('span', `اعتبار برنامه: ${fa((me.credits || {}).remaining || 0)}`, 'tag'))));
   }
   const openCheckout = (body, title, price) => show(PAGES.checkout({...body, title, price}), true);
-  m.append(card(el('h3', {}, ico('star'), 'اشتراک مربی'), T('p', 'ورزشکار نامحدود + ۱۵ اعتبار ساخت برنامه در هر دوره.', 'muted small')));
-  const subs = [
-    ['MONTHLY', 'اشتراک ماهانه', s.monthly, '۳۰ روز · ۱۵ اعتبار'],
-    ['YEARLY', 'اشتراک سالانه', s.yearly, '۳۶۵ روز · ۱۵ اعتبار'],
+  const subs = (s.subscriptions && s.subscriptions.length) ? s.subscriptions : [
+    {plan: 'MONTHLY', title: 'اشتراک ماهانه', price: s.monthly, days: 30},
+    {plan: 'YEARLY', title: 'اشتراک سالانه', price: s.yearly, days: 365},
   ];
-  for (const [plan, title, price, desc] of subs) {
-    m.append(card(el('div', {className: 'row', style: 'justify-content:space-between'},
-      el('div', {className: 'grow'}, T('h3', title), T('p', desc, 'muted small')),
-      el('div', {className: 'center'}, T('div', money(price), 'plan-name'), btn('خرید', () => openCheckout({plan, use_wallet: true}, title, price), '', 'cart')))));
-  }
-  m.append(card(el('h3', {}, ico('box'), 'بسته‌های اعتبار ساخت برنامه'),
-    T('p', 'هر ساخت برنامه‌ی جدید یا ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار مصرف می‌کند.', 'muted small')));
-  for (const p of s.packages) {
-    m.append(card(el('div', {className: 'row', style: 'justify-content:space-between'},
-      el('div', {className: 'grow'}, T('h3', p.title), T('p', `${fa(p.credits)} اعتبار ساخت برنامه`, 'muted small')),
-      el('div', {className: 'center'}, T('div', money(p.price), 'plan-name'), btn('خرید بسته', () => openCheckout({product_id: p.id, use_wallet: true}, p.title, p.price), '', 'cart')))));
-  }
+  const subDesc = p => p.plan === 'YEARLY' ? '۳۶۵ روز دسترسی · ۱۵ اعتبار ساخت برنامه' : '۳۰ روز دسترسی · ۱۵ اعتبار ساخت برنامه';
+  m.append(shopSection('star', 'اشتراک مربی', 'دسترسی به همه‌ی امکانات مربی؛ یکی از طرح‌ها را انتخاب کنید.',
+    subs.map(p => productCard({icon: 'star', title: p.title, desc: subDesc(p), price: p.price, cta: 'خرید اشتراک',
+      onBuy: () => openCheckout({plan: p.plan, product_id: p.id, use_wallet: true}, p.title, p.price)}))));
+  m.append(shopSection('box', 'بسته‌های اعتبار', 'اعتبار جداگانه برای ساخت و ویرایش برنامه؛ بدون اشتراک هم قابل خرید است.',
+    s.packages.map(p => productCard({icon: 'bolt', title: p.title, desc: `${fa(p.credits)} اعتبار ساخت برنامه`, price: p.price, cta: 'خرید بسته',
+      onBuy: () => openCheckout({product_id: p.id, use_wallet: true}, p.title, p.price)}))));
   m.append(card(el('h3', {}, ico('info'), 'قواعد خرید و اعتبار'),
     T('p', s.rules, 'small'),
     T('p', s.walletRules, 'muted small'),
@@ -723,7 +751,7 @@ async function buildOrders(m) {
 async function buildReferralPage(m, frame, forCoach) {
   if (forCoach) {
     const d = await api('referral');
-    m.append(card(el('h3', {}, ico('gift'), 'کد معرف شما'), T('p', d.rules, 'muted small'),
+    m.append(card(el('h3', {}, ico('gift'), 'کد شخصی و معرف شما'), T('p', 'این کد دائمی است و هرگز تغییر نمی‌کند؛ هم شناسه‌ی عمومی شماست و هم دیگران می‌توانند آن را به‌عنوان کد معرف هنگام خرید وارد کنند.', 'muted small'), T('p', d.rules, 'muted small'),
       el('div', {className: 'row'}, el('input', {value: d.code, readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
         btn('کپی کد', () => copyText(d.code, 'کد معرف کپی شد'), 'alt', 'copy')),
       el('input', {value: d.link, readOnly: true, dir: 'ltr'}),
@@ -734,7 +762,7 @@ async function buildReferralPage(m, frame, forCoach) {
         el('div', {className: 'stat'}, T('div', fa(d.qualified), 'n'), T('div', 'معرفی موفق', 'l')),
         el('div', {className: 'stat'}, T('div', fa(d.referrals.length), 'n'), T('div', 'کل معرفی‌ها', 'l'))),
       T('h4', 'پاداش پلکانی معرف'),
-      ...d.tiers.map(t => T('p', `معرفی ${t.n === '3+' ? 'سوم و بعد' : (t.n === 1 ? 'اول' : 'دوم')}: ${money(t.amount)} برای معرف`, 'small')),
+      ...d.tiers.map(t => T('p', `معرفی ${t.n === '3+' ? 'سوم و هر معرفی بعدی (بدون محدودیت تعداد)' : (t.n === 1 ? 'اول' : 'دوم')}: ${money(t.amount)} برای معرف`, 'small')),
       T('p', 'خریدار معرفی‌شده همیشه ۱۰۰٬۰۰۰ تومان می‌گیرد (بدون افزایش پلکانی).', 'small'),
       T('p', 'کد فقط هنگام خرید وارد می‌شود و پاداش پس از تأیید پرداخت است.', 'muted small')));
     const listCard = card(el('h3', {}, ico('users'), 'فهرست معرفی‌ها'));
@@ -746,6 +774,10 @@ async function buildReferralPage(m, frame, forCoach) {
     m.append(listCard);
   } else {
     const shop = await api('shop');
+    if (me.personal_code) m.append(card(el('h3', {}, ico('gift'), 'کد شخصی دائمی شما'),
+      T('p', 'این کد دائمی است و هرگز تغییر نمی‌کند. هنگام خرید، دیگران می‌توانند این کد را به‌عنوان معرف وارد کنند.', 'muted small'),
+      el('div', {className: 'row'}, el('input', {value: me.personal_code, readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
+        btn('کپی کد', () => copyText(me.personal_code, 'کد شما کپی شد'), 'alt', 'copy'))));
     const st = await api('referral/status');
     if (st.status === 'REWARDED') {
       m.append(card(el('h3', {}, ico('gift'), 'کد معرف'), T('p', `پاداش ${money(st.reward || 100000)} به کیف پول شما اضافه شد.`),
@@ -1010,8 +1042,14 @@ const PAGES = {
     if (me.role === 'athlete') {
       m.append(card(el('h3', {}, ico('dumbbell'), 'برنامه‌ی تمرینی شما'),
         T('p', 'برنامه‌های تمرینی و لینک آن‌ها در ربات تلگرام @imfitcoach_bot در دسترس است. اگر مربی لینک برنامه را برای شما فرستاده، همان لینک را باز کنید.')));
+      m.append(card(el('h3', {}, ico('gift'), 'کد شخصی دائمی شما'),
+        el('div', {className: 'row'}, el('input', {value: me.personal_code || '', readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
+          btn('کپی کد', () => copyText(me.personal_code || '', 'کد شما کپی شد'), 'alt', 'copy'))));
       return;
     }
+    m.append(card(el('div', {className: 'row', style: 'justify-content:space-between'},
+      el('div', {className: 'grow'}, T('span', 'کد شخصی دائمی شما', 'muted small'), T('div', me.personal_code || '', 'plan-name')),
+      btn('کپی کد', () => copyText(me.personal_code || '', 'کد شما کپی شد'), 'alt', 'copy'))));
     m.append(el('div', {className: 'card hero'}, T('h2', 'پلتفرم حرفه‌ای مربیگری Fit Coach'),
       T('p', 'برنامه‌ی تمرینی چندجلسه‌ای بسازید، با لینک اختصاصی و همیشه‌به‌روز بفرستید و خروجی PDF، Excel، TXT و HTML بگیرید.')));
     const feats = [
@@ -1141,6 +1179,7 @@ const PAGES = {
         el('div', {className: 'stat'}, T('div', fa(c.remaining), 'n'), T('div', 'باقی‌مانده', 'l')),
         el('div', {className: 'stat'}, T('div', fa(c.included), 'n'), T('div', 'از اشتراک', 'l')),
         el('div', {className: 'stat'}, T('div', fa(c.purchased), 'n'), T('div', 'بسته‌ی خریداری‌شده', 'l')),
+        el('div', {className: 'stat'}, T('div', fa(c.demo || 0), 'n'), T('div', 'اعتبار آزمایشی', 'l')),
         el('div', {className: 'stat'}, T('div', fa(c.used), 'n'), T('div', 'مصرف‌شده', 'l'))),
       c.admin ? T('p', `تنظیم ادمین: ${fa(c.admin)}`, 'muted small') : null,
       T('p', w.creditRules, 'muted small')));
@@ -1161,22 +1200,41 @@ const PAGES = {
   }}),
 
   account: () => ({title: 'حساب و اشتراک', tab: 'account', build: async m => {
+    if (me.demoActive) m.append(el('div', {className: 'demo-banner'},
+      el('span', {className: 'ic'}, ico('clock')),
+      el('div', {}, T('strong', 'دوره‌ی آزمایشی ۳ روزه فعال است'),
+        T('p', `تا ${me.demoExpiresAt} (${fa(me.demoDaysLeft)} روز مانده). با خرید اشتراک، حساب شما دائمی می‌شود و همه‌ی برنامه‌ها و اطلاعات ورزشکاران حفظ می‌شود.`, 'small'))));
     const name = el('input', {value: me.display_name || me.name || '', maxLength: 100});
     m.append(card(el('h3', {}, ico('user'), 'پروفایل مربی'),
       T('p', `نام تلگرام: ${me.name || '—'}${me.username ? ' (@' + me.username + ')' : ''}`, 'muted small'),
+      T('h4', 'کد شخصی دائمی'),
+      el('div', {className: 'row'}, el('input', {value: me.personal_code || '', readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
+        btn('کپی', () => copyText(me.personal_code || '', 'کد شخصی کپی شد'), 'alt', 'copy')),
+      T('p', 'این کد هرگز تغییر نمی‌کند؛ هم شناسه‌ی شماست و هم کد معرف شما برای دیگران.', 'muted small'),
       T('label', 'نام نمایشی (برای ورزشکار و خروجی‌ها)'), name,
       btn('ذخیره‌ی نام نمایشی', async () => {
         await api('profile', 'POST', {display_name: name.value}); toast('نام ذخیره شد.', 'ok'); reload('account');
       })));
     m.append(card(el('h3', {}, ico('star'), 'اشتراک من'),
       el('p', {className: 'iclab'}, ico(me.subscriptionActive ? 'check' : 'ban'),
-        T('span', me.subscriptionActive ? `فعال تا ${me.subscription}` : (me.subscription ? `منقضی از ${me.subscription}` : 'هنوز اشتراکی ندارید.'))),
+        T('span', me.subscriptionActive ? `${me.demoActive ? 'دوره‌ی آزمایشی' : 'اشتراک'} فعال تا ${me.subscription}` : (me.subscription ? `منقضی از ${me.subscription}` : 'هنوز اشتراکی ندارید.'))),
+      me.demoConverted ? T('p', 'حساب شما از دوره‌ی آزمایشی به حساب دائمی تبدیل شده است.', 'muted small') : null,
       T('p', me.creditSummary || '', 'muted small'),
-      el('div', {className: 'btnrow'}, btn('تمدید / خرید اشتراک', () => route('shop'), '', 'cart'),
+      el('div', {className: 'btnrow'}, btn(me.demoActive ? 'تبدیل به حساب دائمی / خرید اشتراک' : 'تمدید / خرید اشتراک', () => route('shop'), '', 'cart'),
         btn('کیف پول', () => route('wallet'), 'alt', 'wallet'),
-        btn('کد معرف', () => show(PAGES.referral(), true), 'alt', 'gift'))));
+        btn('کد معرف', () => show(PAGES.referral(), true), 'alt', 'gift'),
+        btn('تاریخچه فعالیت', () => show(PAGES.activity(), true), 'alt', 'clock'))));
     const rows = await api('invoices');
     if (rows.length) rows.slice(0, 12).forEach(i => m.append(invoiceCard(i, {noPay: true})));
+  }}),
+
+  activity: () => ({title: 'تاریخچه فعالیت', tab: 'account', build: async m => {
+    const rows = await api('activity?limit=100');
+    if (!rows.length) m.append(card(EMPTY('رویدادی ثبت نشده است.', 'clock')));
+    rows.forEach(r => m.append(card(
+      el('div', {className: 'row', style: 'justify-content:space-between'},
+        T('strong', r.summary || r.type), T('span', r.created, 'muted small')),
+      T('p', r.type, 'muted small'))));
   }}),
 
   /* ---------- admin ---------- */
@@ -1343,14 +1401,138 @@ const PAGES = {
             await api(`admin/products/${p.id}`, 'PUT', {active: !p.active}); reload('products');
           }, 'alt'))));
     });
-    const nt = el('input', {placeholder: 'نام بسته‌ی جدید'});
+    const nt = el('input', {placeholder: 'نام محصول جدید'});
+    const nk = el('select', {}, el('option', {value: 'credits', textContent: 'بسته‌ی اعتبار'}),
+      el('option', {value: 'subscription:MONTHLY', textContent: 'اشتراک ماهانه'}),
+      el('option', {value: 'subscription:YEARLY', textContent: 'اشتراک سالانه'}));
     const nc = el('input', {placeholder: 'تعداد اعتبار', inputMode: 'numeric'});
     const np = el('input', {placeholder: 'قیمت (تومان)', inputMode: 'numeric'});
-    m.append(card(el('h3', {}, ico('plus'), 'افزودن بسته‌ی اعتبار جدید'), nt, el('div', {className: 'row'}, nc, np),
-      btn('افزودن بسته', async () => {
-        await api('admin/products', 'POST', {title: nt.value, credits: Number(nc.value), price: Number(np.value)});
-        toast('بسته اضافه شد.', 'ok'); reload('products');
+    const ncWrap = el('div', {className: 'grow'}, T('label', 'تعداد اعتبار'), nc);
+    const syncKind = () => { ncWrap.style.display = nk.value === 'credits' ? '' : 'none'; };
+    nk.onchange = syncKind; syncKind();
+    m.append(card(el('h3', {}, ico('plus'), 'افزودن محصول جدید (مشترک با ربات)'),
+      T('label', 'نوع محصول'), nk, nt, el('div', {className: 'row'}, ncWrap, el('div', {className: 'grow'}, T('label', 'قیمت (تومان)'), np)),
+      btn('افزودن محصول', async () => {
+        const [kind, plan] = nk.value.split(':');
+        await api('admin/products', 'POST', {title: nt.value, kind, plan: plan || undefined,
+          credits: kind === 'credits' ? Number(nc.value) : 0, price: Number(np.value)});
+        toast('محصول اضافه شد.', 'ok'); reload('products');
       })), list);
+  }}),
+
+  users: () => ({title: 'مدیریت کاربران با کد شخصی', tab: 'users', build: async m => {
+    const code = el('input', {placeholder: 'کد شخصی دائمی کاربر (مثلاً AB12CD34)', dir: 'ltr', maxLength: 24});
+    const go = async () => {
+      const c = (code.value || '').trim();
+      if (!c) throw new Error('کد شخصی کاربر را وارد کنید.');
+      const res = await api('admin/users?code=' + encodeURIComponent(c));
+      if (!res.found) throw new Error('کاربری با این کد پیدا نشد.');
+      show(PAGES.adminUser(res.user));
+    };
+    code.onkeydown = e => { if (e.key === 'Enter') go().catch(x => toast(x.message || String(x), 'bad')); };
+    m.append(card(el('h3', {}, ico('search'), 'جستجوی کاربر با کد شخصی'),
+      T('p', 'کد شخصی دائمی هر کاربر را وارد کنید. این کد حتی پس از پایان اشتراک یا غیرفعال شدن حساب تغییر نمی‌کند.', 'muted small'),
+      code, btn('جستجو و مدیریت کاربر', go, '', 'search'),
+      T('p', 'کد شخصی هر کاربر در بخش حساب/پروفایل او در ربات و Mini App نمایش داده می‌شود.', 'muted small')));
+  }}),
+
+  adminUser: u => ({title: u.name || 'مدیریت کاربر', tab: 'users', subtitle: 'کد شخصی: ' + u.personal_code, build: async m => {
+    const apply = async (body, confirmText, danger = false) => {
+      if (confirmText && !await confirmDialog({title: 'تأیید عملیات', text: confirmText + ' این تغییر در گزارش عملیات ثبت می‌شود و هیچ داده‌ای حذف نمی‌شود.', confirmText: 'بله، انجام شود', danger})) return;
+      const nu = await api(`admin/users/${u.user_id}`, 'POST', body);
+      toast('عملیات انجام و ثبت شد.', 'ok');
+      show(PAGES.adminUser(nu));
+    };
+    const demo = u.demo_active ? `فعال تا ${u.demo_expires_at} (${fa(u.demo_days_left)} روز مانده)`
+      : u.demo_converted ? 'به حساب دائمی تبدیل شده' : u.demo_cleaned ? 'تمام‌شده؛ داده‌های آزمایشی پاک شد'
+      : u.demo_expired ? 'تمام‌شده' : 'ندارد';
+    m.append(card(el('h3', {}, ico(u.active ? 'user' : 'ban'), (u.name || '—') + (u.active ? '' : ' — غیرفعال/مسدود')),
+      T('p', `@${u.username || '—'} · شناسه تلگرام: ${u.telegram_id}`, 'muted small'),
+      T('p', `نقش: ${u.role_label} · عضویت: ${u.created}`, 'muted small'),
+      T('h4', 'کد شخصی دائمی'),
+      el('div', {className: 'row'}, el('input', {value: u.personal_code, readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
+        btn('کپی', () => copyText(u.personal_code, 'کد شخصی کپی شد'), 'alt', 'copy')),
+      T('p', `اشتراک: ${u.subscription_active ? (u.subscription_plan || '') + ' فعال تا ' + u.subscription + ' (' + fa(u.subscription_days_left) + ' روز مانده)' : (u.subscription ? 'منقضی از ' + u.subscription : 'ندارد')}`),
+      T('p', `دوره آزمایشی: ${demo}`, 'small'),
+      el('div', {className: 'grid'},
+        el('div', {className: 'stat'}, T('div', fa((u.credits || {}).remaining || 0), 'n'), T('div', 'اعتبار باقی‌مانده', 'l')),
+        el('div', {className: 'stat'}, T('div', money(u.wallet), 'n'), T('div', 'کیف پول', 'l')))));
+    const days = el('input', {placeholder: 'تعداد روز دلخواه', inputMode: 'numeric'});
+    const creditVal = el('input', {placeholder: 'تعداد اعتبار (مثبت/منفی)', inputMode: 'numeric'});
+    m.append(card(el('h3', {}, ico('clock'), 'اشتراک'),
+      el('div', {className: 'btnrow'},
+        btn('+۳۰ روز', () => apply({type: 'days', value: 30}, '۳۰ روز به اشتراک اضافه شود؟'), 'alt sm'),
+        btn('+۳۶۵ روز', () => apply({type: 'days', value: 365}, '۳۶۵ روز به اشتراک اضافه شود؟'), 'alt sm'),
+        btn('−۷ روز', () => apply({type: 'reduce_days', value: 7}, '۷ روز از اشتراک کم شود؟'), 'alt sm'),
+        btn('−۳۰ روز', () => apply({type: 'reduce_days', value: 30}, '۳۰ روز از اشتراک کم شود؟'), 'alt sm'),
+        btn('صفر کردن', () => apply({type: 'days', value: 0}, 'کل اشتراک فعال صفر شود؟', true), 'bad sm')),
+      el('div', {className: 'row'}, el('div', {className: 'grow'}, days),
+        btn('افزودن روز', async () => { const v = parseInt(days.value, 10); if (!v) throw new Error('تعداد روز را وارد کنید.'); await apply({type: 'days', value: v}, `${v} روز به اشتراک اضافه شود؟`); }, 'alt sm'),
+        btn('کسر روز', async () => { const v = parseInt(days.value, 10); if (!v) throw new Error('تعداد روز را وارد کنید.'); await apply({type: 'reduce_days', value: v}, `${v} روز از اشتراک کم شود؟`); }, 'bad sm')),
+      el('div', {className: 'btnrow'},
+        btn('نوع: ماهانه', () => apply({type: 'plan', plan: 'MONTHLY'}, 'نوع اشتراک به ماهانه تغییر کند؟'), 'alt sm'),
+        btn('نوع: سالانه', () => apply({type: 'plan', plan: 'YEARLY'}, 'نوع اشتراک به سالانه تغییر کند؟'), 'alt sm'))));
+    m.append(card(el('h3', {}, ico('bolt'), 'اعتبار ساخت برنامه'),
+      T('p', `اشتراک ${fa((u.credits || {}).included || 0)} · بسته ${fa((u.credits || {}).purchased || 0)} · ادمین ${fa((u.credits || {}).admin || 0)} · مصرف ${fa((u.credits || {}).used || 0)}`, 'muted small'),
+      el('div', {className: 'btnrow'},
+        btn('+۵ اعتبار', () => apply({type: 'credits', value: 5}, '۵ اعتبار اضافه شود؟'), 'alt sm'),
+        btn('−۵ اعتبار', () => apply({type: 'credits', value: -5}, '۵ اعتبار کم شود؟'), 'alt sm')),
+      el('div', {className: 'row'}, el('div', {className: 'grow'}, creditVal),
+        btn('اعمال تعداد دلخواه', async () => { const v = parseInt(creditVal.value, 10); if (!v) throw new Error('تعداد اعتبار را وارد کنید.'); await apply({type: 'credits', value: v}, `${v} اعتبار اعمال شود؟`); }, 'alt sm'))));
+    const wamt = el('input', {placeholder: 'مبلغ (مثلاً 100000 یا -50000)', inputMode: 'numeric', dir: 'ltr'});
+    const wreason = el('input', {placeholder: 'دلیل تنظیم مالی (الزامی)'});
+    m.append(card(el('h3', {}, ico('wallet'), 'کیف پول'),
+      wamt, wreason,
+      btn('اعمال تنظیم کیف پول', async () => {
+        const v = parseInt((wamt.value || '').replace(/[^\d-]/g, ''), 10);
+        if (!v) throw new Error('مبلغ را درست وارد کنید.');
+        if ((wreason.value || '').trim().length < 2) throw new Error('دلیل را بنویسید.');
+        await apply({type: 'wallet', value: v, reason: wreason.value.trim()}, `مبلغ ${money(v)} به کیف پول اعمال شود؟`, true);
+      }, '', 'wallet')));
+    m.append(card(el('h3', {}, ico('key'), 'کنترل دسترسی'),
+      T('p', 'غیرفعال‌سازی یا مسدودسازی فقط دسترسی را می‌بندد؛ تاریخچه مالی، اشتراک و داده‌های حسابداری حذف نمی‌شوند.', 'muted small'),
+      el('div', {className: 'btnrow'},
+        btn(u.active ? 'غیرفعال‌سازی حساب' : 'فعال‌سازی حساب', () => apply({type: 'active', value: u.active ? 0 : 1}, u.active ? 'دسترسی این حساب غیرفعال شود؟' : 'دسترسی این حساب فعال شود؟', u.active), u.active ? 'bad sm' : '', 'ban'),
+        btn(u.active ? 'مسدود کردن' : 'رفع مسدودی', () => apply({type: 'block', value: u.active ? 1 : 0}, u.active ? 'این حساب مسدود شود؟' : 'مسدودی این حساب برداشته شود؟', u.active), 'alt sm', 'ban'))));
+    const hist = card(el('h3', {}, ico('receipt'), 'تاریخچه مالی و اشتراک'));
+    (u.subscriptions || []).forEach(s => hist.append(T('p', `اشتراک #${s.id} · ${s.plan} · ${s.starts} → ${s.ends}`, 'small')));
+    (u.invoices || []).forEach(i => hist.append(T('p', `فاکتور #${i.id} · ${i.plan} · ${money(i.amount)} · ${i.status} · ${i.created}`, 'small')));
+    (u.wallet_transactions || []).forEach(t => hist.append(T('p', `کیف پول: ${t.amount > 0 ? '+' : ''}${money(t.amount)} · ${KIND_LABEL[t.kind] || t.kind}${t.description ? ' · ' + t.description : ''} · ${t.created}`, 'small')));
+    (u.credit_history || []).forEach(e => hist.append(T('p', `اعتبار: ${e.amount > 0 ? '+' : ''}${fa(e.amount)} · ${SOURCE_LABEL[e.source] || e.source} · ${e.created}`, 'small')));
+    if (!(u.subscriptions || []).length && !(u.invoices || []).length && !(u.wallet_transactions || []).length) hist.append(T('p', 'تاریخچه‌ای ثبت نشده است.', 'muted center'));
+    m.append(hist);
+    m.append(el('div', {className: 'btnrow'}, btn('بازگشت به جستجوی کاربر', () => route('users'), 'alt', 'search')));
+  }}),
+
+  dashboard: () => ({title: 'داشبورد مدیریت', tab: 'dashboard', build: async m => {
+    const d = await api('admin/dashboard?days=30');
+    const stat = (label, value, sub = '') => card(el('div', {className: 'stat'}, T('div', String(value), 'n'), T('div', label, 'l')), sub ? T('p', sub, 'muted small') : null);
+    m.append(el('div', {className: 'grid'},
+      stat('مربیان کل', d.users.total_coaches),
+      stat('اشتراک فعال', d.users.paid_active),
+      stat('دوره‌ی آزمایشی', d.users.demo_active),
+      stat('بدون دسترسی', d.users.no_access),
+      stat('اشتراک منقضی', d.users.expired_subscriptions),
+      stat('در حال انقضا', d.users.expiring_soon)));
+    m.append(T('h3', 'مالی'));
+    m.append(el('div', {className: 'grid'},
+      stat('درآمد کل', money(d.finance.revenue_total)),
+      stat('امروز', money(d.finance.revenue_today)),
+      stat('این هفته', money(d.finance.revenue_week)),
+      stat('این ماه', money(d.finance.revenue_month)),
+      stat('پرداخت‌های در انتظار', d.finance.pending_payments),
+      stat('پرداخت‌های تأییدشده', d.finance.confirmed_payments),
+      stat('پرداخت‌های ردشده', d.finance.rejected_payments),
+      stat('موجودی کل کیف پول‌ها', money(d.finance.wallet_total_balance))));
+    m.append(T('h3', 'فعالیت پلتفرم'));
+    m.append(el('div', {className: 'grid'},
+      stat('برنامه‌های کل', d.activity.plans_created),
+      stat('برنامه‌های ۳۰ روز اخیر', d.activity.plans_created_in_range),
+      stat('لینک‌های آنلاین', d.activity.online_links),
+      stat('خروجی‌های آفلاین', d.activity.offline_exports),
+      stat('معرفی‌های موفق', d.activity.successful_referrals),
+      stat('مربیان جدید', d.users.new_coaches)));
+    m.append(T('p', 'موجودی کیف پول‌ها بدهی پلتفرم است، نه درآمد.', 'muted small'));
   }}),
 
   exercises: () => ({title: 'کتابخانه‌ی حرکات و رسانه', tab: 'exercises', build: async m => {

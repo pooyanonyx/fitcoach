@@ -31,6 +31,10 @@ async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage:
 
     now = utcnow()
     await cleanup_service.purge_plans(session, now)
+    for _coach_id, demo_tg in await cleanup_service.purge_expired_demos(session, storage, now):
+        await safe_send(bot, demo_tg,
+                        "⏰ دوره‌ی آزمایشی ۳ روزه‌ی شما به پایان رسید و داده‌های آزمایشی (برنامه‌ها، ورزشکاران و "
+                        "فایل‌های شما) پاک شد. برای ادامه‌ی استفاده از FitCoach اشتراک مربی تهیه کنید.")
     global _last_orphan_scan
     if _last_orphan_scan is None or now - _last_orphan_scan > timedelta(hours=6):
         _last_orphan_scan = now

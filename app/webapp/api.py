@@ -10,23 +10,24 @@ from pathlib import Path
 
 from aiogram.types import BufferedInputFile
 from aiohttp import web
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.database.models import (
-    Athlete, Coach, DiscountCode, Exercise, Invoice, InvoiceStatus, Plan, Product, Referral, Role, User,
-    WalletTransaction,
+    Athlete, Coach, DiscountCode, Exercise, ExportQuota, Invoice, InvoiceStatus, Plan, Product, Program,
+    Referral, Role, User, WalletTransaction,
 )
 from app.handlers.coach.subscription import _notify_admins
 from app.security.audit import record_audit
 from app.security.authorization import AuthContext
 from app.services import (
-    cleanup_service, credit_service, discount_service as disc, exercise_service as es, export_service as ex_svc,
-    gif, html_export, payment_service as pay, plan_links, program_service as ps,
-    referral_service as refs, settings_service as cfg, subscription_service as subs,
+    activity_service, admin_user_service, cleanup_service, credit_service, discount_service as disc, entitlement_service, exercise_service as es,
+    export_quota_service as eqs, export_service as ex_svc, gif, html_export, payment_service as pay, plan_links,
+    program_service as ps, referral_service as refs, settings_service as cfg, subscription_service as subs,
     user_service, wallet_service as wallet,
 )
 from app.services.notification_service import safe_send
 from app.services.storage import LocalStorage
+from datetime import timedelta
 from app.utils.dates import as_utc, fmt_date, utcnow
 from app.utils.text import clean_text, format_card
 from app.webapp.auth import validate
@@ -38,7 +39,8 @@ HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Refer
         "Content-Security-Policy": CSP}
 MEDIA_TYPES = {"gif": "image/gif", "mp4": "video/mp4", "jpg": "image/jpeg", "png": "image/png"}
 ALLOWED_ERRORS = (ps.ProgramError, pay.PaymentError, wallet.WalletError, refs.ReferralError,
-                  disc.DiscountError, es.ExerciseError, ValueError, KeyError, TypeError)
+                  disc.DiscountError, es.ExerciseError, admin_user_service.AdminUserError,
+                  ValueError, KeyError, TypeError)
 
 
 def fail(status: int, text: str):
@@ -78,6 +80,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                         return fail(403, "این بخش فقط برای مدیر سیستم است.")
                     if role == "coach" and (real != Role.COACH or coach is None):
                         return fail(403, "حساب شما هنوز به‌عنوان مربی فعال نشده است؛ ابتدا اشتراک تهیه کنید یا با پشتیبانی تماس بگیرید.")
+                    if role == "coach" and coach is not None and coach.demo_expires_at is not None \
+                            and coach.demo_converted_at is None and as_utc(coach.demo_expires_at) <= utcnow():
+                        return fail(403, "دوره‌ی آزمایشی ۳ روزه‌ی شما به پایان رسیده است. برای ادامه اشتراک تهیه کنید.")
                     if role == "member" and real not in (Role.ADMIN, Role.COACH):
                         return fail(403, "این بخش برای حساب شما در دسترس نیست.")
                     if role == "buyer" and real in (Role.ADMIN, Role.ATHLETE):
@@ -92,7 +97,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                     except ALLOWED_ERRORS as exc:
                         await s.rollback()
                         known = isinstance(exc, (ps.ProgramError, pay.PaymentError, wallet.WalletError,
-                                                 refs.ReferralError, disc.DiscountError, es.ExerciseError))
+                                                 refs.ReferralError, disc.DiscountError, es.ExerciseError,
+                                                 admin_user_service.AdminUserError))
                         return fail(400, str(exc) if known else "ورودی نامعتبر است.")
                 return web.json_response(out, headers=HEAD)
             except web.HTTPException:
@@ -101,7 +107,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         return run
 
     async def need_sub(s, coach):
-        if not await subs.is_active(s, coach.id):
+        if not (await entitlement_service.for_coach(s, coach)).can_create_plan:
             raise ps.ProgramError("برای این کار اشتراک فعال لازم است.")
 
     async def owned(request, s, coach):
@@ -168,8 +174,10 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         role = "admin" if tg_id in settings.admin_ids else (
             "coach" if isinstance(who, Coach) and user.role == Role.COACH
             else "athlete" if user.role == Role.ATHLETE else "visitor")
+        personal = await user_service.ensure_personal_code(s, user)
         base = {"role": role, "name": user.full_name or "", "username": user.username or "",
                 "display_name": coach.display_name if coach else None,
+                "personal_code": personal,
                 "bot": "imfitcoach_bot",
                 "start": request.query.get("s", "")}
         if role == "admin":
@@ -182,9 +190,19 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         rows, _total = await ps.list_for_coach(s, coach.id, limit=100)
         plans = [await plan_summary(s, p) for p in rows]
         code = await refs.get_or_create_code(s, coach)
+        now = utcnow()
+        demo_active = bool(coach.demo_expires_at and coach.demo_converted_at is None
+                           and as_utc(coach.demo_expires_at) > now)
         return base | {
             "subscription": fmt_date(end) if end else None,
-            "subscriptionActive": bool(end and end > utcnow()),
+            "subscriptionActive": bool(end and end > now),
+            "demoActive": demo_active,
+            "demoExpiresAt": fmt_date(coach.demo_expires_at, True) if coach.demo_expires_at else None,
+            "demoDaysLeft": max(0, (as_utc(coach.demo_expires_at) - now).days) if demo_active else 0,
+            "demoConverted": coach.demo_converted_at is not None,
+            "subscriptionPlan": (await s.execute(
+                select(subs.Subscription.plan).where(subs.Subscription.coach_id == coach.id)
+                .order_by(subs.Subscription.id.desc()))).scalars().first().value if end else None,
             "credits": await credit_service.breakdown(s, coach.id),
             "creditSummary": await credit_service.summary(s, coach.id),
             "rules": credit_service.RULES, "linkRules": plan_links.RULES,
@@ -201,7 +219,12 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         name = clean_text(body.get("display_name") or "", 100)
         if len(name) < 2:
             raise ps.ProgramError("نام نمایشی خیلی کوتاه است.")
+        old = who.display_name
         who.display_name = name
+        await activity_service.record(session, actor_user_id=who.user_id, target_coach_id=who.id,
+                                     event_type="profile.updated", entity_type="coach", entity_id=str(who.id),
+                                     summary="نام نمایشی تغییر کرد", old_value={"display_name": old},
+                                     new_value={"display_name": name})
         return {"display_name": name}
 
     # ---------------- plans ----------------
@@ -302,6 +325,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 await ps.set_notes(s, p, str(body["notes"]))
             await ps.complete(s, p)
             plan_links.touch(p)
+            await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                         event_type="plan.created", entity_type="program", entity_id=str(p.id),
+                                         summary=f"برنامه {title} ساخته شد")
             await s.commit()
             return await plan_detail_for(s, p)
 
@@ -361,6 +387,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
 
     async def delete_plan(request, s, coach, _):
         p = await owned(request, s, coach)
+        await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                     event_type="plan.deleted", entity_type="program", entity_id=str(p.id),
+                                     summary=f"برنامه {p.title} حذف شد")
         await plan_links.delete_plan(s, p)
         return {}
 
@@ -376,17 +405,58 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         p, kind = await owned(request, s, coach), request.match_info["kind"]
         if p.confirmed_at is not None:
             plan_links.touch(p)
-        if kind == "html":
-            data = (await html_export.build_html(s, storage, p, bot)).content
-        else:
-            view = await ex_svc.build_view(s, storage, p, (await bot.me()).username)
-            if kind == "txt":
-                for text in ex_svc.build_messages(view):
-                    await bot.send_message(tg_id, text, parse_mode=None)
-                return {}
-            data = (ex_svc.build_pdf if kind == "pdf" else ex_svc.build_xlsx)(view)
-        await bot.send_document(tg_id, BufferedInputFile(data, ex_svc.safe_filename(p.title, kind)))
+        ent = await entitlement_service.for_coach(s, coach)
+        if not ent.can_generate_offline_export:
+            raise ps.ProgramError("خروجی آفلاین در دوره‌ی آزمایشی در دسترس نیست.")
+        quota = await eqs.reserve(s, coach.id, kind)
+        try:
+            if kind == "html":
+                data = (await html_export.build_html(s, storage, p, bot)).content
+            else:
+                view = await ex_svc.build_view(s, storage, p, (await bot.me()).username)
+                if kind == "txt":
+                    for text in ex_svc.build_messages(view):
+                        await bot.send_message(tg_id, text, parse_mode=None)
+                    await eqs.complete(s, quota)
+                    await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                                 event_type="export.generated", entity_type="program", entity_id=str(p.id),
+                                                 summary=f"خروجی {kind} ساخته شد")
+                    return {}
+                data = (ex_svc.build_pdf if kind == "pdf" else ex_svc.build_xlsx)(view)
+            await bot.send_document(tg_id, BufferedInputFile(data, ex_svc.safe_filename(p.title, kind)))
+            await eqs.complete(s, quota)
+            await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                         event_type="export.generated", entity_type="program", entity_id=str(p.id),
+                                         summary=f"خروجی {kind} ساخته شد")
+        except Exception:
+            await eqs.fail(s, quota)
+            raise
         return {}
+
+    # ---------------- activity history ----------------
+    async def my_activity(request, s, coach, _):
+        event_type = request.query.get("type") or None
+        types = [event_type] if event_type else None
+        limit = min(max(int(request.query.get("limit", 50) or 50), 1), 100)
+        offset = max(int(request.query.get("offset", 0) or 0), 0)
+        rows = await activity_service.list_for_coach(s, coach.id, event_types=types, limit=limit, offset=offset)
+        return [{"id": e.id, "type": e.event_type, "entity_type": e.entity_type,
+                 "entity_id": e.entity_id, "summary": e.summary, "old": e.old_value, "new": e.new_value,
+                 "created": fmt_date(e.created_at)} for e in rows]
+
+    async def admin_activity(request, s, admin, _):
+        coach_id = request.query.get("coach_id")
+        event_type = request.query.get("type") or None
+        types = [event_type] if event_type else None
+        limit = min(max(int(request.query.get("limit", 100) or 100), 1), 200)
+        offset = max(int(request.query.get("offset", 0) or 0), 0)
+        if coach_id:
+            rows = await activity_service.list_for_coach(s, int(coach_id), event_types=types, limit=limit, offset=offset)
+        else:
+            rows = await activity_service.list_admin(s, event_types=types, limit=limit, offset=offset)
+        return [{"id": e.id, "type": e.event_type, "target_coach_id": e.target_coach_id,
+                 "entity_type": e.entity_type, "entity_id": e.entity_id, "summary": e.summary,
+                 "old": e.old_value, "new": e.new_value, "created": fmt_date(e.created_at)} for e in rows]
 
     # ---------------- exercises ----------------
     async def exercises(request, s, who, tg_id):
@@ -432,6 +502,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def shop(request, s, who, _):
         await pay.ensure_default_products(s, settings)
         products = await pay.list_products(s, kind="credits", active_only=True)
+        sub_products = await pay.list_products(s, kind="subscription", active_only=True)
         coach = who if isinstance(who, Coach) else None
         user = coach.user if coach is not None else (who if isinstance(who, User) else None)
         ref_status = None
@@ -439,9 +510,13 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             existing_ref = await refs.get_for_user(s, user.id)
             if existing_ref is not None and existing_ref.status == "REWARDED":
                 ref_status = "REWARDED"
+        monthly_p = next((p for p in sub_products if p.plan == Plan.MONTHLY), None)
+        yearly_p = next((p for p in sub_products if p.plan == Plan.YEARLY), None)
         return {
-            "monthly": await cfg.get_value(s, settings, "price_monthly"),
-            "yearly": await cfg.get_value(s, settings, "price_yearly"),
+            "monthly": monthly_p.price if monthly_p else await cfg.get_value(s, settings, "price_monthly"),
+            "yearly": yearly_p.price if yearly_p else await cfg.get_value(s, settings, "price_yearly"),
+            "subscriptions": [{"id": p.id, "code": p.code, "title": p.title, "plan": p.plan.value,
+                               "price": p.price, "days": subs.PLAN_DAYS.get(p.plan, 30)} for p in sub_products],
             "card": format_card(await cfg.get_value(s, settings, "card_number") or ""),
             "card_owner": await cfg.get_value(s, settings, "card_owner") or "",
             "credits": credit_service.PER_SUBSCRIPTION,
@@ -711,15 +786,26 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     # ---------------- admin: products ----------------
     async def admin_products(request, s, admin, tg_id):
         if request.method == "GET":
-            return [{"id": p.id, "code": p.code, "kind": p.kind, "title": p.title, "credits": p.credits,
+            await pay.ensure_default_products(s, settings)
+            return [{"id": p.id, "code": p.code, "kind": p.kind,
+                     "plan": p.plan.value if p.plan else None, "title": p.title, "credits": p.credits,
                      "price": p.price, "active": p.active, "sort": p.sort} for p in await pay.list_products(s, active_only=False)]
         body = await request.json()
+        kind = str(body.get("kind") or "credits")
+        plan = None
+        if kind == "subscription":
+            raw_plan = str(body.get("plan") or "MONTHLY").upper()
+            if raw_plan not in ("MONTHLY", "YEARLY"):
+                raise pay.PaymentError("طرح محصول نامعتبر است.")
+            plan = Plan(raw_plan)
         p = await pay.create_product(s, title=str(body.get("title") or ""), credits=int(body.get("credits") or 0),
-                                     price=int(body.get("price") or 0), sort=int(body.get("sort") or 0))
+                                     price=int(body.get("price") or 0), sort=int(body.get("sort") or 0),
+                                     kind=kind, plan=plan)
         await record_audit(s, action="product.created", actor_user_id=admin.id, actor_telegram_id=tg_id,
                            target_type="product", target_id=p.id,
-                           details={"title": p.title, "credits": p.credits, "price": p.price})
-        return {"id": p.id, "code": p.code, "title": p.title, "credits": p.credits, "price": p.price, "active": p.active}
+                           details={"title": p.title, "credits": p.credits, "price": p.price, "kind": p.kind})
+        return {"id": p.id, "code": p.code, "kind": p.kind, "plan": p.plan.value if p.plan else None,
+                "title": p.title, "credits": p.credits, "price": p.price, "active": p.active}
 
     async def admin_product_edit(request, s, admin, tg_id):
         p = await s.get(Product, int(request.match_info["id"]))
@@ -730,7 +816,131 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         await pay.update_product(s, p, **fields)
         await record_audit(s, action="product.updated", actor_user_id=admin.id, actor_telegram_id=tg_id,
                            target_type="product", target_id=p.id, details=fields)
-        return {"id": p.id, "title": p.title, "credits": p.credits, "price": p.price, "active": p.active}
+        return {"id": p.id, "code": p.code, "kind": p.kind, "plan": p.plan.value if p.plan else None,
+                "title": p.title, "credits": p.credits, "price": p.price, "active": p.active}
+
+    # ---------------- admin: user management by personal code ----------------
+    async def admin_user_search(request, s, admin, _):
+        code = user_service.normalize_personal_code(request.query.get("code", ""))
+        if not code:
+            raise admin_user_service.AdminUserError("کد شخصی کاربر را وارد کنید.")
+        u = await user_service.find_user_by_code(s, code)
+        if u is None:
+            return {"found": False, "code": code}
+        return {"found": True, "user": await admin_user_service.overview(s, u)}
+
+    async def admin_user_detail(request, s, admin, _):
+        u = await s.get(User, int(request.match_info["id"]))
+        if u is None:
+            raise admin_user_service.AdminUserError("کاربر پیدا نشد.")
+        return await admin_user_service.overview(s, u)
+
+    async def admin_user_action(request, s, admin, tg_id):
+        u = await s.get(User, int(request.match_info["id"]))
+        if u is None:
+            raise admin_user_service.AdminUserError("کاربر پیدا نشد.")
+        if u.telegram_id in settings.admin_ids:
+            raise admin_user_service.AdminUserError("حساب مدیران از این بخش قابل تغییر نیست.")
+        body = await request.json()
+        await admin_user_service.apply_action(s, u, body, actor_user_id=admin.id, actor_telegram_id=tg_id)
+        await s.flush()
+        return await admin_user_service.overview(s, u)
+
+    # ---------------- admin: dashboard overview ----------------
+    async def admin_dashboard(request, s, admin, _):
+        days = int(request.query.get("days", "30") or 30)
+        days = max(1, min(days, 365))
+        since = utcnow() - timedelta(days=days)
+        since_today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        since_week = utcnow() - timedelta(days=7)
+        since_month = utcnow() - timedelta(days=30)
+        coaches = (await s.execute(select(Coach).join(User, User.id == Coach.user_id)
+                                   .where(User.role == Role.COACH))).scalars().all()
+        total_coaches = len(coaches)
+        paid_active = 0
+        demo_active = 0
+        no_access = 0
+        expiring_soon = 0
+        for c in coaches:
+            e = await subs.active_until(s, c.id)
+            demo = c.demo_expires_at is not None and c.demo_converted_at is None and as_utc(c.demo_expires_at) > utcnow()
+            paid = (not demo) and (e is not None and e > utcnow())
+            if demo:
+                demo_active += 1
+            elif paid:
+                paid_active += 1
+                if e is not None and e <= utcnow() + timedelta(days=7):
+                    expiring_soon += 1
+            else:
+                no_access += 1
+        expired_subs = 0
+        for c in coaches:
+            demo = c.demo_expires_at is not None and c.demo_converted_at is None and as_utc(c.demo_expires_at) > utcnow()
+            end = await subs.active_until(s, c.id)
+            if (not demo) and end is not None and end <= utcnow():
+                expired_subs += 1
+        new_coaches = (await s.execute(select(func.count()).select_from(User)
+                        .where(User.role == Role.COACH, User.created_at >= since))).scalar_one()
+        total_plans = (await s.execute(select(func.count()).select_from(Program))).scalar_one()
+        plans_since = (await s.execute(select(func.count()).select_from(Program)
+                        .where(Program.created_at >= since))).scalar_one()
+        links = (await s.execute(select(func.count()).select_from(Program)
+                  .where(Program.share_token.is_not(None)))).scalar_one()
+        exports = (await s.execute(select(func.count()).select_from(ExportQuota)
+                    .where(ExportQuota.status == "completed"))).scalar_one()
+        exports_since = (await s.execute(select(func.count()).select_from(ExportQuota)
+                          .where(ExportQuota.status == "completed", ExportQuota.created_at >= since))).scalar_one()
+        referrals = (await s.execute(select(func.count()).select_from(Referral)
+                      .where(Referral.status == "REWARDED"))).scalar_one()
+        referrals_since = (await s.execute(select(func.count()).select_from(Referral)
+                            .where(Referral.status == "REWARDED", Referral.qualified_at >= since))).scalar_one()
+        invoices = (await s.execute(select(Invoice))).scalars().all()
+        pending_invoices = [i for i in invoices if i.status == InvoiceStatus.PENDING]
+        approved_invoices = [i for i in invoices if i.status == InvoiceStatus.APPROVED]
+        rejected_invoices = [i for i in invoices if i.status == InvoiceStatus.REJECTED]
+        revenue_all = sum(i.amount for i in approved_invoices)
+        revenue_today = sum(i.amount for i in approved_invoices if i.reviewed_at and i.reviewed_at >= since_today)
+        revenue_week = sum(i.amount for i in approved_invoices if i.reviewed_at and i.reviewed_at >= since_week)
+        revenue_month = sum(i.amount for i in approved_invoices if i.reviewed_at and i.reviewed_at >= since_month)
+        sub_sales = sum(1 for i in approved_invoices if i.plan in (Plan.MONTHLY, Plan.YEARLY))
+        credit_sales = sum(1 for i in approved_invoices if i.plan == Plan.CREDITS)
+        wallet_total = await wallet.total_balances(s)
+        wallet_topups = (await s.execute(select(func.count()).select_from(WalletTransaction)
+                         .where(WalletTransaction.kind == "admin_adjust"))).scalar_one()
+        return {
+            "range_days": days,
+            "users": {
+                "total_coaches": total_coaches,
+                "paid_active": paid_active,
+                "demo_active": demo_active,
+                "no_access": no_access,
+                "expired_subscriptions": expired_subs,
+                "expiring_soon": expiring_soon,
+                "new_coaches": new_coaches,
+            },
+            "finance": {
+                "revenue_total": revenue_all,
+                "revenue_today": revenue_today,
+                "revenue_week": revenue_week,
+                "revenue_month": revenue_month,
+                "pending_payments": len(pending_invoices),
+                "confirmed_payments": len(approved_invoices),
+                "rejected_payments": len(rejected_invoices),
+                "wallet_total_balance": wallet_total,
+                "wallet_topup_events": wallet_topups,
+                "subscription_sales": sub_sales,
+                "credit_package_sales": credit_sales,
+            },
+            "activity": {
+                "plans_created": total_plans,
+                "plans_created_in_range": plans_since,
+                "online_links": links,
+                "offline_exports": exports,
+                "offline_exports_in_range": exports_since,
+                "successful_referrals": referrals,
+                "successful_referrals_in_range": referrals_since,
+            },
+        }
 
     # ---------------- admin: finance overview ----------------
     async def admin_finance(request, s, admin, _):
@@ -918,6 +1128,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_post(r"/api/invoices/{id:\d+}/receipt", api(receipt, "buyer"))
     # wallet / referral
     r.add_get("/api/wallet", api(wallet_info, "coach"))
+    r.add_get("/api/activity", api(my_activity, "coach"))
     r.add_get("/api/referral", api(referral_info, "coach"))
     r.add_get("/api/referral/status", api(referral_status, "any"))
     r.add_post("/api/referral/apply", api(referral_apply, "any"))
@@ -927,13 +1138,18 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_get(r"/api/admin/invoices/{id:\d+}/receipt", api(admin_receipt_media, "admin"))
     r.add_post(r"/api/admin/payments/{id:\d+}/{act:approve|reject}", api(admin_review, "admin"))
     r.add_post(r"/api/admin/invoices/{id:\d+}/reverse", api(admin_reverse_invoice, "admin"))
+    r.add_get("/api/admin/users", api(admin_user_search, "admin"))
+    r.add_get(r"/api/admin/users/{id:\d+}", api(admin_user_detail, "admin"))
+    r.add_post(r"/api/admin/users/{id:\d+}", api(admin_user_action, "admin"))
     r.add_get("/api/admin/coaches", api(admin_coaches, "admin"))
     r.add_get(r"/api/admin/coaches/{id:\d+}", api(admin_coach_detail, "admin"))
     r.add_post(r"/api/admin/coaches/{id:\d+}", api(admin_action, "admin"))
     r.add_get("/api/admin/products", api(admin_products, "admin"))
     r.add_post("/api/admin/products", api(admin_products, "admin"))
     r.add_put(r"/api/admin/products/{id:\d+}", api(admin_product_edit, "admin"))
+    r.add_get("/api/admin/dashboard", api(admin_dashboard, "admin"))
     r.add_get("/api/admin/finance", api(admin_finance, "admin"))
+    r.add_get("/api/admin/activity", api(admin_activity, "admin"))
     r.add_get("/api/admin/discounts", api(admin_discounts, "admin"))
     r.add_post("/api/admin/discounts", api(admin_discounts, "admin"))
     r.add_put(r"/api/admin/discounts/{id:\d+}", api(admin_discount_edit, "admin"))

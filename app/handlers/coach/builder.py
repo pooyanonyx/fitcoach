@@ -24,7 +24,7 @@ from app.handlers.helpers import PER_PAGE, arg, btn, current_coach, kb, pager, r
 from app.handlers.render import STATUS_LABEL, details_text, items_block, media_marks, program_text
 from app.security.authorization import AuthContext, coach_can_access_athlete
 from app.services import plan_links
-from app.services import credit_service, exercise_service as es, program_service as ps, subscription_service as subs
+from app.services import credit_service, entitlement_service as ents, exercise_service as es, export_quota_service as eqs, program_service as ps, subscription_service as subs
 from app.services.notification_service import safe_send, send_exercise_media
 from app.services.storage import LocalStorage
 from app.utils.dates import fmt_date
@@ -59,7 +59,7 @@ async def _editable(target, session, auth, program_id) -> tuple[object, Program]
     if p is None:
         await _deny(target, "برنامه پیدا نشد.")
         return None
-    if not await subs.is_active(session, coach.id):
+    if not (await ents.for_coach(session, coach)).can_create_plan:
         await _deny(target, RENEW)
         return None
     if p.status == ProgramStatus.ARCHIVED:
@@ -178,7 +178,7 @@ async def build_standalone(message: Message, session: AsyncSession, auth: AuthCo
     """مسیر مستقل: بدون ورزشکار؛ کتابخانه‌ی حرکات بلافاصله باز می‌شود."""
     await state.clear()
     coach = await current_coach(session, auth)
-    if not await subs.is_active(session, coach.id):
+    if not (await ents.for_coach(session, coach)).can_create_plan:
         await message.answer(RENEW)
         return
     await _start(message, session, state, coach, None)
@@ -188,7 +188,7 @@ async def build_standalone(message: Message, session: AsyncSession, auth: AuthCo
 async def build_for_athlete(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
     await state.clear()
     coach = await current_coach(session, auth)
-    if not await subs.is_active(session, coach.id):
+    if not (await ents.for_coach(session, coach)).can_create_plan:
         await message.answer(RENEW)
         return
     await _pick_athlete(message, session, coach.id, 0)
@@ -206,6 +206,28 @@ async def _pick_athlete(target, session, coach_id, page):
     await show(target, "برنامه برای کدام ورزشکار ساخته شود؟", kb([b for b in buttons if b]))
 
 
+@router.callback_query(F.data == "bld:standalone")
+async def build_standalone_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.clear()
+    coach = await current_coach(session, auth)
+    if not (await ents.for_coach(session, coach)).can_create_plan:
+        await cb.answer(RENEW, show_alert=True)
+        return
+    await _start(cb, session, state, coach, None)
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("bld:pick:"))
+async def build_pick_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    await state.clear()
+    coach = await current_coach(session, auth)
+    if not (await ents.for_coach(session, coach)).can_create_plan:
+        await cb.answer(RENEW, show_alert=True)
+        return
+    await _pick_athlete(cb, session, coach.id, arg(cb, 2))
+    await cb.answer()
+
+
 @router.callback_query(F.data.startswith("bld:pl:"))
 async def pick_page(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
     await _pick_athlete(cb, session, (await current_coach(session, auth)).id, arg(cb, 2))
@@ -215,7 +237,7 @@ async def pick_page(cb: CallbackQuery, session: AsyncSession, auth: AuthContext)
 async def new_for_athlete(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
     await state.clear()
     coach = await current_coach(session, auth)
-    if not await subs.is_active(session, coach.id):
+    if not (await ents.for_coach(session, coach)).can_create_plan:
         await cb.answer(RENEW, show_alert=True)
         return
     if await ps.athlete_of_coach(session, coach.id, arg(cb, 2)) is None:
@@ -1191,12 +1213,19 @@ async def program_view(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
 
 @router.callback_query(F.data.regexp(r"^exp:(pdf|xlsx|txt|msg|html|htmlsend):\d+$"))
 async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, files: LocalStorage):
-    """خروجی برای مربی منقضی هم آزاد است (فقط مالکیت بررسی می‌شود)."""
+    """خروجی آفلاین فقط برای مربی پولی و حداکثر یک بار در روز."""
     kind = cb.data.split(":")[1]
     coach = await current_coach(session, auth)
     p = await ps.get_for_coach(session, coach.id, arg(cb, 2), fresh=True)
     if p is None or not p.items:
         await cb.answer("برنامه پیدا نشد یا حرکتی ندارد.", show_alert=True)
+        return
+    if coach.demo_expires_at is not None and coach.demo_converted_at is None:
+        await cb.answer("خروجی آفلاین در دوره‌ی آزمایشی در دسترس نیست. برای دریافت خروجی اشتراک تهیه کنید; "
+                        "اشتراک‌کردن آنلاین از طریق لینک عمومی آزاد است.", show_alert=True)
+        return
+    if not (await ents.for_coach(session, coach)).can_create_plan:
+        await cb.answer("برای خروجی آفلاین اشتراک فعال لازم است.", show_alert=True)
         return
     if kind == "htmlsend":
         athlete = await session.get(Athlete, p.athlete_id) if p.athlete_id is not None else None
@@ -1204,11 +1233,21 @@ async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, fi
                 or not await coach_can_access_athlete(session, auth.user_id, athlete.id)):
             await cb.answer("ارسال به این ورزشکار ممکن نیست.", show_alert=True)
             return
+    try:
+        quota = await eqs.reserve(session, coach.id, kind)
+    except eqs.ExportQuotaError as exc:
+        await cb.answer(str(exc), show_alert=True)
+        return
     await cb.answer("در حال آماده‌سازی…")
-    if kind == "htmlsend":
-        await exports.send_html_to_athlete(cb.message, session, files, p)
-    else:
-        await exports.deliver(cb.message, session, files, p, kind)
+    try:
+        if kind == "htmlsend":
+            await exports.send_html_to_athlete(cb.message, session, files, p)
+        else:
+            await exports.deliver(cb.message, session, files, p, kind)
+        await eqs.complete(session, quota)
+    except Exception:
+        await eqs.fail(session, quota)
+        raise
 
 
 def build_router() -> Router:

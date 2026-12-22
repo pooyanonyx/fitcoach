@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     payment_simulation: bool = Field(default=False, alias="PAYMENT_SIMULATION")
     invoice_minutes: int = Field(default=60, alias="INVOICE_MINUTES")
     trial_days: int = Field(default=0, alias="TRIAL_DAYS")
+    demo_credits: int = Field(default=5, alias="DEMO_CREDITS")
     # محدودیت‌های استفاده‌ی منصفانه (تعداد ورزشکار نامحدود است)
     storage_quota_mb: int = Field(default=500, alias="STORAGE_QUOTA_MB")
     max_upload_mb: int = Field(default=20, alias="MAX_UPLOAD_MB")

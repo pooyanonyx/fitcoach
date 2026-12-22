@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,8 +62,27 @@ async def _render_invites(target, session, coach_id, page):
         lines.append(f"#{r.id} …{r.hint} | {label[r.status]} | {fmt_date(r.created_at)}")
         if r.status == CodeStatus.ACTIVE:
             buttons.append([btn(f"🚫 ابطال #{r.id}", f"ath:ir:{r.id}:{page}")])
-    buttons += [pager("ath:inv", page, total), [btn("⬅️ بازگشت", "ath:l:0")]]
-    await show(target, "<b>کدهای دعوت</b>\n" + ("\n".join(lines) or "کدی ندارید."), kb([b for b in buttons if b]))
+    buttons += [[btn("➕ ساخت کد دعوت جدید", "ath:new")], pager("ath:inv", page, total), [btn("⬅️ بازگشت", "ath:l:0")]]
+    await show(target, "<b>کدهای دعوت</b>\n" + ("\n".join(lines) or "کدی ندارید.") +
+               "\n\nهر کد یک‌بار برای فعال‌سازی حساب ورزشکار استفاده می‌شود.", kb([b for b in buttons if b]))
+
+
+@router.callback_query(F.data == "ath:new")
+async def invite_new(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, bot: Bot):
+    coach = await current_coach(session, auth)
+    code = await code_service.create_code(session, kind=CodeKind.ATHLETE_INVITE, created_by_user_id=auth.user_id,
+                                          coach_id=coach.id)
+    try:
+        username = (await bot.me()).username or ""
+    except Exception:  # noqa: BLE001
+        username = ""
+    link = f"https://t.me/{username}?start={code}" if username else ""
+    await cb.message.answer(
+        f"✅ کد دعوت ورزشکار ساخته شد:\n\n<code>{code_service.display(code)}</code>"
+        + (f"\n\nلینک مستقیم:\n{esc(link)}" if link else "")
+        + "\n\nورزشکار با /start و این کد (یا لینک) حساب ورزشکار می‌سازد و به فهرست شما اضافه می‌شود.")
+    await cb.answer()
+    await _render_invites(cb, session, coach.id, 0)
 
 
 @router.callback_query(F.data.startswith("ath:inv:"))

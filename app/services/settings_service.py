@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -36,6 +37,7 @@ DEFS: dict[str, SettingDef] = {d.key: d for d in [
     SettingDef("invoice_minutes", "مدت اعتبار فاکتور (دقیقه)", "int", "payment", "invoice_minutes", 5, 1440),
     SettingDef("payment_simulation", "حالت شبیه‌سازی پرداخت (فقط توسعه)", "bool", "payment", "payment_simulation"),
     SettingDef("trial_days", "روز آزمایشی برای مربی جدید", "int", "limits", "trial_days", 0, 365),
+    SettingDef("demo_credits", "اعتبار آزمایشی برای مربی دمو", "int", "limits", "demo_credits", 0, 1000),
     SettingDef("max_upload_mb", "حداکثر حجم هر فایل (MB، سقف تلگرام ۲۰)", "int", "limits", "max_upload_mb", 1, 20),
 ]}
 
@@ -75,6 +77,12 @@ def parse_value(d: SettingDef, raw: str):
     return raw
 
 
+PRODUCT_FOR_PRICE_KEY = {
+    "price_monthly": "sub_monthly", "price_yearly": "sub_yearly",
+    "price_credits_5": "credits_5", "price_credits_10": "credits_10", "price_credits_15": "credits_15",
+}
+
+
 async def set_value(session: AsyncSession, key: str, value) -> None:
     d = DEFS[key]
     text = ("1" if value else "0") if d.kind == "bool" else str(value)
@@ -84,6 +92,13 @@ async def set_value(session: AsyncSession, key: str, value) -> None:
     else:
         session.add(AppSetting(key=key, value=text))
     await session.flush()
+    code = PRODUCT_FOR_PRICE_KEY.get(key)
+    if code:
+        from app.database.models import Product
+        p = (await session.execute(select(Product).where(Product.code == code))).scalar_one_or_none()
+        if p is not None:
+            p.price = int(value)
+            await session.flush()
 
 
 async def snapshot(session: AsyncSession, settings: Settings) -> dict:

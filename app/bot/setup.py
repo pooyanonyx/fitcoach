@@ -13,7 +13,7 @@ from app.bot.middlewares.db_session import DbSessionMiddleware
 from app.bot.middlewares.menu_reset import MenuResetMiddleware
 from app.bot.middlewares.throttle import ThrottleMiddleware
 from app.config import Settings
-from app.handlers import common, library, support
+from app.handlers import common, library, navigation, support
 from app.handlers.admin import users as admin_users
 from app.handlers.coach import finance as coach_finance, links, subscription
 from app.handlers.admin import finance as admin_finance
@@ -52,6 +52,7 @@ def create_dispatcher(
 
     # ترتیب مهم است: /start، سپس نقش‌ها، و در آخر پاسخ‌های عمومی.
     dp.include_router(common.build_router())
+    dp.include_router(navigation.build_router())
     dp.include_router(support.build_router())
     dp.include_router(subscription.build_router())
     dp.include_router(admin_dashboard.build_router())

@@ -23,6 +23,8 @@ class User(Base):
     )
     full_name: Mapped[str | None] = mapped_column(String(200))
     username: Mapped[str | None] = mapped_column(String(64))
+    # کد شخصی دائمی هر کاربر؛ هم شناسه‌ی عمومی و هم کد معرف است.
+    personal_code: Mapped[str | None] = mapped_column(String(24), unique=True, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -37,6 +39,11 @@ class Coach(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
     display_name: Mapped[str | None] = mapped_column(String(100))
     referral_code: Mapped[str | None] = mapped_column(String(24), unique=True, index=True)
+    # دوره‌ی آزمایشی سه‌روزه‌ی دعوت ادمین؛ پس از خرید اشتراک، demo_expires_at پاک می‌شود.
+    demo_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    demo_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    demo_cleaned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    demo_converted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     user: Mapped[User] = relationship(lazy="joined")

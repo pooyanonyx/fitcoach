@@ -114,6 +114,19 @@ async def ticket_list(message: Message, session: AsyncSession, state: FSMContext
                          reply_markup=kb(buttons) if buttons else None)
 
 
+@router.callback_query(ADMIN, F.data == "tk:list")
+async def ticket_list_cb(cb: CallbackQuery, session: AsyncSession, state: FSMContext):
+    await state.clear()
+    rows = await tickets.open_list(session)
+    buttons = []
+    for t in rows[:30]:
+        user = await session.get(User, t.user_id)
+        buttons.append([btn(f"#{t.id} | {user.full_name or user.telegram_id}", f"tk:v:{t.id}")])
+    from app.handlers.helpers import show
+    await show(cb, f"<b>تیکت‌های باز</b> ({len(rows)})" if rows else "✅ تیکت بازی وجود ندارد.",
+               kb(buttons + [[btn("🏠 منوی اصلی", "nv:home")]]))
+
+
 @router.callback_query(ADMIN, F.data.startswith("tk:v:"))
 async def ticket_view(cb: CallbackQuery, session: AsyncSession, bot: Bot):
     ticket = await session.get(Ticket, arg(cb, 2))

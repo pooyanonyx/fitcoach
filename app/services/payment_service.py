@@ -42,6 +42,12 @@ DEFAULT_PACKAGES = (
 CANONICAL_PACKAGE_CODES = {c for c, _, _, _ in DEFAULT_PACKAGES}
 DEFAULT_PACKAGE_CODE = "credits_5"
 DEFAULT_PACKAGE_CREDITS = 5
+DEFAULT_SUBSCRIPTIONS = (
+    ("sub_monthly", Plan.MONTHLY, "price_monthly", 300_000, "اشتراک ماهانه مربی"),
+    ("sub_yearly", Plan.YEARLY, "price_yearly", 3_000_000, "اشتراک سالانه مربی"),
+)
+SETTING_FOR_CODE = {**{c: attr for c, _, attr, _ in DEFAULT_PACKAGES},
+                    **{c: attr for c, _, attr, _, _ in DEFAULT_SUBSCRIPTIONS}}
 
 
 class PaymentError(Exception):
@@ -50,7 +56,7 @@ class PaymentError(Exception):
 
 # ---------------- محصولات (بسته‌های اعتبار) ----------------
 async def ensure_default_products(session: AsyncSession, settings: Settings) -> None:
-    """سه بسته‌ی رسمی ۵/۱۰/۱۵ اعتباری را تضمین می‌کند و بسته‌های قدیمی را از فروش خارج می‌کند."""
+    """محصولات پایه را یک‌بار می‌سازد. محصولات ساخته‌شده توسط ادمین (در ربات یا Mini App) دست نمی‌خورند."""
     for sort, (code, credits, attr, default_price) in enumerate(DEFAULT_PACKAGES, 1):
         exists = (await session.execute(select(Product.id).where(Product.code == code))).first()
         if exists is None:
@@ -58,13 +64,45 @@ async def ensure_default_products(session: AsyncSession, settings: Settings) -> 
             session.add(Product(code=code, kind="credits",
                                  title=f"بسته {credits} اعتبار ساخت برنامه",
                                  credits=credits, price=price, active=True, sort=sort * 10))
-    # حذف گزینه‌های قدیمی از فروش (داده‌ها حذف نمی‌شوند؛ فقط غیرفعال می‌شوند)
+    for sort, (code, plan, attr, default_price, title) in enumerate(DEFAULT_SUBSCRIPTIONS, 1):
+        exists = (await session.execute(select(Product.id).where(Product.code == code))).first()
+        if exists is None:
+            price = int(getattr(settings, attr, default_price) or default_price)
+            session.add(Product(code=code, kind="subscription", title=title, plan=plan,
+                                 credits=0, price=price, active=True, sort=sort * 10))
+    # فقط بسته‌های اعتباری قدیمیِ پیش‌فرض از فروش خارج می‌شوند؛ محصولات ساخته‌شده‌ی ادمین حفظ می‌شوند.
     await session.execute(
-        update(Product).where(Product.kind == "credits", Product.code.not_in(CANONICAL_PACKAGE_CODES),
-                              Product.active.is_(True)).values(active=False)
-        .execution_options(synchronize_session=False)
+        update(Product).where(Product.kind == "credits", Product.code.like("credits_%"),
+                              Product.code.not_in(CANONICAL_PACKAGE_CODES), Product.active.is_(True))
+        .values(active=False).execution_options(synchronize_session=False)
     )
     await session.flush()
+
+
+async def subscription_product(session: AsyncSession, plan: Plan) -> Product | None:
+    return (await session.execute(
+        select(Product).where(Product.kind == "subscription", Product.plan == plan).order_by(Product.id)
+    )).scalars().first()
+
+
+async def sync_setting_to_product(session: AsyncSession, key: str, price: int) -> None:
+    """تغییر قیمت در تنظیمات ربات، محصول متناظر را هم به‌روز می‌کند."""
+    code = next((c for c, attr in SETTING_FOR_CODE.items() if attr == key), None)
+    if not code:
+        return
+    p = (await session.execute(select(Product).where(Product.code == code))).scalar_one_or_none()
+    if p is not None:
+        p.price = int(price)
+        await session.flush()
+
+
+async def sync_product_to_setting(session: AsyncSession, product: Product) -> None:
+    """تغییر قیمت محصول در هر رابط، مقدار تنظیمات متناظر را هم همگام می‌کند."""
+    key = SETTING_FOR_CODE.get(product.code)
+    if not key:
+        return
+    from app.services import settings_service as cfg
+    await cfg.set_value(session, key, int(product.price))
 
 
 async def list_products(session: AsyncSession, *, kind: str | None = None,
@@ -84,17 +122,27 @@ def _clean_product_title(raw: str) -> str:
     return title
 
 
-async def create_product(session: AsyncSession, *, title: str, credits: int, price: int,
-                         code: str | None = None, sort: int = 0, active: bool = True) -> Product:
-    if credits < 1 or credits > 1000:
-        raise PaymentError("تعداد اعتبار باید بین ۱ تا ۱۰۰۰ باشد.")
+async def create_product(session: AsyncSession, *, title: str, credits: int = 0, price: int,
+                         code: str | None = None, sort: int = 0, active: bool = True,
+                         kind: str = "credits", plan: Plan | None = None) -> Product:
+    if kind not in ("credits", "subscription"):
+        raise PaymentError("نوع محصول نامعتبر است.")
+    if kind == "subscription":
+        if plan not in PLAN_DAYS:
+            raise PaymentError("طرح محصول نامعتبر است.")
+        credits = 0
+        code = (code or f"sub_{plan.value.lower()}_{utcnow():%Y%m%d%H%M%S%f}")[:32]
+    else:
+        plan = None
+        if credits < 1 or credits > 1000:
+            raise PaymentError("تعداد اعتبار باید بین ۱ تا ۱۰۰۰ باشد.")
+        code = (code or f"pkg_{utcnow():%Y%m%d%H%M%S%f}")[:32]
     if price < 1 or price > 10**11:
         raise PaymentError("قیمت نامعتبر است.")
-    code = (code or f"pkg_{utcnow():%Y%m%d%H%M%S%f}")[:32]
     if (await session.execute(select(Product.id).where(Product.code == code))).first():
         raise PaymentError("کد محصول تکراری است.")
-    p = Product(code=code, kind="credits", title=_clean_product_title(title), credits=int(credits),
-                price=int(price), active=active, sort=int(sort))
+    p = Product(code=code, kind=kind, plan=plan, title=_clean_product_title(title),
+                credits=int(credits), price=int(price), active=active, sort=int(sort))
     session.add(p)
     await session.flush()
     return p
@@ -103,7 +151,7 @@ async def create_product(session: AsyncSession, *, title: str, credits: int, pri
 async def update_product(session: AsyncSession, product: Product, **fields) -> Product:
     if "title" in fields and fields["title"] is not None:
         product.title = _clean_product_title(fields["title"])
-    if "credits" in fields and fields["credits"] is not None:
+    if "credits" in fields and fields["credits"] is not None and product.kind == "credits":
         c = int(fields["credits"])
         if not 1 <= c <= 1000:
             raise PaymentError("تعداد اعتبار باید بین ۱ تا ۱۰۰۰ باشد.")
@@ -113,6 +161,9 @@ async def update_product(session: AsyncSession, product: Product, **fields) -> P
         if not 1 <= v <= 10**11:
             raise PaymentError("قیمت نامعتبر است.")
         product.price = v
+        if product.code in SETTING_FOR_CODE:
+            from app.services import settings_service as cfg
+            await cfg.set_value(session, SETTING_FOR_CODE[product.code], v)
     if "active" in fields and fields["active"] is not None:
         product.active = bool(fields["active"])
     if "sort" in fields and fields["sort"] is not None:
@@ -149,7 +200,9 @@ async def _resolve_purchase(session: AsyncSession, settings: Settings, plan: Pla
     else:
         if plan is None or plan not in PLAN_DAYS:
             raise PaymentError("طرح نامعتبر است.")
-        price = int(await cfg.get_value(session, settings, "price_monthly" if plan == Plan.MONTHLY else "price_yearly"))
+        product = await subscription_product(session, plan)
+        price = int(product.price if product is not None else await cfg.get_value(
+            session, settings, "price_monthly" if plan == Plan.MONTHLY else "price_yearly"))
         credits = 0
     if price <= 0:
         raise PaymentError("قیمت این طرح هنوز تنظیم نشده است.")
@@ -177,6 +230,14 @@ async def _grant_purchase(session: AsyncSession, inv: Invoice, actor_user_id: in
                            details={"credits": inv.credits, "coach_id": inv.coach_id})
         return None
     if inv.plan in PLAN_DAYS:
+        # خرید اشتراک پیش از پایان دوره‌ی آزمایشی: حساب به مربی دائمی تبدیل می‌شود و پاک‌سازی لغو می‌گردد.
+        if inv.coach.demo_expires_at is not None and inv.coach.demo_converted_at is None:
+            inv.coach.demo_converted_at = utcnow()
+            inv.coach.demo_expires_at = None
+            await record_audit(session, action="demo.converted", actor_user_id=actor_user_id,
+                               target_type="coach", target_id=inv.coach_id,
+                               details={"invoice_id": inv.id, "plan": inv.plan.value})
+            await session.flush()
         return await grant_days(session, inv.coach_id, PLAN_DAYS[inv.plan], inv.plan, invoice_id=inv.id)
     raise PaymentError("طرح این فاکتور نامعتبر است.")
 
@@ -346,6 +407,11 @@ async def approve(session: AsyncSession, invoice_id: int, admin_user_id: int) ->
                        target_type="invoice", target_id=inv.id,
                        details={"coach_id": inv.coach_id, "plan": inv.plan.value, "amount": inv.amount,
                                 "credits": inv.credits})
+    from app.services import activity_service
+    await activity_service.record(session, actor_user_id=admin_user_id, target_coach_id=inv.coach_id,
+                                 event_type="payment.approved", entity_type="invoice",
+                                 entity_id=str(inv.id), summary=f"پرداخت فاکتور #{inv.id} تأیید شد",
+                                 new_value={"plan": inv.plan.value, "amount": inv.amount, "credits": inv.credits})
     await referral_service.qualify_for_invoice(session, inv)
     return sub
 
