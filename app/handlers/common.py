@@ -7,7 +7,7 @@ from urllib.parse import quote
 from aiogram import Bot, F, Router
 from aiogram.filters import BaseFilter, Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.keyboards.menus import BACK, V_CODE, back_keyboard, menu_for_role
@@ -77,6 +77,14 @@ async def code_submit(message: Message, state: FSMContext, session: AsyncSession
     await try_redeem(message, session, current_user, message.text or "", settings, bot)
     if current_user.role is not None:
         await state.clear()
+
+
+async def open_app(message: Message, settings: Settings) -> None:
+    if not settings.public_base_url:
+        await message.answer("Mini App هنوز فعال نشده است.")
+        return
+    await message.answer("🏋️ Fit Coach را باز کنید:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🏋️ باز کردن Fit Coach", web_app=WebAppInfo(url=f"{settings.public_base_url}/app"))]]))
 
 
 async def go_home(message: Message, state: FSMContext, role: Role | None, auth: AuthContext) -> None:
@@ -157,6 +165,7 @@ def build_router() -> Router:
     router.message.register(cmd_start, CommandStart())
     router.message.register(go_home, F.text == BACK)
     router.message.register(go_home, Command("cancel"))
+    router.message.register(open_app, Command("app"))
     router.callback_query.register(go_home_cb, F.data == "nav:home")
     return router
 

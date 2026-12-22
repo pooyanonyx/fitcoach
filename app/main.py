@@ -6,6 +6,7 @@ import logging
 import sys
 from pathlib import Path
 
+from aiogram.types import MenuButtonWebApp, WebAppInfo
 from pydantic import ValidationError
 
 from app import public_web
@@ -97,7 +98,9 @@ async def run() -> int:
         if settings.public_base_url:
             try:
                 web_runner = await public_web.start(settings.public_base_url, settings.public_port,
-                                                    session_factory, files, bot)
+                                                    session_factory, files, bot, settings)
+                await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
+                    text="Fit Coach", web_app=WebAppInfo(url=f"{settings.public_base_url}/app")))   # روش ۱: Menu Button
                 log.info("وب‌سرور روشن است | پورت %d", settings.public_port)
             except OSError:
                 log.exception("پورت %d باز نشد؛ وب‌سرور خاموش ماند", settings.public_port)

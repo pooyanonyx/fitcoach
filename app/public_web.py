@@ -16,7 +16,7 @@ HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Rob
 ROBOT = re.compile(r"bot|crawl|spider|preview|facebookexternalhit|whatsapp", re.I)
 
 
-def create_app(session_factory, storage, bot=None) -> web.Application:
+def create_app(session_factory, storage, bot=None, settings=None) -> web.Application:
     limit = asyncio.Semaphore(2)   # صفحه رسانه‌ها را در خود دارد؛ مصرف حافظه محدود بماند
 
     async def plan(request: web.Request) -> web.Response:
@@ -31,15 +31,15 @@ def create_app(session_factory, storage, bot=None) -> web.Application:
                 await session.commit()
         return web.Response(body=body, content_type="text/html", charset="utf-8", headers=HEADERS)
 
-    app = web.Application(client_max_size=256 * 1024)
-    if bot is not None:
-        add_routes(app, session_factory, storage, bot)
+    app = web.Application(client_max_size=12 * 1024 * 1024)
+    if bot is not None and settings is not None:
+        add_routes(app, session_factory, storage, bot, settings)
     app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}", plan)
     return app
 
 
-async def start(public_url: str, port: int, session_factory, storage, bot=None) -> web.AppRunner:
-    runner = web.AppRunner(create_app(session_factory, storage, bot), access_log=None)
+async def start(public_url: str, port: int, session_factory, storage, bot=None, settings=None) -> web.AppRunner:
+    runner = web.AppRunner(create_app(session_factory, storage, bot, settings), access_log=None)
     await runner.setup()
     try:
         await web.TCPSite(runner, "0.0.0.0", port).start()

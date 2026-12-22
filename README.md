@@ -118,3 +118,11 @@ python run.py
 
 ## Mini App مربی
 آدرس: `<PUBLIC_BASE_URL>/app` (HTTPS). در BotFather: /mybots → @imfitcoach_bot → Bot Settings → Menu Button → همین آدرس.
+
+## Mini App (v14): نقش‌ها و روش‌های ورود
+آدرس: `<PUBLIC_BASE_URL>/app`. نقش (ادمین/مربی/کاربر جدید) فقط روی سرور از دیتابیس و `ADMIN_IDS` تعیین می‌شود.
+- Menu Button: خودکار با `setChatMenuButton` هنگام روشن‌شدن ربات (نیاز به PUBLIC_BASE_URL)، یا BotFather → Bot Settings → Menu Button.
+- Main Mini App: BotFather → /mybots → ربات → Bot Settings → Configure Mini App → Enable Mini App → همان آدرس. لینک: `https://t.me/imfitcoach_bot?startapp=shop`
+- Direct Link: BotFather → /newapp (نام کوتاه مثلاً `app`) → `https://t.me/imfitcoach_bot/app?startapp=shop`
+- مقادیر startapp: shop, orders, plans, new, account, pay, coaches (فقط اگر نقش اجازه دهد؛ وگرنه صفحه‌ی خانه).
+- دستور `/app` در ربات هم Mini App را باز می‌کند.
