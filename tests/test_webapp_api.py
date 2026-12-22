@@ -91,20 +91,34 @@ async def test_api_auth_role_and_full_plan_wallet_referral_flow(client, session_
     r = await client.get("/api/wallet", headers=auth(COACH_TG_ID))
     assert (await r.json())["credits"]["remaining"] == 2
 
-    # ویرایش همان ورزشکار و مشخصات: رایگان
-    r = await client.put(f"/api/plans/{p1['id']}", headers=auth(COACH_TG_ID),
-                         json={"athlete": {"name": "علی", "weight": "82", "height": "181", "notes": "ok"}})
+    # هر ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار؛ edit_id یکسان دو بار شارژ نمی‌کند
+    edit1 = {"edit_id": "edit-one", "athlete": {"name": "علی", "weight": "82", "height": "181", "notes": "ok"}}
+    r = await client.put(f"/api/plans/{p1['id']}", headers=auth(COACH_TG_ID), json=edit1)
     assert r.status == 200, await r.text()
     p1b = await r.json()
     assert p1b["athlete_weight"] == "82" and p1b["athlete_notes"] == "ok"
-    assert (await (await client.get("/api/wallet", headers=auth(COACH_TG_ID))).json())["credits"]["remaining"] == 2
-
-    # واگذاری به ورزشکار دیگر: ۱ اعتبار
-    r = await client.put(f"/api/plans/{p1['id']}", headers=auth(COACH_TG_ID),
-                         json={"athlete": {"name": "رضا", "weight": "90", "height": "185"}})
-    assert r.status == 200 and (await r.json())["athlete_name"] == "رضا"
+    assert (await (await client.get("/api/wallet", headers=auth(COACH_TG_ID))).json())["credits"]["remaining"] == 1
+    r = await client.put(f"/api/plans/{p1['id']}", headers=auth(COACH_TG_ID), json=edit1)
+    assert r.status == 200
     assert (await (await client.get("/api/wallet", headers=auth(COACH_TG_ID))).json())["credits"]["remaining"] == 1
 
+    # واگذاری به ورزشکار دیگر: ۱ اعتبار دیگر
+    r = await client.put(f"/api/plans/{p1['id']}", headers=auth(COACH_TG_ID),
+                         json={"edit_id": "edit-two", "athlete": {"name": "رضا", "weight": "90", "height": "185"}})
+    assert r.status == 200 and (await r.json())["athlete_name"] == "رضا"
+    assert (await (await client.get("/api/wallet", headers=auth(COACH_TG_ID))).json())["credits"]["remaining"] == 0
+
+    # بدون اعتبار: ویرایش ذخیره‌شده و ساخت برنامه‌ی جدید رد می‌شود
+    r = await client.put(f"/api/plans/{p1['id']}", headers=auth(COACH_TG_ID),
+                         json={"edit_id": "edit-three", "athlete": {"name": "رضا", "weight": "99"}})
+    assert r.status == 400 and "اعتبار" in (await r.json())["error"]
+    r = await client.post("/api/plans", headers=auth(COACH_TG_ID),
+                          json={"title": "P2", "athlete": {"name": "علی"},
+                                "sessions": [{"items": [{"id": ex_id}]}]})
+    assert r.status == 400 and "اعتبار" in (await r.json())["error"]
+    async with session_factory() as s:
+        await credit_service.add(s, coach_id, 1, "admin")
+        await s.commit()
     # کپی برای ورزشکار دیگر: ۱ اعتبار
     r = await client.post("/api/plans", headers=auth(COACH_TG_ID),
                           json={"title": "کپی", "copy_from": p1["id"], "athlete": {"name": "سارا"}})
@@ -113,35 +127,42 @@ async def test_api_auth_role_and_full_plan_wallet_referral_flow(client, session_
     assert cp["athlete_name"] == "سارا" and cp["items"] == 1 and cp["id"] != p1["id"]
     assert (await (await client.get("/api/wallet", headers=auth(COACH_TG_ID))).json())["credits"]["remaining"] == 0
 
-    # بدون اعتبار: ساخت برنامه‌ی جدید رد می‌شود
-    r = await client.post("/api/plans", headers=auth(COACH_TG_ID),
-                          json={"title": "P2", "athlete": {"name": "علی"},
-                                "sessions": [{"items": [{"id": ex_id}]}]})
-    assert r.status == 400 and "اعتبار" in (await r.json())["error"]
-
-    # فروشگاه، فاکتور و کیف پول
+    # فروشگاه سه بسته‌ی رسمی و فاکتور با کیف پول/کد تخفیف/کد معرف
     r = await client.get("/api/shop", headers=auth(COACH_TG_ID))
     shop = await r.json()
-    assert shop["packages"] and shop["packages"][0]["credits"] == 20 and shop["card"]
-    r = await client.post("/api/invoices", headers=auth(COACH_TG_ID), json={"product_id": shop["packages"][0]["id"]})
+    assert [(p["code"], p["credits"], p["price"]) for p in shop["packages"]] == [
+        ("credits_5", 5, 100_000), ("credits_10", 10, 150_000), ("credits_15", 15, 180_000)]
+    assert shop["card"]
+    admin = auth(ADMIN_TG_ID, first_name="Admin")
+    r = await client.post("/api/admin/discounts", headers=admin,
+                          json={"code": "OFF20", "kind": "percent", "value": 20, "max_uses": 2, "applies_to": "credits"})
+    assert r.status == 200, await r.text()
+    pkg = shop["packages"][1]
+    r = await client.post("/api/checkout/quote", headers=auth(COACH_TG_ID),
+                          json={"product_id": pkg["id"], "use_wallet": True, "discount_code": "off20"})
+    assert r.status == 200, await r.text()
+    q = await r.json()
+    assert (q["price"], q["discount_amount"], q["payable"], q["wallet_used"]) == (150_000, 30_000, 120_000, 0)
+    r = await client.post("/api/invoices", headers=auth(COACH_TG_ID),
+                          json={"product_id": pkg["id"], "discount_code": "OFF20"})
     assert r.status == 200
     inv = await r.json()
-    assert inv["statusKey"] == "PENDING" and inv["amount"] == 500_000 and inv["original"] == 500_000
+    assert inv["statusKey"] == "PENDING" and inv["amount"] == 120_000 and inv["original"] == 150_000
     r = await client.post(f"/api/invoices/{inv['id']}/receipt", headers=auth(COACH_TG_ID), data={"text": "پیگیری 123"})
     assert r.status == 200, await r.text()
-    # ادمین تأیید می‌کند → ۲۰ اعتبار اضافه می‌شود
-    r = await client.get("/api/admin/payments", headers=auth(ADMIN_TG_ID, first_name="Admin"))
+    # ادمین تأیید می‌کند → ۱۰ اعتبار اضافه و کد تخفیف مصرف می‌شود
+    r = await client.get("/api/admin/payments", headers=admin)
     assert r.status == 200 and [i["id"] for i in await r.json()] == [inv["id"]]
-    r = await client.post(f"/api/admin/payments/{inv['id']}/approve", headers=auth(ADMIN_TG_ID, first_name="Admin"))
+    r = await client.post(f"/api/admin/payments/{inv['id']}/approve", headers=admin)
     assert r.status == 200
-    assert (await (await client.get("/api/wallet", headers=auth(COACH_TG_ID))).json())["credits"]["remaining"] == 20
+    assert (await (await client.get("/api/wallet", headers=auth(COACH_TG_ID))).json())["credits"]["remaining"] == 10
 
-    # معرفی: کاربر جدید کد را ثبت می‌کند
+    # معرفی: اعتبارسنجی کد بدون ثبت/پاداش؛ اعمال واقعی هنگام خرید
     r = await client.get("/api/referral", headers=auth(COACH_TG_ID))
     ref_info = await r.json()
     assert ref_info["code"] and ref_info["link"].endswith("start=ref_" + ref_info["code"])
     r = await client.post("/api/referral/apply", headers=auth(9009, first_name="New"), json={"code": ref_info["code"]})
-    assert r.status == 200 and (await r.json())["status"] == "PENDING"
+    assert r.status == 200 and (await r.json())["valid"] is True and (await r.json())["applied"] is False
     r = await client.post("/api/referral/apply", headers=auth(COACH_TG_ID), json={"code": ref_info["code"]})
     assert r.status == 400
 

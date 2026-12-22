@@ -103,16 +103,15 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
                     bot: Bot, files: LocalStorage) -> None:
     await state.clear()
     ref_match = re.fullmatch(r"ref_([A-Za-z0-9]{4,24})", command.args or "")
-    if ref_match:   # لینک کد معرف: برای کاربر جدید ثبت می‌شود؛ کد فعال‌سازی نیست
-        if role is not None or not auth.is_active:
-            await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None, auth.is_active))
-            return
-        try:
-            await refs.apply_code(session, current_user, ref_match.group(1))
-            await message.answer("✅ کد معرف ثبت شد. پس از اولین خرید تأییدشده، پاداش به کیف پول هر دو طرف اضافه می‌شود.")
-        except refs.ReferralError as exc:
-            await message.answer(f"⚠️ {esc(str(exc))}")
-        await message.answer(NOT_ACTIVATED, reply_markup=menu_for_role(None))
+    if ref_match:   # لینک کد معرف: فقط راهنما؛ کد هنگام خرید وارد و اعمال می‌شود (هیچ پاداشی ثبت نمی‌شود)
+        referrer = await refs.find_coach_by_code(session, ref_match.group(1))
+        if referrer is not None and referrer.user_id != current_user.id:
+            await message.answer("🎁 کد معرف در لینک شما معتبر است.\nکد را هنگام خرید در مرحله‌ی پرداخت وارد کنید؛ "
+                                 "پاداش فقط پس از تأیید پرداخت به کیف پول هر دو طرف اضافه می‌شود.")
+        else:
+            await message.answer("⚠️ کد معرف معتبر نیست.")
+        if role is None:
+            await message.answer(NOT_ACTIVATED, reply_markup=menu_for_role(None))
         return
     public = re.fullmatch(r"g_([A-Za-z0-9_-]{22})", command.args or "")
     if public:   # لینک عمومی: بدون ثبت‌نام و کد؛ فقط GIF و نام همان حرکت، بدون هیچ دکمه‌ای
@@ -179,18 +178,15 @@ def build_router() -> Router:
 
 
 async def referral_ask(message: Message, state: FSMContext) -> None:
-    await state.set_state(UserStates.referral)
-    await message.answer("🎁 کد معرف را بفرستید (پیش از اولین خرید):", reply_markup=back_keyboard())
+    await state.clear()
+    await message.answer("🎁 کد معرف را هنگام خرید و در مرحله‌ی پرداخت وارد کنید.\n"
+                         "پس از تأیید پرداخت، شما ۱۰۰٬۰۰۰ تومان و معرف‌تان پاداش پلکانی می‌گیرد.\n"
+                         "واردکردن کد به‌تنهایی هیچ پاداشی نمی‌سازد.", reply_markup=menu_for_role(None))
 
 
 async def referral_submit(message: Message, state: FSMContext, session: AsyncSession, current_user: User) -> None:
-    try:
-        await refs.apply_code(session, current_user, message.text or "")
-    except refs.ReferralError as exc:
-        await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید یا «🔙 منوی اصلی» را بزنید.")
-        return
     await state.clear()
-    await message.answer("✅ کد معرف ثبت شد. پس از اولین خرید تأییدشده، پاداش به کیف پول هر دو طرف اضافه می‌شود.",
+    await message.answer("🎁 کد معرف فقط هنگام خرید قابل اعمال است؛ آن را در مرحله‌ی پرداخت وارد کنید.",
                          reply_markup=menu_for_role(None))
 
 

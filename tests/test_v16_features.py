@@ -17,7 +17,8 @@ from app.utils.dates import utcnow
 from tests.conftest import make_settings
 
 SETTINGS = make_settings(CARD_NUMBER="6037997000000000", CARD_OWNER="Test",
-                         PRICE_MONTHLY=1_000_000, PRICE_YEARLY=2_000_000, PRICE_CREDITS_20=500_000)
+                         PRICE_MONTHLY=1_000_000, PRICE_YEARLY=2_000_000, PRICE_CREDITS_20=500_000,
+                         PRICE_CREDITS_5=100_000, PRICE_CREDITS_10=150_000, PRICE_CREDITS_15=180_000)
 
 
 async def mk_user(s, tg, role=None, name=None):
@@ -71,27 +72,34 @@ async def test_wallet_atomic_idempotent_and_non_negative(session):
 async def test_default_credit_package_full_wallet_payment_grants_credits(session):
     admin = await mk_user(session, 1001, Role.ADMIN)
     _, coach = await mk_coach(session)
+    # نسخه‌ی قدیمی از قبل در دیتابیس است؛ باید از فروش خارج شود ولی حذف نشود
+    session.add(pay.Product(code="credits_20", kind="credits", title="بسته ۲۰ اعتبار قدیمی",
+                            credits=20, price=500_000, active=True, sort=1))
+    await session.flush()
     await pay.ensure_default_products(session, SETTINGS)
     await pay.ensure_default_products(session, SETTINGS)   # idempotent
-    products = await pay.list_products(session, kind="credits")
-    assert len(products) == 1
-    p = products[0]
-    assert (p.code, p.credits, p.price, p.kind) == ("credits_20", 20, 500_000, "credits")
-    await wallet.apply(session, coach.id, 500_000, "admin_adjust", ref="seed")
+    products = await pay.list_products(session, kind="credits", active_only=True)
+    assert [(p.code, p.credits, p.price) for p in products] == [
+        ("credits_5", 5, 100_000), ("credits_10", 10, 150_000), ("credits_15", 15, 180_000)]
+    assert all(p.kind == "credits" for p in products)
+    legacy = (await session.execute(select(pay.Product).where(pay.Product.code == "credits_20"))).scalar_one()
+    assert legacy.active is False   # گزینه‌ی قدیمی حذف نشده، فقط از فروش خارج شده
+    p = next(x for x in products if x.code == "credits_10")
+    await wallet.apply(session, coach.id, 150_000, "admin_adjust", ref="seed")
     inv = await pay.create_invoice(session, SETTINGS, coach.id, product_id=p.id)
     assert inv.status == InvoiceStatus.APPROVED and inv.amount == 0
-    assert (inv.original_amount, inv.wallet_used, inv.credits) == (500_000, 500_000, 20)
+    assert (inv.original_amount, inv.wallet_used, inv.credits) == (150_000, 150_000, 10)
     assert await wallet.balance(session, coach.id) == 0
-    assert await credit_service.balance(session, coach.id) == 20
+    assert await credit_service.balance(session, coach.id) == 10
     b = await credit_service.breakdown(session, coach.id)
-    assert b["purchased"] == 20 and b["remaining"] == 20
+    assert b["purchased"] == 10 and b["remaining"] == 10
     # خرید دوم بدون موجودی: فاکتور در انتظار با مبلغ کامل
     inv2 = await pay.create_invoice(session, SETTINGS, coach.id, product_id=p.id)
-    assert inv2.status == InvoiceStatus.PENDING and inv2.amount == 500_000 and inv2.wallet_used == 0
-    # پرداخت دستی بسته پس از تأیید هم ۲۰ اعتبار اضافه می‌کند (و پاداش معرفی ندارد)
+    assert inv2.status == InvoiceStatus.PENDING and inv2.amount == 150_000 and inv2.wallet_used == 0
+    # پرداخت دستی بسته پس از تأیید هم ۱۰ اعتبار اضافه می‌کند (و پاداش معرفی ندارد)
     await pay.submit_receipt(session, inv2, file_id="f", path=None, file_hash="h2")
     await pay.approve(session, inv2.id, admin.id)
-    assert await credit_service.balance(session, coach.id) == 40
+    assert await credit_service.balance(session, coach.id) == 20
 
 
 async def test_subscription_credits_carry_over_and_reverse_consistently(session):
@@ -167,50 +175,60 @@ async def test_referral_tiers_both_sides_reversal_and_guards(session):
     assert refs.reward_for(3) == 200_000 and refs.reward_for(10) == 200_000
     assert refs.referral_link(code) == f"https://t.me/imfitcoach_bot?start=ref_{code}"
 
+    # خودمعرفی و کد نامعتبر در اعتبارسنجی رد می‌شوند
     with pytest.raises(refs.ReferralError, match="خودتان"):
-        await refs.apply_code(session, referee_user, code)
+        await refs.validate_for_purchase(session, referee_user, code)
     with pytest.raises(refs.ReferralError):
-        await refs.apply_code(session, await mk_user(session, 9001), "NOPE1234")
+        await refs.validate_for_purchase(session, await mk_user(session, 9001), "NOPE1234")
+    # واردکردن کد خارج از خرید فقط اعتبارسنجی است و هیچ ردیفی نمی‌سازد
+    u_pre = await mk_user(session, 2999)
+    pv = await refs.preview(session, u_pre, code.lower())
+    assert pv["code"] == code and pv["buyer_reward"] == 100_000
+    with pytest.raises(refs.ReferralError, match="هنگام خرید"):
+        await refs.apply_code(session, u_pre, code)
+    assert await refs.get_for_user(session, u_pre.id) is None
 
-    expected = [100_000, 150_000, 200_000]
+    expected_coach = [100_000, 150_000, 200_000]
     invoices = []
-    for i, amount in enumerate(expected):
+    for i, coach_amount in enumerate(expected_coach):
         u = await mk_user(session, 3000 + i)
-        ref = await refs.apply_code(session, u, code.lower())
-        assert ref.status == "PENDING"
-        again = await refs.apply_code(session, u, code)   # همان کد دوباره = همان ردیف، بدون تکرار
-        assert again.id == ref.id
-        with pytest.raises(refs.ReferralError, match="قبلاً"):   # کد معرف دیگر برای همان کاربر
-            await refs.apply_code(session, u, other_code)
-        other_ref = await refs.apply_code(session, await mk_user(session, 4000 + i), code)
-        assert other_ref.status == "PENDING"
-        # خرید اول (تأییدشده) واجد شرایط می‌شود
-        if i > 0:   # قبل از خرید، پاداش پرداخت نمی‌شود
-            assert (await session.get(Referral, ref.id)).status == "PENDING"
         c = await pay.coach_for_purchase(session, u.id)
-        inv = await pay.create_invoice(session, SETTINGS, c.id, Plan.MONTHLY, use_wallet=False)
+        # فاکتور با کد معرف ساخته می‌شود؛ تا تأیید، پاداشی نیست
+        inv = await pay.create_invoice(session, SETTINGS, c.id, Plan.MONTHLY, use_wallet=False,
+                                       referral_code=code.lower())
+        assert inv.referral_code == code
+        assert await wallet.balance(session, c.id) == 0
+        if i == 0:
+            assert await wallet.balance(session, referrer.id) == 0
         await pay.submit_receipt(session, inv, file_id="f", path=None, file_hash=f"rh{i}")
+        assert await refs.get_for_user(session, u.id) is None   # رسید ارسالی هنوز پاداش ندارد
         await pay.approve(session, inv.id, admin.id)
-        invoices.append((inv, ref, c))
-        got = await session.get(Referral, ref.id)
-        assert got.status == "REWARDED" and got.reward_amount == amount
-        assert await wallet.balance(session, c.id) == amount
+        invoices.append((inv, c))
+        ref = await refs.get_for_user(session, u.id)
+        assert ref is not None and ref.status == "REWARDED"
+        assert ref.reward_amount == coach_amount and ref.referred_reward == 100_000
+        assert await wallet.balance(session, c.id) == 100_000   # خریدار همیشه ثابت ۱۰۰٬۰۰۰
         assert (await session.get(User, u.id)).role == Role.COACH
-    assert await wallet.balance(session, referrer.id) == sum(expected)
+    assert await wallet.balance(session, referrer.id) == sum(expected_coach)
     assert await refs.qualified_count(session, referrer.id) == 3
 
-    # خرید دوم همان کاربر پاداش دوباره نمی‌دهد
-    c0 = invoices[0][2]
+    # خرید دوم همان کاربر با همان کد پاداش دوباره نمی‌دهد و کد برای کاربر پاداش‌گرفته رد می‌شود
+    c0 = invoices[0][1]
     before = await wallet.balance(session, referrer.id)
     c0wallet = await wallet.balance(session, c0.id)
+    u0 = await session.get(User, c0.user_id)
+    with pytest.raises(refs.ReferralError, match="قبلاً"):
+        await refs.validate_for_purchase(session, u0, code)
     inv_extra = await pay.create_invoice(session, SETTINGS, c0.id, Plan.MONTHLY, use_wallet=False)
     await pay.submit_receipt(session, inv_extra, file_id="f", path=None, file_hash="rx")
     await pay.approve(session, inv_extra.id, admin.id)
     assert await wallet.balance(session, referrer.id) == before
-    assert await wallet.balance(session, c0.id) == c0wallet
+    assert await wallet.balance(session, c0.id) == c0wallet   # خرید بدون کد پاداش معرف ندارد
 
     # برگشت فاکتور سوم: پاداش هر دو طرف تا سقف موجودی پس گرفته می‌شود
-    inv3, ref3, c3 = invoices[2]
+    inv3, c3 = invoices[2]
+    c3u = await session.get(User, c3.user_id)
+    ref3 = await refs.get_for_user(session, c3u.id)
     await pay.reverse_invoice(session, inv3.id, admin.id, "برگشت")
     assert (await session.get(Referral, ref3.id)).status == "REVERSED"
     assert await wallet.balance(session, c3.id) == 0
@@ -220,13 +238,15 @@ async def test_referral_tiers_both_sides_reversal_and_guards(session):
 
 
 # ---------------- athlete info / credits / copy / reassign / delete ----------------
-async def test_athlete_info_free_edit_reassign_credit_and_copy(session):
+async def test_athlete_info_edit_charge_idempotent_cancel_and_copy(session):
     _, coach = await mk_coach(session)
+    coach_id = coach.id
     await credit_service.add(session, coach.id, 5, "admin")
     ex = await mk_ex(session)
     p = await ps.create_draft(session, coach.id, None)
     await ps.set_title(session, p, "حجم")
     await ps.add_exercise(session, p, ex)
+    # پیش‌نویس تأییدنشده رایگان است
     charged = await ps.update_athlete_info(session, p, name="علی", weight="80", height="180", notes="زانو")
     assert charged is False
     await ps.complete(session, p)
@@ -234,36 +254,43 @@ async def test_athlete_info_free_edit_reassign_credit_and_copy(session):
     assert (p.athlete_name, p.athlete_weight, p.athlete_height, p.athlete_notes) == ("علی", "80", "180", "زانو")
     assert ps.athlete_display(p) == "علی"
 
-    # ویرایش همان ورزشکار (وزن/قد/نام با فاصله‌ی متفاوت) رایگان
-    assert await ps.update_athlete_info(session, p, name="علی", weight="82", height="181", notes="ok") is False
-    assert await ps.update_athlete_info(session, p, name="  علی  ", weight="83", height="181") is False
-    assert await credit_service.balance(session, coach.id) == 4
-
-    # واگذاری به ورزشکار دیگر ۱ اعتبار
-    assert await ps.update_athlete_info(session, p, name="رضا", weight="90", height="185") is True
+    # هر ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار؛ با edit_token یکسان فقط یک بار مصرف می‌شود
+    tok1 = "e1" * 6
+    assert await ps.update_athlete_info(session, p, name="علی", weight="82", height="181", notes="ok",
+                                        charge=True, edit_token=tok1) is True
     assert await credit_service.balance(session, coach.id) == 3
-    assert p.athlete_name == "رضا" and p.athlete_weight == "90"
-    assert await ps.update_athlete_info(session, p, name="رضا", weight="91") is False
+    assert await ps.set_title(session, p, "حجم جدید", charge=True, edit_token=tok1) is None
+    assert await ps.charge_edit(session, p, tok1) is True   # idempotent برای همان توکن
     assert await credit_service.balance(session, coach.id) == 3
-
-    # بدون اعتبار: واگذاری رد می‌شود و اطلاعات تغییر نمی‌کند
+    # ویرایش ناموفق/بدون اعتبار: نه اعتباری کم می‌شود و نه داده‌ای تغییر می‌کند (تراکنش برمی‌گردد)
     await credit_service.add(session, coach.id, -3, "admin")
     assert await credit_service.balance(session, coach.id) == 0
+    pid = p.id
+    await session.commit()
     with pytest.raises(ps.ProgramError, match="اعتبار"):
-        await ps.update_athlete_info(session, p, name="حسن", weight="70", height="170")
-    assert p.athlete_name == "رضا" and p.athlete_weight == "91"
+        await ps.update_athlete_info(session, p, name="حسن", weight="70", height="170",
+                                     charge=True, edit_token="e2" * 6)
+    await session.rollback()
+    p = await session.get(Program, pid)
+    coach = await session.get(Coach, coach_id)
+    assert p.athlete_name == "علی" and p.athlete_weight == "82"
+    assert await credit_service.balance(session, coach.id) == 0
+    # واگذاری (تغییر نام ورزشکار) هم از همین مسیر ۱ اعتبار است
+    await credit_service.add(session, coach.id, 2, "admin")
+    assert await ps.update_athlete_info(session, p, name="رضا", weight="90", height="185",
+                                        charge=True, edit_token="e3" * 6) is True
+    assert await credit_service.balance(session, coach.id) == 1
 
     # کپی: پیش‌نویس تازه تا تأیید اعتبار مصرف نمی‌کند؛ تأیید ۱ اعتبار و اطلاعات ورزشکار کپی می‌شود
-    await credit_service.add(session, coach.id, 2, "admin")
     copy = await ps.copy_plan(session, coach.id, p)
-    assert copy.confirmed_at is None and copy.athlete_name == "رضا" and copy.athlete_weight == "91"
+    assert copy.confirmed_at is None and copy.athlete_name == "رضا" and copy.athlete_weight == "90"
     assert [it.exercise_name for it in copy.items] == [ex.name]
-    assert await credit_service.balance(session, coach.id) == 2
-    await ps.complete(session, copy)
     assert await credit_service.balance(session, coach.id) == 1
+    await ps.complete(session, copy)
+    assert await credit_service.balance(session, coach.id) == 0
     # حذف/انقضا اعتبار را برنمی‌گرداند
     await plan_links.delete_plan(session, copy)
-    assert await credit_service.balance(session, coach.id) == 1
+    assert await credit_service.balance(session, coach.id) == 0
     assert await session.get(Program, copy.id) is None
 
 
@@ -282,9 +309,8 @@ async def test_legacy_athlete_plan_reassign_clears_link_and_charges_credit(sessi
     await ps.add_exercise(session, p, ex)
     await ps.complete(session, p)
     assert ps.athlete_display(p, ath) == "LegacyName" and ps.athlete_identity(p) == f"id:{ath.id}"
-    assert await ps.update_athlete_info(session, p, name="LegacyName", weight="75") is False
-    assert await credit_service.balance(session, coach.id) == 2
-    assert await ps.update_athlete_info(session, p, name="NewName", weight="75") is True
+    assert await ps.update_athlete_info(session, p, name="NewName", weight="75",
+                                        charge=True, edit_token="legacy-tok-1") is True
     assert p.athlete_id is None and p.athlete_name == "NewName"
     assert await credit_service.balance(session, coach.id) == 1
 
@@ -370,14 +396,19 @@ def test_migration_preserves_existing_invoice_and_program_rows(tmp_path, monkeyp
     c.close()
     command.upgrade(cfg, "head")
     c = sqlite3.connect(db)
-    assert c.execute("select version_num from alembic_version").fetchone()[0] == "o7e2f3b40d57"
+    assert c.execute("select version_num from alembic_version").fetchone()[0] == "p9f3a4b16c58"
     assert c.execute("select title, athlete_name, athlete_weight from programs where id=?", (pid,)).fetchone() == ("Old Plan", None, None)
     inv = c.execute("select amount, status, credits, wallet_used, original_amount from invoices where id=?", (iid,)).fetchone()
     assert inv == (90000, "APPROVED", 0, 0, None)
     tables = {r[0] for r in c.execute("select name from sqlite_master where type='table'")}
-    assert {"products", "wallets", "wallet_transactions", "referrals"} <= tables
+    assert {"products", "wallets", "wallet_transactions", "referrals", "discount_codes",
+            "discount_redemptions"} <= tables
     cols = {r[1] for r in c.execute("PRAGMA table_info(coaches)")}
     assert "referral_code" in cols
+    inv_cols = {r[1] for r in c.execute("PRAGMA table_info(invoices)")}
+    assert {"discount_code_id", "discount_amount", "referral_code"} <= inv_cols
+    ref_cols = {r[1] for r in c.execute("PRAGMA table_info(referrals)")}
+    assert "referred_reward" in ref_cols
     c.close()
 
 

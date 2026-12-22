@@ -51,12 +51,16 @@ def invoice_text(inv: Invoice, minutes_left: int) -> str:
             if inv.card_number else "💳 (حالت شبیه‌سازی: اطلاعات کارت تنظیم نشده)\n")
     label = (inv.product.title if inv.product_id and inv.product is not None
              else subs.PLAN_LABEL.get(inv.plan, inv.plan.value))
-    breakdown = f"💰 مبلغ کل: {money(inv.original_amount if inv.original_amount is not None else inv.amount)} تومان\n"
+    original = inv.original_amount if inv.original_amount is not None else inv.amount
+    breakdown = f"💰 مبلغ اصلی: {money(original)} تومان\n"
+    if inv.discount_amount:
+        breakdown += f"🎟 تخفیف: -{money(inv.discount_amount)} تومان\n"
     if inv.wallet_used:
-        breakdown += (f"👛 از کیف پول: {money(inv.wallet_used)} تومان\n"
-                      f"💵 قابل پرداخت: <b>{money(inv.amount)}</b> تومان\n")
-    else:
-        breakdown += f"💵 قابل پرداخت: <b>{money(inv.amount)}</b> تومان\n"
+        breakdown += f"👛 از کیف پول: -{money(inv.wallet_used)} تومان\n"
+    breakdown += f"💵 قابل پرداخت: <b>{money(inv.amount)}</b> تومان\n"
+    if inv.referral_code:
+        breakdown += (f"🎁 کد معرف ثبت شد؛ پس از تأیید پرداخت {money(referral_service.BUYER_REWARD)} تومان "
+                      "به کیف پول شما و پاداش پلکانی به معرف اضافه می‌شود.\n")
     return (f"🧾 <b>فاکتور #{inv.id}</b> — {esc(label)}\n"
             f"{breakdown}{card}"
             f"⏳ اعتبار فاکتور: {minutes_left} دقیقه (تا {fmt_date(inv.expires_at, True)})\n\n"
@@ -81,9 +85,8 @@ def _minutes_left(inv: Invoice) -> int:
     return max(1, int((as_utc(inv.expires_at) - utcnow()).total_seconds() // 60))
 
 
-@router.message(F.text.in_({M.C_SUB, M.V_BUY}))
-async def sub_menu(message: Message, session: AsyncSession, auth: AuthContext, settings: Settings, state: FSMContext):
-    await state.clear()
+async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: Settings):
+    await pay.ensure_default_products(session, settings)
     coach = await current_coach(session, auth)
     end = await subs.active_until(session, coach.id) if coach else None
     if end and end > utcnow():
@@ -98,14 +101,22 @@ async def sub_menu(message: Message, session: AsyncSession, auth: AuthContext, s
         status += f"\n👛 موجودی کیف پول: <b>{money(await wallet_service.balance(session, coach.id))}</b> تومان"
     status += f"\n<i>{credit_service.RULES}</i>"
     pm, py = await cfg.get_value(session, settings, "price_monthly"), await cfg.get_value(session, settings, "price_yearly")
-    await message.answer(
+    text = (
         f"<b>اشتراک مربی</b>\n{status}\n\nتعداد ورزشکار نامحدود است.\n"
-        "💡 موجودی کیف پول به‌صورت خودکار (کامل یا بخشی) از مبلغ فاکتور کسر می‌شود.",
-        reply_markup=kb([[btn(f"ماهانه — {money(pm)} تومان", "sub:buy:MONTHLY")],
-                         [btn(f"سالانه — {money(py)} تومان", "sub:buy:YEARLY")],
-                         [btn("📦 بسته‌های اعتبار", "fin:p"), btn("👛 کیف پول", "fin:w")],
-                         [btn("🎁 کد معرف و پاداش", "fin:r")],
-                         [btn("🧾 فاکتورهای من", "sub:list")], menu_button()]))
+        "💡 هنگام خرید می‌توانید کد تخفیف، کد معرف و موجودی کیف پول را با هم استفاده کنید.")
+    markup = kb([[btn(f"ماهانه — {money(pm)} تومان", "sub:buy:MONTHLY")],
+                 [btn(f"سالانه — {money(py)} تومان", "sub:buy:YEARLY")],
+                 [btn("📦 بسته‌های اعتبار", "fin:p"), btn("👛 کیف پول", "fin:w")],
+                 [btn("🎁 کد معرف و پاداش", "fin:r")],
+                 [btn("🧾 فاکتورهای من", "sub:list")], menu_button()])
+    return text, markup
+
+
+@router.message(F.text.in_({M.C_SUB, M.V_BUY}))
+async def sub_menu(message: Message, session: AsyncSession, auth: AuthContext, settings: Settings, state: FSMContext):
+    await state.clear()
+    text, markup = await _sub_menu_payload(session, auth, settings)
+    await message.answer(text, reply_markup=markup)
 
 
 async def _invoice_list(message: Message, session: AsyncSession, auth: AuthContext):
@@ -140,26 +151,198 @@ async def buy_help(message: Message, role: Role | None):
                          "۴) پس از تأیید ادمین، منوی مربی خودکار باز می‌شود.", reply_markup=M.menu_for_role(role))
 
 
-@router.callback_query(F.data.startswith(("sub:buy:", "sub:pkg:")))
-async def buy(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, settings: Settings):
-    coach = await pay.coach_for_purchase(session, auth.user_id)
-    try:
-        if cb.data.startswith("sub:pkg:"):
-            inv = await pay.create_invoice(session, settings, coach.id, None,
-                                           product_id=int(cb.data.split(":")[2]))
-        else:
-            inv = await pay.create_invoice(session, settings, coach.id, Plan(cb.data.split(":")[2]))
-    except (pay.PaymentError, ValueError) as exc:
-        await cb.answer(str(exc), show_alert=True)
+async def _checkout_render(target, session: AsyncSession, settings: Settings, state: FSMContext,
+                           auth: AuthContext, role: Role | None = None, notice: str = ""):
+    data = await state.get_data()
+    co = data.get("co")
+    if not co:
+        await show(target, "سفارش فعالی نیست؛ از «اشتراک من» یا «بسته‌های اعتبار» شروع کنید.")
         return
-    await session.commit()
-    if inv.status == InvoiceStatus.APPROVED:
-        await cb.message.answer("✅ پرداخت کامل از کیف پول انجام شد و محصول فعال شد.\n"
-                                + await credit_service.summary(session, coach.id))
+    coach = await pay.coach_for_purchase(session, auth.user_id)
+    plan = Plan(co["plan"]) if co.get("plan") else None
+    try:
+        q = await pay.quote(session, settings, coach.id, plan, product_id=co.get("product_id"),
+                            use_wallet=co.get("use_wallet", True),
+                            discount_code=co.get("discount"), referral_code=co.get("referral"))
+    except (pay.PaymentError, ValueError) as exc:
+        # کد ذخیره‌شده دیگر معتبر نیست؛ پاک و دوباره محاسبه می‌شود
+        if co.get("discount") or co.get("referral"):
+            co["discount"], co["referral"] = None, None
+            await state.update_data(co=co)
+            q = await pay.quote(session, settings, coach.id, plan, product_id=co.get("product_id"),
+                                use_wallet=co.get("use_wallet", True))
+            notice = "⚠️ " + str(exc)
+        else:
+            raise
+    label = q["product"].title if q["product"] else subs.PLAN_LABEL.get(q["plan"], q["plan"].value)
+    lines = [f"<b>🧾 تسویه‌ی خرید</b> — {esc(label)}",
+             f"💰 قیمت اصلی: {money(q['price'])} تومان"]
+    if q["discount"]:
+        lines.append(f"🎟 تخفیف ({q['discount'].code}): -{money(q['discount_amount'])} تومان")
+    else:
+        lines.append("🎟 کد تخفیف: ثبت نشده")
+    if q["referral"]:
+        lines.append(f"🎁 کد معرف: {q['referral']['code']} — پس از تأیید پرداخت "
+                     f"{money(q['referral_reward'])} تومان به کیف پول شما اضافه می‌شود")
+    else:
+        lines.append("🎁 کد معرف: ثبت نشده")
+    lines.append(f"👛 موجودی کیف پول: {money(q['wallet_balance'])} تومان"
+                 + (f" (کسر: {money(q['wallet_used'])})" if q['wallet_used'] else ""))
+    lines.append(f"💵 قابل پرداخت با کارت: <b>{money(q['payable'])}</b> تومان")
+    lines.append("\n<i>کد تخفیف، کیف پول و کد معرف با هم قابل استفاده‌اند. پاداش معرف فقط پس از "
+                 "تأیید پرداخت توسط ادمین پرداخت می‌شود.</i>")
+    rows = [[btn("🎟 " + ("تغییر کد تخفیف" if q["discount"] else "ورود کد تخفیف"), "chk:d"),
+             btn("🎁 " + ("تغییر کد معرف" if q["referral"] else "ورود کد معرف"), "chk:r")]]
+    if q["discount"]:
+        rows.append([btn("✖️ حذف کد تخفیف", "chk:xd")])
+    if q["referral"]:
+        rows.append([btn("✖️ حذف کد معرف", "chk:xr")])
+    rows.append([btn(("✅" if co.get("use_wallet", True) else "▫️") + " استفاده از کیف پول", "chk:w")])
+    rows.append([btn("✅ ثبت سفارش و صدور فاکتور", "chk:ok")])
+    rows.append([btn("⬅️ انصراف", "chk:back")])
+    await show(target, ((notice + "\n\n") if notice else "") + "\n".join(lines), kb(rows), notice or None)
+
+
+@router.callback_query(F.data.startswith(("sub:buy:", "sub:pkg:")))
+async def buy(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, settings: Settings,
+              state: FSMContext):
+    if cb.data.startswith("sub:pkg:"):
+        co = {"plan": None, "product_id": int(cb.data.split(":")[2]), "discount": None,
+              "referral": None, "use_wallet": True}
+    else:
+        co = {"plan": cb.data.split(":")[2], "product_id": None, "discount": None,
+              "referral": None, "use_wallet": True}
+    await state.set_state(CoachStates.checkout)
+    await state.update_data(co=co)
+    try:
+        await _checkout_render(cb, session, settings, state, auth)
+    except (pay.PaymentError, ValueError) as exc:
+        await state.clear()
+        await cb.answer(str(exc), show_alert=True)
+
+
+@router.callback_query(F.data == "chk:d")
+async def checkout_discount_ask(cb: CallbackQuery, state: FSMContext):
+    if not (await state.get_data()).get("co"):
+        await cb.answer("سفارش فعالی نیست.", show_alert=True)
+        return
+    await state.set_state(CoachStates.checkout_discount)
+    await show(cb, "🎟 کد تخفیف را بفرستید:", kb([[btn("⬅️ بازگشت", "chk:back")]]))
+
+
+@router.callback_query(F.data == "chk:r")
+async def checkout_referral_ask(cb: CallbackQuery, state: FSMContext):
+    if not (await state.get_data()).get("co"):
+        await cb.answer("سفارش فعالی نیست.", show_alert=True)
+        return
+    await state.set_state(CoachStates.checkout_referral)
+    await show(cb, "🎁 کد معرف را بفرستید (پاداش فقط پس از تأیید پرداخت):",
+               kb([[btn("⬅️ بازگشت", "chk:back")]]))
+
+
+@router.message(CoachStates.checkout_discount, F.text)
+async def checkout_discount_set(message: Message, session: AsyncSession, settings: Settings,
+                               auth: AuthContext, state: FSMContext):
+    data = await state.get_data()
+    co = data.get("co")
+    if not co:
+        await state.clear()
+        return
+    coach = await pay.coach_for_purchase(session, auth.user_id)
+    raw = " ".join((message.text or "").split())[:24]
+    if raw in ("-", "حذف", "بدون کد"):
+        co["discount"] = None
+    else:
+        try:
+            q = await pay.quote(session, settings, coach.id, Plan(co["plan"]) if co.get("plan") else None,
+                                product_id=co.get("product_id"), use_wallet=False, discount_code=raw)
+            co["discount"] = q["discount_code"]
+        except pay.PaymentError as exc:
+            await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید یا «⬅️ بازگشت» را بزنید.")
+            return
+    await state.update_data(co=co)
+    await state.set_state(CoachStates.checkout)
+    await _checkout_render(message, session, settings, state, auth, notice="✅ کد تخفیف ذخیره شد.")
+
+
+@router.message(CoachStates.checkout_referral, F.text)
+async def checkout_referral_set(message: Message, session: AsyncSession, settings: Settings,
+                                auth: AuthContext, state: FSMContext):
+    data = await state.get_data()
+    co = data.get("co")
+    if not co:
+        await state.clear()
+        return
+    coach = await pay.coach_for_purchase(session, auth.user_id)
+    raw = " ".join((message.text or "").split())[:24]
+    if raw in ("-", "حذف", "بدون کد"):
+        co["referral"] = None
+    else:
+        try:
+            q = await pay.quote(session, settings, coach.id, Plan(co["plan"]) if co.get("plan") else None,
+                                product_id=co.get("product_id"), use_wallet=False, referral_code=raw)
+            co["referral"] = q["referral_code"]
+        except pay.PaymentError as exc:
+            await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید یا «⬅️ بازگشت» را بزنید.")
+            return
+    await state.update_data(co=co)
+    await state.set_state(CoachStates.checkout)
+    await _checkout_render(message, session, settings, state, auth, notice="✅ کد معرف ثبت شد (پس از تأیید پرداخت اعمال می‌شود).")
+
+
+@router.callback_query(F.data.in_({"chk:xd", "chk:xr", "chk:w", "chk:back", "chk:ok"}))
+async def checkout_actions(cb: CallbackQuery, session: AsyncSession, settings: Settings,
+                           auth: AuthContext, state: FSMContext):
+    data = await state.get_data()
+    co = data.get("co")
+    if not co:
+        await cb.answer("سفارش فعالی نیست.", show_alert=True)
+        return
+    if cb.data == "chk:back":
+        await state.clear()
+        text, markup = await _sub_menu_payload(session, auth, settings)
+        await cb.message.answer(text, reply_markup=markup)
         await cb.answer()
         return
-    await cb.message.answer(invoice_text(inv, _minutes_left(inv)), reply_markup=invoice_keyboard(inv))
-    await cb.answer()
+    if cb.data == "chk:xd":
+        co["discount"] = None
+        await state.update_data(co=co)
+    elif cb.data == "chk:xr":
+        co["referral"] = None
+        await state.update_data(co=co)
+    elif cb.data == "chk:w":
+        co["use_wallet"] = not co.get("use_wallet", True)
+        await state.update_data(co=co)
+    elif cb.data == "chk:ok":
+        coach = await pay.coach_for_purchase(session, auth.user_id)
+        try:
+            inv = await pay.create_invoice(
+                session, settings, coach.id, Plan(co["plan"]) if co.get("plan") else None,
+                product_id=co.get("product_id"), use_wallet=co.get("use_wallet", True),
+                discount_code=co.get("discount"), referral_code=co.get("referral"))
+        except (pay.PaymentError, ValueError) as exc:
+            await session.rollback()
+            await show(cb, f"⚠️ {esc(str(exc))}", kb([[btn("⬅️ بازگشت به پرداخت", "chk:back")]]))
+            return
+        await state.clear()
+        await session.commit()
+        if inv.status == InvoiceStatus.APPROVED:
+            await show(cb, "✅ پرداخت کامل از کیف پول انجام شد و محصول فعال شد.\n"
+                           + await credit_service.summary(session, coach.id))
+            return
+        await cb.message.answer(invoice_text(inv, _minutes_left(inv)), reply_markup=invoice_keyboard(inv))
+        await cb.answer()
+        return
+    await _checkout_render(cb, session, settings, state, auth)
+
+
+@router.message(CoachStates.checkout)
+async def checkout_wait(message: Message, session: AsyncSession, settings: Settings,
+                        auth: AuthContext, state: FSMContext):
+    if not (await state.get_data()).get("co"):
+        await state.clear()
+        return
+    await _checkout_render(message, session, settings, state, auth)
 
 
 @router.callback_query(F.data.startswith("sub:show:"))

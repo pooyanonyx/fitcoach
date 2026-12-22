@@ -12,6 +12,13 @@ class AdminStates(StatesGroup):
     product_credits = State()
     product_price = State()
     product_edit_price = State()
+    discount_code = State()
+    discount_kind = State()
+    discount_value = State()
+    discount_max_uses = State()
+    discount_days = State()
+    discount_applies = State()
+    discount_active = State()
 
 
 class CoachStates(StatesGroup):
@@ -25,6 +32,10 @@ class CoachStates(StatesGroup):
     item_notes = State()      # متن آزاد جزئیات یک حرکت (اختیاری)
     athlete_info = State()    # نام | وزن | قد | توضیح ورزشکار
     lib_search = State()      # جستجو در کتابخانه (فقط مرور)
+    editing = State()         # نشست ویرایش برنامه‌ی ذخیره‌شده (با توکن یک‌بار مصرف)
+    checkout = State()          # صفحه‌ی تسویه‌ی خرید
+    checkout_discount = State()  # ورود کد تخفیف در مرحله‌ی پرداخت
+    checkout_referral = State()  # ورود کد معرف در مرحله‌ی پرداخت
 
 
 class ExerciseAdminStates(StatesGroup):

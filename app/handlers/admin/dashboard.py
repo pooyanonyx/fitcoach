@@ -253,6 +253,7 @@ async def payment_approve(cb: CallbackQuery, session: AsyncSession, auth: AuthCo
     try:
         sub = await payment_service.approve(session, arg(cb, 2), auth.user_id)
     except payment_service.PaymentError as exc:
+        await session.rollback()
         await cb.answer(str(exc), show_alert=True)
         try:
             await cb.message.edit_reply_markup(reply_markup=None)
@@ -260,10 +261,14 @@ async def payment_approve(cb: CallbackQuery, session: AsyncSession, auth: AuthCo
             pass
         return
     inv = await session.get(Invoice, arg(cb, 2))
-    await safe_send(bot, inv.coach.user.telegram_id,
-                    f"✅ پرداخت شما تأیید شد.\nاشتراک {subs.PLAN_LABEL[inv.plan]} تا <b>{fmt_date(sub.ends_at)}</b> فعال است.",
+    if sub is not None:
+        note = (f"✅ پرداخت شما تأیید شد.\nاشتراک {subs.PLAN_LABEL[inv.plan]} تا "
+                f"<b>{fmt_date(sub.ends_at)}</b> فعال است.")
+    else:
+        note = "✅ پرداخت شما تأیید شد و بسته‌ی اعتبار به حساب شما اضافه شد."
+    await safe_send(bot, inv.coach.user.telegram_id, note,
                     reply_markup=menu_for_role(Role.COACH, inv.coach.user.is_active))
-    await _finish_review(cb, f"✅ فاکتور #{inv.id} تأیید و اشتراک فعال شد.")
+    await _finish_review(cb, f"✅ فاکتور #{inv.id} تأیید و محصول فعال شد.")
 
 
 @router.callback_query(F.data.startswith("adm:pr:"))

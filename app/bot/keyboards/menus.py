@@ -8,7 +8,7 @@ from app.database.models import Role
 ADMIN_MENU = [
     "مدیریت مربیان", "ساخت کد فعال‌سازی", "کدهای فعال‌سازی", "درخواست‌های پرداخت",
     "مدیریت اشتراک‌ها", "مدیریت حرکات", "تنظیمات پرداخت", "آمار سیستم",
-    "گزارش عملیات", "تنظیمات ربات", "🎫 تیکت‌ها", "👥 کاربران", "💼 امور مالی",
+    "گزارش عملیات", "تنظیمات ربات", "🎫 تیکت‌ها", "👥 کاربران", "💼 امور مالی", "🎟 کدهای تخفیف",
 ]
 COACH_MENU = [
     "💼 کیف پول و معرفی", "ورزشکاران من", "ساخت برنامه مستقل (PDF / Excel)", "ساخت برنامه برای ورزشکار",
@@ -51,7 +51,7 @@ def back_keyboard() -> ReplyKeyboardMarkup:
 
 
 # نام‌های ثابت دکمه‌های منو (از همان فهرست‌ها گرفته می‌شود تا نویسه‌ها دقیقاً یکی باشند)
-(A_COACHES, A_NEWCODE, A_CODES, A_PAYMENTS, A_SUBS, A_LIBRARY, A_PAYSET, A_STATS, A_AUDIT, A_SETTINGS, A_TICKETS, A_USERS, A_FINANCE) = ADMIN_MENU
+(A_COACHES, A_NEWCODE, A_CODES, A_PAYMENTS, A_SUBS, A_LIBRARY, A_PAYSET, A_STATS, A_AUDIT, A_SETTINGS, A_TICKETS, A_USERS, A_FINANCE, A_DISCOUNTS) = ADMIN_MENU
 (C_WALLET, C_ATHLETES, C_BUILD_STANDALONE, C_BUILD_ATHLETE, C_PROGRAMS, C_LIBRARY, C_EXPORT, C_SUB, C_HELP, C_ACCOUNT, SUPPORT) = COACH_MENU
 (T_PROGRAM, T_DAYS, T_EXERCISES, T_COACH, T_HELP, _) = ATHLETE_MENU
 (V_BUY, V_INVOICES, _, V_CODE, V_REF, V_HELP) = VISITOR_MENU

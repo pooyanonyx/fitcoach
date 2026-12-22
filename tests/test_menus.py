@@ -9,7 +9,8 @@ def _texts(markup):
 
 
 def test_menus_match_spec_sizes_and_contents():
-    assert len(ADMIN_MENU) == 13 and len(COACH_MENU) == 11 and len(ATHLETE_MENU) == 6
+    assert len(ADMIN_MENU) == 14 and len(COACH_MENU) == 11 and len(ATHLETE_MENU) == 6
+    assert ADMIN_MENU[-1] == "🎟 کدهای تخفیف"
     assert _texts(menu_for_role(Role.COACH)) == COACH_MENU
     assert _texts(menu_for_role(Role.ADMIN)) == ADMIN_MENU
     assert _texts(menu_for_role(Role.ATHLETE)) == ATHLETE_MENU

@@ -17,6 +17,7 @@ from app.handlers import common, library, support
 from app.handlers.admin import users as admin_users
 from app.handlers.coach import finance as coach_finance, links, subscription
 from app.handlers.admin import finance as admin_finance
+from app.handlers.admin import discounts as admin_discounts
 from app.services.storage import LocalStorage
 from app.handlers.admin import dashboard as admin_dashboard, exercises as admin_exercises
 from app.handlers.athlete import dashboard as athlete_dashboard
@@ -55,6 +56,7 @@ def create_dispatcher(
     dp.include_router(subscription.build_router())
     dp.include_router(admin_dashboard.build_router())
     dp.include_router(admin_finance.build_router())
+    dp.include_router(admin_discounts.build_router())
     dp.include_router(admin_exercises.build_router())
     dp.include_router(coach_dashboard.build_router())
     dp.include_router(athlete_dashboard.build_router())

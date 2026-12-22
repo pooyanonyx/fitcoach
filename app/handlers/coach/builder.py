@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import math
+import secrets
 
 from aiogram import Bot, F, Router
 from aiogram.filters import StateFilter
@@ -70,6 +71,70 @@ async def _editable(target, session, auth, program_id) -> tuple[object, Program]
 def _building(p: Program) -> bool:
     """هنوز مرحله‌ی ساخت (قبل از «تأیید و ذخیره»)."""
     return ps.is_building(p)
+
+
+async def _ask_edit_confirm(target, p: Program) -> None:
+    """تأیید صریح پیش از ویرایش برنامه‌ی ذخیره‌شده؛ ۱ اعتبار پس از اولین تغییر موفق مصرف می‌شود."""
+    await show(target,
+               f"✏️ <b>ویرایش برنامه «{esc(p.title)}»</b>\n\n"
+               "برای این ویرایش <b>۱ اعتبار</b> مصرف می‌شود.\n"
+               "اگر تغییر ندهید، لغو کنید یا ذخیره ناموفق باشد، اعتباری کم نمی‌شود.\n"
+               "پس از تأیید، اولین تغییر موفق یک بار ۱ اعتبار مصرف می‌کند.",
+               kb([[btn("✅ بله، ویرایش (۱ اعتبار)", f"bld:edy:{p.id}")],
+                   [btn("⬅️ انصراف", f"prg:v:{p.id}:0")]]))
+
+
+async def _editable_mut(target, session, auth, program_id):
+    """مثل _editable، اما برای تغییر برنامه‌ی ذخیره‌شده نشست ویرایش تأییدشده لازم است."""
+    r = await _editable(target, session, auth, program_id)
+    if not r:
+        return None
+    _, p = r
+    if not _building(p) and not p.edit_token:
+        await _ask_edit_confirm(target, p)
+        return None
+    return r
+
+
+async def _save_edit(session, p: Program, target=None) -> bool:
+    """پس از تغییر موفق: مصرف اتمی و idempotent یک اعتبار برای این نشست ویرایش."""
+    if _building(p):
+        return True
+    try:
+        await ps.charge_edit(session, p, p.edit_token or None)
+    except ps.ProgramError as exc:
+        await session.rollback()
+        if isinstance(target, CallbackQuery):
+            await target.answer(str(exc), show_alert=True)
+        elif target is not None:
+            await target.answer(f"⚠️ {esc(str(exc))}")
+        return False
+    return True
+
+
+@router.callback_query(F.data.startswith("bld:ed:"))
+async def edit_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    if _building(r[1]):
+        await _program_screen(cb, session, r[1])
+        return
+    await _ask_edit_confirm(cb, r[1])
+
+
+@router.callback_query(F.data.startswith("bld:edy:"))
+async def edit_confirm(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    p = r[1]
+    if not _building(p):
+        p.edit_token = secrets.token_hex(8)
+        await session.flush()
+    await _program_screen(cb, session, p, 0,
+                          notice="✏️ حالت ویرایش فعال شد. اولین تغییر موفق ۱ اعتبار مصرف می‌کند؛ "
+                                 "اگر تغییری ذخیره نشود، اعتباری کم نمی‌شود.")
 
 
 def _sfx(sid: int) -> str:
@@ -180,8 +245,18 @@ async def _picker(target, session, p: Program, g: int, page: int, *, q: str | No
     if eq:
         label += f" · 🧰 {es.EQUIPMENT_FA[eq]}"
     sel, n, pid, x = ps.selected_ids(p, sid or None), len(ps.session_items(p, sid or None)), p.id, _sfx(sid)
-    buttons = [[btn(f"{'✅' if e.id in sel else '▫️'} {e.name}  {es.media_badges(e)}".rstrip(),
-                    f"pk:t:{pid}:{e.id}:{g}:{page}{x}")] for e in rows]
+    buttons = []
+    for e in rows:
+        row = [btn(f"{'✅' if e.id in sel else '▫️'} {e.name}  {es.media_badges(e)}".rstrip(),
+                   f"pk:t:{pid}:{e.id}:{g}:{page}{x}")]
+        if e.has_media:
+            row.append(btn("👁", f"pk:pv:{pid}:{e.id}:{g}:{page}{x}"))
+        buttons.append(row)
+    # دسته‌بندی‌ها همیشه در دسترس‌اند تا مربی بدون جستجو دسته را عوض کند
+    chip = []
+    for i, name in enumerate(G):
+        chip.append(btn(("• " if (0 <= g < len(G) and G[g] == name) else "") + name, f"pk:v:{pid}:{i}:0{x}"))
+    buttons += [chip[i:i + 3] for i in range(0, len(chip), 3)]
     nav = []
     if page > 0:
         nav.append(btn("◀️ قبلی", f"pk:v:{pid}:{g}:{page - 1}{x}"))
@@ -217,9 +292,24 @@ async def picker_view(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
         await _picker(cb, session, r[1], g, arg(cb, 4), q=q, eq=data.get("eq"), sid=arg(cb, 5))
 
 
+@router.callback_query(F.data.startswith("pk:pv:"))
+async def picker_preview(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, bot: Bot,
+                         files: LocalStorage):
+    """پیش‌نمایش رسانه‌ی واقعی حرکت بدون افزودن/تغییر برنامه."""
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    ex = await es.get_central(session, arg(cb, 3))
+    if ex is None:
+        await cb.answer("این حرکت دیگر در کتابخانه نیست.", show_alert=True)
+        return
+    await cb.answer("در حال ارسال پیش‌نمایش…")
+    await send_exercise_media(bot, files, cb.message.chat.id, ex)
+
+
 @router.callback_query(F.data.startswith("pk:t:"))
 async def picker_toggle(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if not r:
         return
     _, p = r
@@ -235,6 +325,8 @@ async def picker_toggle(cb: CallbackQuery, session: AsyncSession, auth: AuthCont
         added = await ps.toggle_exercise(session, p, ex, sid or None)
     except ps.ProgramError as exc:
         await cb.answer(str(exc), show_alert=True)
+        return
+    if not await _save_edit(session, p, cb):
         return
     g, data = arg(cb, 4), await state.get_data()
     q = data.get("q") if g == GROUP_SEARCH else None
@@ -420,8 +512,8 @@ async def _session_screen(target, p: Program, sid: int, page: int = 0, notice: s
     await show(target, (f"{notice}\n\n" if notice else "") + text, kb([r for r in rows if r]), toast)
 
 
-async def _session_of_cb(cb: CallbackQuery, session, auth) -> tuple[Program, int] | None:
-    r = await _editable(cb, session, auth, arg(cb, 2))
+async def _session_of_cb(cb: CallbackQuery, session, auth, *, mutate: bool = False) -> tuple[Program, int] | None:
+    r = await (_editable_mut if mutate else _editable)(cb, session, auth, arg(cb, 2))
     if not r:
         return None
     sid = arg(cb, 3)
@@ -460,7 +552,7 @@ async def session_open(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
 @router.callback_query(F.data.startswith("bld:sa:"))
 async def session_add(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
     await state.clear()
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if not r:
         return
     try:
@@ -468,12 +560,14 @@ async def session_add(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
     except ps.ProgramError as exc:
         await cb.answer(str(exc), show_alert=True)
         return
+    if not await _save_edit(session, r[1], cb):
+        return
     await _session_screen(cb, r[1], day.id, toast="جلسه اضافه شد")
 
 
 @router.callback_query(F.data.startswith(("bld:st:", "bld:sn:")))
 async def session_text_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    found = await _session_of_cb(cb, session, auth)
+    found = await _session_of_cb(cb, session, auth, mutate=True)
     if not found:
         return
     p, sid = found
@@ -489,10 +583,12 @@ async def session_text_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthC
 @router.callback_query(F.data.startswith("bld:sx:"))
 async def session_text_clear(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
     await state.clear()
-    found = await _session_of_cb(cb, session, auth)
+    found = await _session_of_cb(cb, session, auth, mutate=True)
     if found:
         p, sid = found
         await ps.set_session(session, p, sid, **({"title": ""} if arg(cb, 4) == 1 else {"notes": None}))
+        if not await _save_edit(session, p, cb):
+            return
         await _session_screen(cb, p, sid)
 
 
@@ -515,12 +611,14 @@ async def session_text_save(message: Message, session: AsyncSession, auth: AuthC
     except ps.ProgramError as exc:
         await message.answer(str(exc))
         return
+    if not await _save_edit(session, p, message):
+        return
     await _session_screen(message, p, sid, notice="✅ ذخیره شد.")
 
 
 @router.callback_query(F.data.startswith("bld:sd:"))
 async def session_delete_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    found = await _session_of_cb(cb, session, auth)
+    found = await _session_of_cb(cb, session, auth, mutate=True)
     if found:
         p, sid = found
         n = len(ps.session_items(p, sid))
@@ -530,13 +628,15 @@ async def session_delete_ask(cb: CallbackQuery, session: AsyncSession, auth: Aut
 
 @router.callback_query(F.data.startswith("bld:sdy:"))
 async def session_delete(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    found = await _session_of_cb(cb, session, auth)
+    found = await _session_of_cb(cb, session, auth, mutate=True)
     if not found:
         return
     try:
         await ps.remove_session(session, *found)
     except ps.ProgramError as exc:
         await cb.answer(str(exc), show_alert=True)
+        return
+    if not await _save_edit(session, found[0], cb):
         return
     await _program_screen(cb, session, found[0], notice="🗑 جلسه حذف شد.")
 
@@ -598,7 +698,7 @@ async def item_open(cb: CallbackQuery, session: AsyncSession, auth: AuthContext,
 
 @router.callback_query(F.data.startswith("bld:ip:"))
 async def item_preset(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if not r:
         return
     k = arg(cb, 4, -1)
@@ -613,12 +713,14 @@ async def item_preset(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
     except ps.ProgramError as exc:
         await cb.answer(str(exc), show_alert=True)
         return
+    if not await _save_edit(session, p, cb):
+        return
     await _item_screen(cb, session, p, it.id)
 
 
 @router.callback_query(F.data.startswith("bld:ir:"))
 async def item_rest(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if not r:
         return
     sec, p = arg(cb, 4), r[1]
@@ -628,24 +730,28 @@ async def item_rest(cb: CallbackQuery, session: AsyncSession, auth: AuthContext)
     except ps.ProgramError as exc:
         await cb.answer(str(exc), show_alert=True)
         return
+    if not await _save_edit(session, p, cb):
+        return
     await _item_screen(cb, session, p, it.id)
 
 
 @router.callback_query(F.data.startswith("bld:ic:"))
 async def item_clear(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if r:
         try:
             await ps.update_item(session, r[1], arg(cb, 3), sets=None, reps=None, rest_seconds=None, notes=None)
         except ps.ProgramError as exc:
             await cb.answer(str(exc), show_alert=True)
             return
+        if not await _save_edit(session, r[1], cb):
+            return
         await _item_screen(cb, session, r[1], arg(cb, 3), toast="جزئیات پاک شد")
 
 
 @router.callback_query(F.data.startswith("bld:in:"))
 async def item_notes_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if r:
         await state.set_state(CoachStates.item_notes)
         await state.update_data(program_id=r[1].id, item_id=arg(cb, 3))
@@ -672,12 +778,14 @@ async def item_notes_save(message: Message, session: AsyncSession, auth: AuthCon
         await state.clear()
         return
     await state.clear()
+    if not await _save_edit(session, r[1], message):
+        return
     await _item_screen(message, session, r[1], data["item_id"])
 
 
 @router.callback_query(F.data.startswith("bld:mv:"))
 async def item_move(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if not r:
         return
     try:
@@ -688,12 +796,14 @@ async def item_move(cb: CallbackQuery, session: AsyncSession, auth: AuthContext)
     if not moved:
         await cb.answer("بیشتر از این جابه‌جا نمی‌شود.")
         return
+    if not await _save_edit(session, r[1], cb):
+        return
     await _item_screen(cb, session, r[1], arg(cb, 3), toast="جابه‌جا شد")
 
 
 @router.callback_query(F.data.startswith("bld:rx:"))
 async def item_remove(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if not r:
         return
     p, item_id = r[1], arg(cb, 3)
@@ -703,6 +813,8 @@ async def item_remove(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
         await ps.remove_item(session, p, item_id)
     except ps.ProgramError as exc:
         await cb.answer(str(exc), show_alert=True)
+        return
+    if not await _save_edit(session, p, cb):
         return
     if sid:
         await _session_screen(cb, p, sid, page, notice="🗑 حرکت حذف شد.")
@@ -730,7 +842,7 @@ async def item_media(cb: CallbackQuery, session: AsyncSession, auth: AuthContext
 # ======================= اطلاعات ورزشکار / کپی برنامه =======================
 @router.callback_query(F.data.startswith("bld:ai:"))
 async def athlete_info_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if not r:
         return
     p = r[1]
@@ -742,15 +854,17 @@ async def athlete_info_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthC
         rows.insert(0, [btn("🧹 پاک‌کردن وزن/قد/توضیح", f"bld:aix:{p.id}")])
     await show(cb, f"<b>👤 اطلاعات ورزشکار</b>\n{cur}\n\nنام ورزشکار را در <b>خط اول</b>، وزن را خط دوم، "
                    "قد را خط سوم و توضیح دلخواه را در خط‌های بعدی بنویسید.\n"
-                   "<i>وزن، قد و توضیح اختیاری‌اند. عوض‌کردن ورزشکار برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد؛ "
-                   "ویرایش نام‌های همان ورزشکار رایگان است.</i>", kb(rows))
+                   "<i>وزن، قد و توضیح اختیاری‌اند. هر ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد.</i>",
+               kb(rows))
 
 
 @router.callback_query(F.data.startswith("bld:aix:"))
 async def athlete_info_clear(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if r:
         await ps.set_athlete_info(session, r[1], weight="", height="", notes="")
+        if not await _save_edit(session, r[1], cb):
+            return
         await _program_screen(cb, session, r[1], notice="مشخصات اضافه پاک شد.")
 
 
@@ -770,12 +884,16 @@ async def athlete_info_save(message: Message, session: AsyncSession, auth: AuthC
         await message.answer("نام ورزشکار را در خط اول بنویسید (حداقل ۲ نویسه).")
         return
     try:
-        charged = await ps.update_athlete_info(session, p, name=name, weight=weight, height=height, notes=notes)
+        await ps.update_athlete_info(session, p, name=name, weight=weight, height=height, notes=notes,
+                                     charge=False)
     except ps.ProgramError as exc:
         await message.answer(f"⚠️ {esc(str(exc))}")
         return
     await state.clear()
-    note = "✅ اطلاعات ورزشکار ذخیره شد." + (" (۱ اعتبار برای واگذاری مصرف شد)" if charged else "")
+    saved = await _save_edit(session, p, message)
+    if not saved:
+        return
+    note = "✅ اطلاعات ورزشکار ذخیره شد." + (" (۱ اعتبار مصرف شد)" if not _building(p) else "")
     await _program_screen(message, session, p, 0, notice=note)
 
 
@@ -842,7 +960,7 @@ async def _ask_title(target, state: FSMContext, p: Program):
 
 @router.callback_query(F.data.startswith("bld:tt:"))
 async def edit_meta(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if r:
         await _ask_title(cb, state, r[1])
 
@@ -859,12 +977,15 @@ async def title_save(message: Message, session: AsyncSession, auth: AuthContext,
     except ps.ProgramError as exc:
         await message.answer(f"{exc} دوباره بفرستید.")
         return
+    if not await _save_edit(session, r[1], message):
+        await state.clear()
+        return
     await _after_title(message, session, state, r[1])
 
 
 @router.callback_query(F.data.startswith("bld:kt:"))
 async def title_keep(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if r:
         await _after_title(cb, session, state, r[1])
 
@@ -916,16 +1037,22 @@ async def notes_save(message: Message, session: AsyncSession, auth: AuthContext,
         await message.answer(f"متن بلند است؛ حداکثر {ps.NOTES_MAX} نویسه.")
         return
     await ps.set_notes(session, r[1], message.text)
+    if not await _save_edit(session, r[1], message):
+        await state.clear()
+        return
     await _finish_edit(message, session, r[1], state)
 
 
 @router.callback_query(F.data.startswith(("bld:sk:", "bld:sc:")))
 async def notes_skip(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    r = await _editable(cb, session, auth, arg(cb, 2))
+    r = await _editable_mut(cb, session, auth, arg(cb, 2))
     if not r:
         return
     if cb.data.startswith("bld:sc:"):
         await ps.set_notes(session, r[1], None)
+        if not await _save_edit(session, r[1], cb):
+            await state.clear()
+            return
     await _finish_edit(cb, session, r[1], state)
 
 
@@ -990,7 +1117,13 @@ async def archive(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
 MODES = {0: "همه", 1: "📄 مستقل", 2: "👤 ورزشکاران"}
 
 
+def _table_cell(text: str, width: int) -> str:
+    text = " ".join(str(text or "-").split())
+    return text if len(text) <= width else text[:max(1, width - 1)] + "…"
+
+
 async def _render_programs(target, session, coach_id, athlete_id, mode, page):
+    """جدول برنامه‌ها: ورزشکار | برنامه | تاریخ | جلسات | وضعیت + دکمه‌های عملیات هر ردیف."""
     standalone = {0: None, 1: True, 2: False}.get(mode)
     rows, total = await ps.list_for_coach(session, coach_id, athlete_id=athlete_id or None, standalone=standalone,
                                           offset=page * PER_PAGE, limit=PER_PAGE)
@@ -999,10 +1132,26 @@ async def _render_programs(target, session, coach_id, athlete_id, mode, page):
         await show(target, "برنامه‌ای در این بخش نیست.\nبرای شروع از منو «" + M.C_BUILD_STANDALONE + "» را بزنید.",
                    kb(chips) if chips else None)
         return
-    buttons = [[btn(f"{STATUS_LABEL[p.status][:1]}{'📄' if p.athlete_id is None else '👤'} {p.title} — {fmt_date(p.created_at)}",
-                    f"prg:v:{p.id}:0")] for p in rows]
+    head = f"{'ورزشکار':<12} {'برنامه':<16} {'تاریخ':<10} {'جلسه':<4} وضعیت"
+    lines = [head, "─" * 52]
+    for p in rows:
+        athlete = await ps.athlete_of_program(session, p) if p.athlete_id is not None else None
+        who = ps.athlete_display(p, athlete) or "بدون ورزشکار"
+        status = STATUS_LABEL.get(p.status, str(p.status))[:2]
+        lines.append(f"{_table_cell(who, 12):<12} {_table_cell(p.title, 16):<16} "
+                     f"{_table_cell(fmt_date(p.updated_at or p.created_at), 10):<10} "
+                     f"{len(p.days) or 1:>4}  {status}")
+    buttons = []
+    for p in rows:
+        buttons.append([btn(f"👁 {p.title}", f"prg:v:{p.id}:0"), btn("✏️", f"bld:ed:{p.id}"),
+                        btn("📄", f"bld:cp:{p.id}"), btn("🔗", f"lnk:menu:{p.id}"),
+                        btn("🗑", f"lnk:del:{p.id}")])
     buttons.append(pager(f"prg:l:{athlete_id}" if athlete_id else f"prg:m:{mode}", page, total))
-    await show(target, f"<b>برنامه‌ها</b> ({total})", kb(chips + [b for b in buttons if b]))
+    text = (f"<b>برنامه‌ها</b> ({total})\n"
+            f"<pre>{esc(chr(10).join(lines))}</pre>\n"
+            "👁 مشاهده · ✏️ ویرایش · 📄 کپی · 🔗 لینک · 🗑 حذف\n"
+            "<i>خروجی PDF/Excel/TXT/HTML از صفحه‌ی مشاهده‌ی هر برنامه در دسترس است.</i>")
+    await show(target, text, kb(chips + [b for b in buttons if b]))
 
 
 @router.message(F.text.in_({M.C_PROGRAMS, M.C_EXPORT}))
@@ -1034,7 +1183,9 @@ async def program_view(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
     page = min(max(page, 0), max(0, math.ceil(n / ITEMS_PER_PAGE) - 1))
     rows = [pager(f"prg:v:{p.id}", page, n, ITEMS_PER_PAGE)] + exports.export_rows("exp", p.id, p.athlete_id is not None)
     if p.status != ProgramStatus.ARCHIVED:
-        rows.append([btn("✏️ ویرایش", f"bld:o:{p.id}:0")])
+        rows.append([btn("✏️ ویرایش", f"bld:ed:{p.id}"), btn("📄 کپی", f"bld:cp:{p.id}"),
+                     btn("🔗 لینک", f"lnk:menu:{p.id}")])
+        rows.append([btn("🗑 حذف برنامه", f"lnk:del:{p.id}")])
     await show(cb, program_text(p, page=page, per=ITEMS_PER_PAGE), kb([r for r in rows if r]))
 
 

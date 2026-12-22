@@ -45,12 +45,15 @@ async def database_is_migrated(engine: AsyncEngine) -> bool:
             return (db.has_table("users") and db.has_table("exercises") and db.has_table("ticket_messages")
                     and db.has_table("credit_entries") and db.has_table("wallets")
                     and db.has_table("wallet_transactions") and db.has_table("referrals")
-                    and db.has_table("products") and any(
+                    and db.has_table("products") and db.has_table("discount_codes")
+                    and db.has_table("discount_redemptions") and any(
                         c["name"] == "public_token" for c in db.get_columns("exercises")) and any(
                         c["name"] == "notes" for c in db.get_columns("program_days")) and any(
                         c["name"] == "temp" for c in db.get_columns("programs")) and any(
                         c["name"] == "athlete_name" for c in db.get_columns("programs")) and any(
                         c["name"] == "wallet_used" for c in db.get_columns("invoices")) and any(
-                        c["name"] == "referral_code" for c in db.get_columns("coaches")))
+                        c["name"] == "referral_code" for c in db.get_columns("coaches")) and any(
+                        c["name"] == "discount_code_id" for c in db.get_columns("invoices")) and any(
+                        c["name"] == "referred_reward" for c in db.get_columns("referrals")))
 
         return await conn.run_sync(ready)

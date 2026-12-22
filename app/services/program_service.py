@@ -80,31 +80,37 @@ async def set_athlete_info(session: AsyncSession, p: Program, *, name: str | Non
     await session.flush()
 
 
-async def update_athlete_info(session: AsyncSession, p: Program, *, name: str, weight: str | None = None,
-                              height: str | None = None, notes: str | None = None) -> bool:
-    """ثبت/ویرایش اطلاعات ورزشکار. تغییر ورزشکارِ برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد؛ ویرایش همان ورزشکار رایگان است.
+async def charge_edit(session: AsyncSession, p: Program, token: str | None = None) -> bool:
+    """مصرف ۱ اعتبار برای یک ویرایش موفق برنامه‌ی ذخیره‌شده؛ با ref یکتا idempotent است.
 
-    خروجی: True اگر به‌خاطر واگذاری به ورزشکار دیگر ۱ اعتبار مصرف شد.
+    اگر موجودی کافی نباشد ProgramError می‌دهد. برای برنامه‌ی در حال ساخت (تأییدنشده) چیزی مصرف نمی‌شود.
+    """
+    if p.confirmed_at is None:
+        return False
+    ref = "edit:" + (p.id and str(p.id)) + ":" + (token or f"{utcnow().timestamp():.6f}")
+    if not await credit_service.consume(session, p.coach_id, ref[:60]):
+        raise ProgramError("برای ویرایش این برنامه ۱ اعتبار لازم است. " + credit_service.RULES)
+    return True
+
+
+async def update_athlete_info(session: AsyncSession, p: Program, *, name: str, weight: str | None = None,
+                              height: str | None = None, notes: str | None = None,
+                              charge: bool = True, edit_token: str | None = None) -> bool:
+    """ثبت/ویرایش اطلاعات ورزشکار. هر ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد.
+
+    خروجی: True اگر ۱ اعتبار مصرف شد.
     """
     clean_name = " ".join(str(name or "").split())[:120]
     athlete = await athlete_of_program(session, p)
     current = athlete_display(p, athlete)
-    old_identity = athlete_identity(p)
-    if p.athlete_id is not None and clean_name != current:
-        new_identity = ("name:" + clean_name.lower()) if clean_name else ""
-    else:
-        new_identity = athlete_identity(p, new_name=clean_name)
     if p.confirmed_at is not None and len(clean_name) < 2:
         raise ProgramError("نام ورزشکار را وارد کنید.")
-    charged = False
-    if p.confirmed_at is not None and old_identity and new_identity and new_identity != old_identity:
-        if not await credit_service.consume(session, p.coach_id, f"assign:{p.id}:{utcnow().timestamp():.6f}"):
-            raise ProgramError("برای واگذاری این برنامه به ورزشکار دیگر ۱ اعتبار لازم است. "
-                               + credit_service.RULES)
-        charged = True
     if p.athlete_id is not None and clean_name != current:
         p.athlete_id = None
     await set_athlete_info(session, p, name=clean_name, weight=weight, height=height, notes=notes)
+    charged = False
+    if charge:
+        charged = await charge_edit(session, p, edit_token)
     if p.confirmed_at is not None:
         from app.services import plan_links
         plan_links.touch(p)
@@ -350,11 +356,14 @@ async def update_item(session: AsyncSession, p: Program, item_id: int, **fields)
 
 
 # ---------------- مشخصات و چرخه‌ی عمر ----------------
-async def set_title(session: AsyncSession, p: Program, title: str) -> None:
+async def set_title(session: AsyncSession, p: Program, title: str, *, charge: bool = False,
+                    edit_token: str | None = None) -> None:
     title = " ".join((title or "").split())[:120]
     if len(title) < 2:
         raise ProgramError("نام برنامه خیلی کوتاه است.")
     p.title = title
+    if charge:
+        await charge_edit(session, p, edit_token)
     await session.flush()
 
 

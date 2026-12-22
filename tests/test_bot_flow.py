@@ -121,20 +121,19 @@ async def test_stranger_referral_deeplink_and_menu_flow(dp_and_bot, fake, sessio
         await s.commit()
     await send(dp, bot, STRANGER_TG_ID, f"/start ref_{code}")
     texts = [m.text for m in fake.sent]
-    assert any("کد معرف ثبت شد" in t for t in texts)
+    # لینک معرف فقط راهنماست؛ هیچ رکورد/پاداشی از ورود یا ثبت کد ساخته نمی‌شود
+    assert any("هنگام خرید" in t and "تأیید پرداخت" in t for t in texts)
     assert texts[-1] == NOT_ACTIVATED
     async with session_factory() as s:
-        rows = (await s.execute(select(Referral))).scalars().all()
-        assert len(rows) == 1 and rows[0].code == code and rows[0].status == "PENDING"
+        assert (await s.execute(select(Referral))).scalars().all() == []
 
-    # دکمه‌ی «🎁 کد معرف» در منوی کاربر فعال‌نشده و ثبت کد دیگر
+    # دکمه‌ی «🎁 کد معرف» فقط راهنمای واردکردن کد در تسویه‌ی خرید است
     from app.bot.keyboards.menus import V_REF
     await send(dp, bot, 6006, V_REF, update_id=2)
-    assert "کد معرف" in fake.sent[-1].text
+    assert "هنگام خرید" in fake.sent[-1].text
     await send(dp, bot, 6006, code, update_id=3)
-    assert "کد معرف ثبت شد" in fake.sent[-1].text
     async with session_factory() as s:
-        assert len((await s.execute(select(Referral))).scalars().all()) == 2
+        assert (await s.execute(select(Referral))).scalars().all() == []
 
 
 async def test_coach_wallet_menu_and_admin_finance_menu(dp_and_bot, fake, session_factory):
@@ -164,7 +163,10 @@ async def test_every_menu_button_responds_without_error(dp_and_bot, fake, sessio
     dp, bot = dp_and_bot
     if role != Role.ADMIN:
         await seed(session_factory, tg_id, role)
+    from app.bot.middlewares.throttle import ThrottleMiddleware
+    throttle = next(m for m in dp.message.outer_middleware if isinstance(m, ThrottleMiddleware))
     for i, text in enumerate(MENUS[role], 1):
+        throttle.hits[tg_id].clear()
         before = len(fake.sent)
         await send(dp, bot, tg_id, text, update_id=i)
         assert len(fake.sent) > before, text

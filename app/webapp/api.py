@@ -13,13 +13,14 @@ from aiohttp import web
 from sqlalchemy import select
 
 from app.database.models import (
-    Athlete, Coach, Exercise, Invoice, InvoiceStatus, Plan, Product, Referral, Role, User, WalletTransaction,
+    Athlete, Coach, DiscountCode, Exercise, Invoice, InvoiceStatus, Plan, Product, Referral, Role, User,
+    WalletTransaction,
 )
 from app.handlers.coach.subscription import _notify_admins
 from app.security.audit import record_audit
 from app.security.authorization import AuthContext
 from app.services import (
-    cleanup_service, credit_service, exercise_service as es, export_service as ex_svc,
+    cleanup_service, credit_service, discount_service as disc, exercise_service as es, export_service as ex_svc,
     gif, html_export, payment_service as pay, plan_links, program_service as ps,
     referral_service as refs, settings_service as cfg, subscription_service as subs,
     user_service, wallet_service as wallet,
@@ -37,7 +38,7 @@ HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Refer
         "Content-Security-Policy": CSP}
 MEDIA_TYPES = {"gif": "image/gif", "mp4": "video/mp4", "jpg": "image/jpeg", "png": "image/png"}
 ALLOWED_ERRORS = (ps.ProgramError, pay.PaymentError, wallet.WalletError, refs.ReferralError,
-                  es.ExerciseError, ValueError, KeyError, TypeError)
+                  disc.DiscountError, es.ExerciseError, ValueError, KeyError, TypeError)
 
 
 def fail(status: int, text: str):
@@ -91,7 +92,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                     except ALLOWED_ERRORS as exc:
                         await s.rollback()
                         known = isinstance(exc, (ps.ProgramError, pay.PaymentError, wallet.WalletError,
-                                                 refs.ReferralError, es.ExerciseError))
+                                                 refs.ReferralError, disc.DiscountError, es.ExerciseError))
                         return fail(400, str(exc) if known else "ورودی نامعتبر است.")
                 return web.json_response(out, headers=HEAD)
             except web.HTTPException:
@@ -127,6 +128,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         return {"id": i.id, "plan": label, "planKey": i.plan.value, "product_id": i.product_id,
                 "amount": i.amount, "original": i.original_amount if i.original_amount is not None else i.amount,
                 "wallet_used": i.wallet_used or 0, "credits": i.credits or 0,
+                "discount_amount": i.discount_amount or 0, "discount_code_id": i.discount_code_id,
+                "referral_code": i.referral_code,
                 "status": pay.STATUS_LABEL[i.status], "statusKey": i.status.value,
                 "open": i.status == InvoiceStatus.PENDING and not pay.is_expired(i),
                 "reject_reason": i.reject_reason, "created": fmt_date(i.created_at, True),
@@ -141,14 +144,15 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 "weight": p.athlete_weight, "height": p.athlete_height,
                 "items": len(p.items), "sessions": max(len(p.days), 1),
                 "status": p.status.value, "confirmed": p.confirmed_at is not None,
-                "created": fmt_date(p.created_at),
+                "created": fmt_date(p.created_at), "updated": fmt_date(p.updated_at),
                 "until": fmt_date(plan_links.expires_at(p)) if plan_links.alive(p) else None,
                 "retention": fmt_date(retention) if retention else None}
 
     def ex_summary(e: Exercise, *, admin: bool = False):
         data = {"id": e.id, "name": e.name, "group": e.muscle_group,
                 "media": [k for k in es.KINDS if es.has_kind(e, k)],
-                "equipment": es.equipment_text(e) or None}
+                "equipment": es.equipment_text(e) or None,
+                "video_url": e.video_url if e.video_url else None}
         if admin:
             data |= {"video_url": e.video_url, "instructions": e.instructions,
                      "sizes": {"gif": e.gif_size, "image": e.image_size, "mp4": e.video_size},
@@ -322,16 +326,19 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             await need_sub(s, coach)
             if p.status.value == "ARCHIVED":
                 raise ps.ProgramError("برنامه‌ی بایگانی‌شده قابل ویرایش نیست.")
+            was_confirmed = p.confirmed_at is not None
+            # ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد؛ edit_id از کلاینت برای جلوگیری از شارژ دوباره است
+            edit_id = str(body.get("edit_id") or "").strip()[:40] or None
             has_athlete_fields = any(k in body for k in ("athlete", "athlete_name", "athlete_weight",
                                                          "athlete_height", "athlete_notes"))
             if "athlete" in body or "athlete_name" in body:
                 n, w, h, no = _athlete_from_body(body)
-                await ps.update_athlete_info(s, p, name=n, weight=w, height=h, notes=no)
+                await ps.update_athlete_info(s, p, name=n, weight=w, height=h, notes=no, charge=False)
             elif has_athlete_fields:
                 old_athlete = await ps.athlete_of_program(s, p)
                 _, w, h, no = _athlete_from_body(body)
                 await ps.update_athlete_info(s, p, name=ps.athlete_display(p, old_athlete),
-                                             weight=w, height=h, notes=no)
+                                             weight=w, height=h, notes=no, charge=False)
             if "title" in body:
                 await ps.set_title(s, p, str(body["title"]))
             if "notes" in body:
@@ -341,9 +348,12 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             if p.confirmed_at is None:
                 if p.athlete_id is None and len((p.athlete_name or "").strip()) < 2:
                     raise ps.ProgramError("نام ورزشکار را وارد کنید.")
-                await ps.complete(s, p)
-            elif not p.items:
-                raise ps.ProgramError("برنامه باید حداقل یک حرکت داشته باشد.")
+                await ps.complete(s, p)   # ساخت/کپی تازه: ۱ اعتبار هنگام تأیید
+            else:
+                if not p.items:
+                    raise ps.ProgramError("برنامه باید حداقل یک حرکت داشته باشد.")
+                if was_confirmed:
+                    await ps.charge_edit(s, p, edit_id)
             if p.confirmed_at is not None:
                 plan_links.touch(p)
             await s.commit()
@@ -386,7 +396,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         offset = max(int(request.query.get("offset", 0) or 0), 0)
         limit = min(max(int(request.query.get("limit", 30) or 30), 1), 60)
         rows, total = await es.search(s, group=group, query=q or None, equipment=eq, offset=offset, limit=limit)
-        return {"items": [ex_summary(e) for e in rows], "total": total}
+        return {"items": [ex_summary(e) for e in rows], "total": total,
+                "groups": es.MUSCLE_GROUPS, "kinds": list(es.KINDS)}
 
     async def exercise_detail(request, s, who, tg_id):
         e = await es.get_central(s, int(request.match_info["id"]))
@@ -422,20 +433,46 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         await pay.ensure_default_products(s, settings)
         products = await pay.list_products(s, kind="credits", active_only=True)
         coach = who if isinstance(who, Coach) else None
+        user = coach.user if coach is not None else (who if isinstance(who, User) else None)
+        ref_status = None
+        if user is not None:
+            existing_ref = await refs.get_for_user(s, user.id)
+            if existing_ref is not None and existing_ref.status == "REWARDED":
+                ref_status = "REWARDED"
         return {
             "monthly": await cfg.get_value(s, settings, "price_monthly"),
             "yearly": await cfg.get_value(s, settings, "price_yearly"),
             "card": format_card(await cfg.get_value(s, settings, "card_number") or ""),
             "card_owner": await cfg.get_value(s, settings, "card_owner") or "",
             "credits": credit_service.PER_SUBSCRIPTION,
-            "packages": [{"id": p.id, "title": p.title, "credits": p.credits, "price": p.price} for p in products],
+            "packages": [{"id": p.id, "code": p.code, "title": p.title, "credits": p.credits,
+                          "price": p.price} for p in products],
             "wallet": await wallet.balance(s, coach.id) if coach else 0,
+            "referral_used": ref_status == "REWARDED",
+            "buyer_referral_reward": refs.BUYER_REWARD,
             "rules": credit_service.RULES, "retention": cleanup_service.NOTICE,
             "referralRules": refs.RULES, "walletRules": (
                 "موجودی کیف پول هنگام خرید فاکتور به‌صورت خودکار (کامل یا بخشی) کسر می‌شود. "
-                "اگر فاکتور لغو، رد یا منقضی شود، سهم کیف پول برمی‌گردد. "
-                "برگشت وجه یک خرید تأییدشده هم مزایا و پاداش معرفی را به‌صورت سازگار پس می‌گیرد."),
+                "کد تخفیف، کیف پول و کد معرف با هم قابل استفاده‌اند. "
+                "اگر فاکتور لغو، رد یا منقضی شود، سهم کیف پول برمی‌گردد و کد تخفیف مصرف نمی‌شود. "
+                "برگشت وجه یک خرید تأییدشده هم مزایا، کد تخفیف و پاداش معرفی را به‌صورت سازگار پس می‌گیرد."),
         }
+
+    async def checkout_quote(request, s, who, _):
+        user = who if isinstance(who, User) else who.user
+        body = await request.json()
+        coach = await pay.coach_for_purchase(s, user.id)
+        plan = Plan(body["plan"]) if body.get("plan") else None
+        q = await pay.quote(s, settings, coach.id, plan,
+                            product_id=int(body["product_id"]) if body.get("product_id") else None,
+                            use_wallet=bool(body.get("use_wallet", True)),
+                            discount_code=str(body.get("discount_code") or "") or None,
+                            referral_code=str(body.get("referral_code") or "") or None)
+        return {"price": q["price"], "credits": q["credits"], "discount_amount": q["discount_amount"],
+                "discount_code": q["discount_code"], "wallet_balance": q["wallet_balance"],
+                "wallet_used": q["wallet_used"], "payable": q["payable"],
+                "referral": q["referral"], "referral_reward": q["referral_reward"],
+                "product_kind": q["product_kind"]}
 
     async def my_invoices(request, s, who, _):
         user = who if isinstance(who, User) else who.user
@@ -452,7 +489,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         plan = Plan(body["plan"]) if body.get("plan") else None
         inv = await pay.create_invoice(s, settings, coach.id, plan,
                                        product_id=int(body["product_id"]) if body.get("product_id") else None,
-                                       use_wallet=bool(body.get("use_wallet", True)))
+                                       use_wallet=bool(body.get("use_wallet", True)),
+                                       discount_code=str(body.get("discount_code") or "") or None,
+                                       referral_code=str(body.get("referral_code") or "") or None)
         await s.commit()
         return inv_json(inv) | {"card": format_card(inv.card_number or ""),
                                 "card_owner": inv.card_owner or ""}
@@ -519,10 +558,14 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                                "qualified": fmt_date(r.qualified_at) if r.qualified_at else None} for r in rows]}
 
     async def referral_apply(request, s, who, _):
+        """اعتبارسنجی کد معرف بدون ثبت/پاداش؛ اعمال واقعی هنگام ساخت فاکتور خرید است."""
         user = who if isinstance(who, User) else who.user
         body = await request.json()
-        ref = await refs.apply_code(s, user, str(body.get("code") or ""))
-        return {"status": ref.status, "code": ref.code}
+        preview = await refs.preview(s, user, str(body.get("code") or ""))
+        if preview is None:
+            raise refs.ReferralError("کد معرف را وارد کنید.")
+        return {"valid": True, "code": preview["code"], "buyer_reward": refs.BUYER_REWARD,
+                "applied": False, "note": "این کد هنگام ساخت فاکتور خرید اعمال می‌شود."}
 
     async def referral_status(request, s, who, _):
         user = who if isinstance(who, User) else who.user
@@ -708,7 +751,66 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                            "qualified": fmt_date(r.qualified_at) if r.qualified_at else None} for r in referrals],
             "referral_tiers": [{"n": 1, "amount": 100000}, {"n": 2, "amount": 150000},
                                {"n": "3+", "amount": 200000}],
+            "discounts": [discount_json(dc) for dc in await disc.list_codes(s)],
         }
+
+    # ---------------- admin: discount codes ----------------
+    def discount_json(dc: DiscountCode, reds: list | None = None):
+        data = {"id": dc.id, "code": dc.code, "kind": dc.kind, "value": dc.value,
+                "max_uses": dc.max_uses, "used_count": dc.used_count, "applies_to": dc.applies_to,
+                "active": dc.active, "created": fmt_date(dc.created_at),
+                "expires_at": fmt_date(dc.expires_at, True) if dc.expires_at else None,
+                "expired": bool(dc.expires_at and dc.expires_at <= utcnow())}
+        if reds is not None:
+            data["redemptions"] = [{"invoice_id": r.invoice_id, "coach_id": r.coach_id,
+                                    "amount": r.amount, "created": fmt_date(r.created_at, True)}
+                                   for r in reds]
+        return data
+
+    async def admin_discounts(request, s, admin, tg_id):
+        if request.method == "GET":
+            out = []
+            for dc in await disc.list_codes(s):
+                out.append(discount_json(dc, await disc.redemptions(s, dc.id, limit=100)))
+            return out
+        body = await request.json()
+        expires_at = None
+        if body.get("expires_at"):
+            try:
+                expires_at = as_utc(__import__("datetime").datetime.fromisoformat(str(body["expires_at"])))
+            except ValueError:
+                raise disc.DiscountError("تاریخ انقضا نامعتبر است.")
+        dc = await disc.create_code(
+            s, code=str(body.get("code") or ""), kind=str(body.get("kind") or "percent"),
+            value=int(body.get("value") or 0), max_uses=int(body.get("max_uses") or 0),
+            expires_at=expires_at, applies_to=body.get("applies_to"),
+            active=bool(body.get("active", True)), created_by_user_id=admin.id)
+        await record_audit(s, action="discount.created", actor_user_id=admin.id, actor_telegram_id=tg_id,
+                           target_type="discount", target_id=dc.id, details={"code": dc.code})
+        return discount_json(dc, [])
+
+    async def admin_discount_edit(request, s, admin, tg_id):
+        dc = await disc.get_by_id(s, int(request.match_info["id"]))
+        if dc is None:
+            raise disc.DiscountError("کد تخفیف پیدا نشد.")
+        body = await request.json()
+        expires_at = "keep"
+        if "expires_at" in body:
+            if body.get("expires_at"):
+                try:
+                    expires_at = as_utc(__import__("datetime").datetime.fromisoformat(str(body["expires_at"])))
+                except ValueError:
+                    raise disc.DiscountError("تاریخ انقضا نامعتبر است.")
+            else:
+                expires_at = None
+        await disc.update_code(
+            s, dc, value=int(body["value"]) if body.get("value") is not None else None,
+            max_uses=int(body["max_uses"]) if body.get("max_uses") is not None else None,
+            expires_at=expires_at, applies_to=body.get("applies_to", "keep"),
+            active=body.get("active") if "active" in body else None, actor_user_id=admin.id)
+        await record_audit(s, action="discount.updated", actor_user_id=admin.id, actor_telegram_id=tg_id,
+                           target_type="discount", target_id=dc.id, details={"active": dc.active})
+        return discount_json(dc, await disc.redemptions(s, dc.id, limit=100))
 
     # ---------------- admin: exercise library & media ----------------
     async def admin_exercises(request, s, admin, tg_id):
@@ -811,6 +913,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_get("/api/shop", api(shop, "any"))
     r.add_get("/api/invoices", api(my_invoices, "buyer"))
     r.add_post("/api/invoices", api(new_invoice, "buyer"))
+    r.add_post("/api/checkout/quote", api(checkout_quote, "buyer"))
     r.add_post(r"/api/invoices/{id:\d+}/cancel", api(cancel_invoice, "buyer"))
     r.add_post(r"/api/invoices/{id:\d+}/receipt", api(receipt, "buyer"))
     # wallet / referral
@@ -831,6 +934,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_post("/api/admin/products", api(admin_products, "admin"))
     r.add_put(r"/api/admin/products/{id:\d+}", api(admin_product_edit, "admin"))
     r.add_get("/api/admin/finance", api(admin_finance, "admin"))
+    r.add_get("/api/admin/discounts", api(admin_discounts, "admin"))
+    r.add_post("/api/admin/discounts", api(admin_discounts, "admin"))
+    r.add_put(r"/api/admin/discounts/{id:\d+}", api(admin_discount_edit, "admin"))
     r.add_get("/api/admin/exercises", api(admin_exercises, "admin"))
     r.add_post("/api/admin/exercises", api(admin_exercises, "admin"))
     r.add_put(r"/api/admin/exercises/{id:\d+}", api(admin_exercise_edit, "admin"))

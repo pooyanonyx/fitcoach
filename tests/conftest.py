@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import pytest_asyncio
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import GetMe, SendMessage
+from aiogram.methods import AnswerCallbackQuery, EditMessageReplyMarkup, EditMessageText
 from aiogram.types import Chat, Message, User as TgUser
 
 from app.config import Settings
@@ -62,6 +63,23 @@ class FakeTelegramSession(BaseSession):
                 chat=Chat(id=method.chat_id, type="private"),
                 text=method.text,
             )
+        if isinstance(method, EditMessageText):
+            self.sent.append(method)
+            return Message(
+                message_id=1,
+                date=datetime.now(timezone.utc),
+                chat=Chat(id=getattr(method, "chat_id", None) or 0, type="private"),
+                text=method.text or "edited",
+            )
+        if isinstance(method, EditMessageReplyMarkup):
+            return Message(
+                message_id=1,
+                date=datetime.now(timezone.utc),
+                chat=Chat(id=getattr(method, "chat_id", None) or 0, type="private"),
+                text=getattr(method, "text", None) or "edited",
+            )
+        if isinstance(method, AnswerCallbackQuery):
+            return True
         if isinstance(method, GetMe):
             return TgUser(id=999, is_bot=True, first_name="FitCoach", username="fitcoach_test_bot")
         raise NotImplementedError(type(method).__name__)

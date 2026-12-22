@@ -82,7 +82,40 @@ class Referral(Base):
     status: Mapped[str] = mapped_column(String(16), default="PENDING", index=True)  # PENDING | REWARDED | REVERSED
     first_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), index=True)
     reward_amount: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    referred_reward: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     qualified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _ts()
+
+
+class DiscountCode(Base):
+    """کد تخفیف: درصدی یا مبلغ ثابت؛ سقف استفاده، انقضا و محصولات مجاز."""
+
+    __tablename__ = "discount_codes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(12), default="percent")  # percent | fixed
+    value: Mapped[int] = mapped_column(BigInteger)  # درصد (1..100) یا تومان
+    max_uses: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # 0 = نامحدود
+    used_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    applies_to: Mapped[str | None] = mapped_column(String(16), nullable=True)  # None/all | credits | subscription
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _ts()
+
+
+class DiscountRedemption(Base):
+    """هر فاکتور تأییدشده حداکثر یک بار کد تخفیف را مصرف می‌کند."""
+
+    __tablename__ = "discount_redemptions"
+    __table_args__ = (UniqueConstraint("invoice_id", name="uq_discount_redemption_invoice"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    discount_id: Mapped[int] = mapped_column(ForeignKey("discount_codes.id"), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id"), index=True)
+    coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), index=True)
+    amount: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     created_at: Mapped[datetime] = _ts()
 from app.utils.dates import utcnow
 
@@ -150,6 +183,9 @@ class Invoice(Base):
     credits: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # اعتبار بسته
     original_amount: Mapped[int | None] = mapped_column(BigInteger)  # مبلغ پیش از کسر کیف پول
     wallet_used: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    discount_code_id: Mapped[int | None] = mapped_column(ForeignKey("discount_codes.id"), nullable=True, index=True)
+    discount_amount: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    referral_code: Mapped[str | None] = mapped_column(String(24), nullable=True)
     expiry_reminded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     admin_reminded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
@@ -320,6 +356,8 @@ class Program(Base):
     share_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # زمان «تأیید و ذخیره»؛ خالی = هنوز در مرحله‌ی ساخت (پیش‌نویس تأییدنشده)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # توکن نشست ویرایش فعلی؛ بعد از تأیید، اولین ویرایش موفق ۱ اعتبار با ref یکتا مصرف می‌کند
+    edit_token: Mapped[str | None] = mapped_column(String(24), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
