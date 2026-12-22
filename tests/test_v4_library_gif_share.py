@@ -86,7 +86,7 @@ async def test_curated_library_is_persian_grouped_and_searchable(session):
     await es.seed_global(session)
     await ls.sync_default_library(session)
     active = [e for e in await _all(session) if not e.is_archived]
-    assert 100 <= len(active) <= 110
+    assert 145 <= len(active) <= 155
     assert all(es.is_persian(e.name) and e.muscle_group in es.MUSCLE_GROUPS for e in active)
     assert len({e.name for e in active}) == len(active)
     assert {e.muscle_group for e in active} == set(es.MUSCLE_GROUPS)
@@ -111,7 +111,7 @@ async def test_upgrade_from_v3_keeps_ids_programs_and_admin_choices(session, tmp
         await ls.sync_default_library(session)
     by_name = {e.name: e for e in await _all(session)}
     used_curated = by_name["Barbell front squat"]
-    used_other = by_name["3/4 sit-up"]
+    used_other = by_name["Backward jump"]
     disabled = by_name["Air bike"]
     disabled.is_archived = True
     edited = by_name["Archer push up"]
@@ -126,7 +126,7 @@ async def test_upgrade_from_v3_keeps_ids_programs_and_admin_choices(session, tmp
     await ls.sync_default_library(session)
     await ls.sync_default_library(session)
     assert [i.exercise_id for i in prog.items] == ids
-    assert prog.items[0].exercise_name == "اسکات از جلو" and prog.items[1].exercise_name == "3/4 sit-up"
+    assert prog.items[0].exercise_name == "اسکات از جلو" and prog.items[1].exercise_name == "Backward jump"
     assert used_other.is_archived and used_other.has_gif
     assert disabled.is_archived and not edited.is_archived and edited.name == "شنا کماندار"
 

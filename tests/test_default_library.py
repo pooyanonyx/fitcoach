@@ -71,7 +71,7 @@ async def test_sync_creates_everything_and_is_idempotent(session):
     assert (r2.created, r2.adopted, r2.updated) == (0, 0, 0) and r2.unchanged == 1112
     assert await _count(session) == n == 1121
     rows, total = await es.search(session, limit=3)
-    assert total == 105 and len(rows) == 3
+    assert total == 150 and len(rows) == 3
 
 
 async def test_existing_seed_exercises_are_adopted_not_duplicated(session):
@@ -199,7 +199,7 @@ async def test_search_filters_equipment_group_and_names(session):
     rows, t2 = await es.search(session, equipment="dumbbell", group="سینه")
     assert 0 < t2 < total and all("|dumbbell|" in e.equipment and e.muscle_group == "سینه" for e in rows)
     assert (await es.search(session, query="BENCH PRESS"))[1] >= 5               # انگلیسی، بی‌توجه به حروف
-    assert (await es.search(session, query="بارفیکس"))[1] == 3                    # فارسی
+    assert (await es.search(session, query="بارفیکس"))[1] == 5                    # فارسی
     assert (await es.search(session, equipment="tire"))[1] == 0
 
 

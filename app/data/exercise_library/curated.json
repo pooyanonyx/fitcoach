@@ -1,728 +1,998 @@
 [
-{
-"group": "سینه",
-"name": "پرس سینه هالتر",
-"aliases": "",
-"id": "EIeI8Vf",
-"en": "barbell bench press"
-},
-{
-"group": "سینه",
-"name": "پرس سینه بالا شیب‌دار",
-"aliases": "پرس بالا سینه",
-"id": "3TZduzM",
-"en": "barbell incline bench press"
-},
-{
-"group": "سینه",
-"name": "پرس زیر سینه هالتر",
-"aliases": "",
-"id": "GrO65fd",
-"en": "barbell decline bench press"
-},
-{
-"group": "سینه",
-"name": "پرس سینه دمبل",
-"aliases": "",
-"id": "SpYC0Kp",
-"en": "dumbbell bench press"
-},
-{
-"group": "سینه",
-"name": "پرس بالا سینه دمبل",
-"aliases": "",
-"id": "ns0SIbU",
-"en": "dumbbell incline bench press"
-},
-{
-"group": "سینه",
-"name": "پرس سینه اسمیت",
-"aliases": "",
-"id": "trqKQv2",
-"en": "smith bench press"
-},
-{
-"group": "سینه",
-"name": "پرس سینه دستگاه ایستاده",
-"aliases": "",
-"id": "WbNq5Xu",
-"en": "lever standing chest press"
-},
-{
-"group": "سینه",
-"name": "فلای دمبل",
-"aliases": "قفسه سینه",
-"id": "yz9nUhF",
-"en": "dumbbell fly"
-},
-{
-"group": "سینه",
-"name": "قفسه بالا سینه دمبل",
-"aliases": "فلای",
-"id": "ESOd5Pl",
-"en": "dumbbell incline fly"
-},
-{
-"group": "سینه",
-"name": "کراس‌اور سیم‌کش",
-"aliases": "قفسه",
-"id": "Pr9Rhf4",
-"en": "cable standing fly"
-},
-{
-"group": "سینه",
-"name": "کراس‌اور از پایین",
-"aliases": "بالا سینه",
-"id": "FVmZVhk",
-"en": "cable low fly"
-},
-{
-"group": "سینه",
-"name": "پلاور دمبل",
-"aliases": "",
-"id": "9XjtHvS",
-"en": "dumbbell pullover"
-},
-{
-"group": "سینه",
-"name": "شنا سوئدی",
-"aliases": "",
-"id": "I4hDWkc",
-"en": "push-up"
-},
-{
-"group": "سینه",
-"name": "شنا پا بالا",
-"aliases": "",
-"id": "i5cEhka",
-"en": "decline push-up"
-},
-{
-"group": "سینه",
-"name": "پارالل",
-"aliases": "دیپ سینه",
-"id": "9WTm7dq",
-"en": "chest dip"
-},
-{
-"group": "سینه",
-"name": "قفسه سینه دستگاه",
-"aliases": "پک دک,فلای",
-"key": "pecdeck"
-},
-{
-"group": "پشت",
-"name": "بارفیکس",
-"aliases": "",
-"id": "lBDjFxJ",
-"en": "pull-up"
-},
-{
-"group": "پشت",
-"name": "بارفیکس دست برعکس",
-"aliases": "",
-"id": "T2mxWqc",
-"en": "chin-up"
-},
-{
-"group": "پشت",
-"name": "بارفیکس با دستگاه کمکی",
-"aliases": "اسیست",
-"id": "kiJ4Z2K",
-"en": "assisted pull-up"
-},
-{
-"group": "پشت",
-"name": "لت پول‌داون",
-"aliases": "زیربغل لت",
-"id": "LEprlgG",
-"en": "cable lat pulldown full range of motion"
-},
-{
-"group": "پشت",
-"name": "لت دست موازی",
-"aliases": "زیربغل",
-"id": "rkg41Fb",
-"en": "twin handle parallel grip lat pulldown"
-},
-{
-"group": "پشت",
-"name": "لت دست صاف سیم‌کش",
-"aliases": "زیربغل",
-"id": "x69MAlq",
-"en": "cable straight arm pulldown"
-},
-{
-"group": "پشت",
-"name": "زیربغل سیم‌کش",
-"aliases": "قایقی",
-"id": "fUBheHs",
-"en": "cable seated row"
-},
-{
-"group": "پشت",
-"name": "قایقی دست باز سیم‌کش",
-"aliases": "زیربغل",
-"id": "qcY50ZD",
-"en": "cable seated wide-grip row"
-},
-{
-"group": "پشت",
-"name": "زیربغل هالتر",
-"aliases": "روئینگ",
-"id": "eZyBC3j",
-"en": "barbell bent over row"
-},
-{
-"group": "پشت",
-"name": "زیربغل دمبل خم",
-"aliases": "روئینگ",
-"id": "BJ0Hz5L",
-"en": "dumbbell bent over row"
-},
-{
-"group": "پشت",
-"name": "زیربغل دستگاه نشسته",
-"aliases": "روئینگ",
-"id": "7I6LNUG",
-"en": "lever seated row"
-},
-{
-"group": "پشت",
-"name": "تی‌بار",
-"aliases": "زیربغل",
-"id": "aaXr7ld",
-"en": "lever t bar row"
-},
-{
-"group": "پشت",
-"name": "ددلیفت",
-"aliases": "",
-"id": "ila4NZS",
-"en": "barbell deadlift"
-},
-{
-"group": "پشت",
-"name": "ددلیفت از روی رک",
-"aliases": "رک پول",
-"id": "za9Ni4z",
-"en": "barbell rack pull"
-},
-{
-"group": "سرشانه",
-"name": "پرس سرشانه هالتر نشسته",
-"aliases": "",
-"id": "kTbSH9h",
-"en": "barbell seated overhead press"
-},
-{
-"group": "سرشانه",
-"name": "پرس نظامی ایستاده",
-"aliases": "سرشانه هالتر",
-"id": "Kyd9Rz5",
-"en": "barbell standing wide military press"
-},
-{
-"group": "سرشانه",
-"name": "پرس سرشانه دمبل",
-"aliases": "",
-"id": "znQUdHY",
-"en": "dumbbell seated shoulder press"
-},
-{
-"group": "سرشانه",
-"name": "پرس آرنولدی",
-"aliases": "سرشانه",
-"id": "Xy4jlWA",
-"en": "dumbbell arnold press"
-},
-{
-"group": "سرشانه",
-"name": "پرس سرشانه اسمیت",
-"aliases": "",
-"id": "xUwnBMT",
-"en": "smith seated shoulder press"
-},
-{
-"group": "سرشانه",
-"name": "پرس سرشانه دستگاه",
-"aliases": "",
-"id": "67n3r98",
-"en": "lever shoulder press"
-},
-{
-"group": "سرشانه",
-"name": "نشر از جانب",
-"aliases": "",
-"id": "DsgkuIt",
-"en": "dumbbell lateral raise"
-},
-{
-"group": "سرشانه",
-"name": "نشر جانب سیم‌کش",
-"aliases": "",
-"id": "goJ6ezq",
-"en": "cable lateral raise"
-},
-{
-"group": "سرشانه",
-"name": "نشر از جلو",
-"aliases": "",
-"id": "3eGE2JC",
-"en": "dumbbell front raise"
-},
-{
-"group": "سرشانه",
-"name": "نشر خم",
-"aliases": "",
-"id": "v1qBec9",
-"en": "dumbbell rear lateral raise"
-},
-{
-"group": "سرشانه",
-"name": "فلای معکوس دستگاه",
-"aliases": "نشر خم",
-"id": "myfUsKf",
-"en": "lever seated reverse fly"
-},
-{
-"group": "سرشانه",
-"name": "کول هالتر",
-"aliases": "",
-"id": "UDlhcO8",
-"en": "barbell upright row"
-},
-{
-"group": "سرشانه",
-"name": "شراگ",
-"aliases": "کول دمبل",
-"id": "NJzBsGJ",
-"en": "dumbbell shrug"
-},
-{
-"group": "سرشانه",
-"name": "شراگ هالتر",
-"aliases": "کول",
-"id": "dG7tG5y",
-"en": "barbell shrug"
-},
-{
-"group": "سرشانه",
-"name": "فیس پول سیم‌کش",
-"aliases": "پشت سرشانه",
-"key": "facepull"
-},
-{
-"group": "جلو بازو",
-"name": "جلو بازو هالتر",
-"aliases": "",
-"id": "25GPyDY",
-"en": "barbell curl"
-},
-{
-"group": "جلو بازو",
-"name": "جلو بازو دمبل",
-"aliases": "",
-"id": "NbVPDMW",
-"en": "dumbbell biceps curl"
-},
-{
-"group": "جلو بازو",
-"name": "جلو بازو چکشی",
-"aliases": "",
-"id": "slDvUAU",
-"en": "dumbbell hammer curl"
-},
-{
-"group": "جلو بازو",
-"name": "جلو بازو دمبل روی میز شیب‌دار",
-"aliases": "",
-"id": "ae9UoXQ",
-"en": "dumbbell incline curl"
-},
-{
-"group": "جلو بازو",
-"name": "جلو بازو تمرکزی",
-"aliases": "",
-"id": "gvsWLQw",
-"en": "dumbbell concentration curl"
-},
-{
-"group": "جلو بازو",
-"name": "جلو بازو لارنس",
-"aliases": "",
-"id": "qOgPVf6",
-"en": "barbell preacher curl"
-},
-{
-"group": "جلو بازو",
-"name": "جلو بازو سیم‌کش",
-"aliases": "",
-"id": "G08RZcQ",
-"en": "cable curl"
-},
-{
-"group": "جلو بازو",
-"name": "جلو بازو چکشی لارنس با طناب",
-"aliases": "سیم‌کش",
-"id": "PcPe0P5",
-"en": "cable rope hammer preacher curl"
-},
-{
-"group": "پشت بازو",
-"name": "پشت بازو سیم‌کش",
-"aliases": "",
-"id": "3ZflifB",
-"en": "cable pushdown"
-},
-{
-"group": "پشت بازو",
-"name": "پشت بازو بالای سر",
-"aliases": "",
-"id": "2IxROQ1",
-"en": "cable overhead triceps extension (rope attachment)"
-},
-{
-"group": "پشت بازو",
-"name": "پشت بازو دمبل خوابیده",
-"aliases": "",
-"id": "mpKZGWz",
-"en": "dumbbell lying triceps extension"
-},
-{
-"group": "پشت بازو",
-"name": "پشت بازو دمبل نشسته",
-"aliases": "",
-"id": "kont8Ut",
-"en": "dumbbell seated triceps extension"
-},
-{
-"group": "پشت بازو",
-"name": "پشت بازو هالتر خوابیده",
-"aliases": "اسکال کراشر",
-"id": "iZop9xO",
-"en": "barbell lying triceps extension"
-},
-{
-"group": "پشت بازو",
-"name": "پرس سینه دست جمع",
-"aliases": "",
-"id": "J6Dx1Mu",
-"en": "barbell close-grip bench press"
-},
-{
-"group": "پشت بازو",
-"name": "کیک‌بک پشت بازو",
-"aliases": "",
-"id": "W6PxUkg",
-"en": "dumbbell kickback"
-},
-{
-"group": "پشت بازو",
-"name": "دیپ",
-"aliases": "",
-"id": "X6C6i5Y",
-"en": "triceps dip"
-},
-{
-"group": "پشت بازو",
-"name": "دیپ روی نیمکت",
-"aliases": "",
-"id": "9RT8oQW",
-"en": "bench dip on floor"
-},
-{
-"group": "پشت بازو",
-"name": "شنا دست جمع",
-"aliases": "الماسی",
-"id": "soIB2rj",
-"en": "diamond push-up"
-},
-{
-"group": "پا",
-"name": "اسکات",
-"aliases": "",
-"id": "qXTaZnJ",
-"en": "barbell full squat"
-},
-{
-"group": "پا",
-"name": "اسکات از جلو",
-"aliases": "",
-"id": "zG0zs85",
-"en": "barbell front squat"
-},
-{
-"group": "پا",
-"name": "اسکات اسمیت",
-"aliases": "",
-"id": "jFtipLl",
-"en": "smith squat"
-},
-{
-"group": "پا",
-"name": "اسکات گابلت",
-"aliases": "",
-"id": "yn8yg1r",
-"en": "dumbbell goblet squat"
-},
-{
-"group": "پا",
-"name": "هاک اسکات",
-"aliases": "",
-"id": "Qa55kX1",
-"en": "sled hack squat"
-},
-{
-"group": "پا",
-"name": "پرس پا",
-"aliases": "",
-"id": "10Z2DXU",
-"en": "sled 45° leg press"
-},
-{
-"group": "پا",
-"name": "لانج",
-"aliases": "",
-"id": "RRWFUcw",
-"en": "dumbbell lunge"
-},
-{
-"group": "پا",
-"name": "لانج راه رفتن",
-"aliases": "",
-"id": "IZVHb27",
-"en": "walking lunge"
-},
-{
-"group": "پا",
-"name": "اسکات بلغاری",
-"aliases": "",
-"id": "qx4fgX7",
-"en": "dumbbell single leg split squat"
-},
-{
-"group": "پا",
-"name": "استپ آپ دمبل",
-"aliases": "بالا رفتن از نیمکت",
-"id": "aXtJhlg",
-"en": "dumbbell step-up"
-},
-{
-"group": "پا",
-"name": "ددلیفت رومانیایی",
-"aliases": "",
-"id": "wQ2c4XD",
-"en": "barbell romanian deadlift"
-},
-{
-"group": "پا",
-"name": "ددلیفت سومو",
-"aliases": "",
-"id": "KgI0tqW",
-"en": "barbell sumo deadlift"
-},
-{
-"group": "پا",
-"name": "گود مورنینگ",
-"aliases": "",
-"id": "XlZ4lAC",
-"en": "barbell good morning"
-},
-{
-"group": "پا",
-"name": "پل باسن با هالتر",
-"aliases": "",
-"id": "qKBpF7I",
-"en": "barbell glute bridge"
-},
-{
-"group": "پا",
-"name": "ساق پا ایستاده",
-"aliases": "",
-"id": "ykUOVze",
-"en": "lever standing calf raise"
-},
-{
-"group": "پا",
-"name": "ساق پا نشسته",
-"aliases": "",
-"id": "r29jP7S",
-"en": "dumbbell seated calf raise"
-},
-{
-"group": "پا",
-"name": "ساق پا با دستگاه پرس",
-"aliases": "",
-"id": "ykHcWme",
-"en": "sled calf press on leg press"
-},
-{
-"group": "پا",
-"name": "جلو پا",
-"aliases": "جلو ران دستگاه",
-"key": "legext"
-},
-{
-"group": "پا",
-"name": "پشت پا",
-"aliases": "پشت ران دستگاه",
-"key": "legcurl"
-},
-{
-"group": "پا",
-"name": "هیپ تراست",
-"aliases": "باسن",
-"key": "hipthrust"
-},
-{
-"group": "پا",
-"name": "کیک‌بک",
-"aliases": "باسن سیم‌کش",
-"key": "glutekick"
-},
-{
-"group": "شکم",
-"name": "کرانچ",
-"aliases": "",
-"id": "TFqbd8t",
-"en": "crunch floor"
-},
-{
-"group": "شکم",
-"name": "کرانچ سیم‌کش",
-"aliases": "",
-"id": "WW95auq",
-"en": "cable kneeling crunch"
-},
-{
-"group": "شکم",
-"name": "کرانچ معکوس",
-"aliases": "زیر شکم",
-"id": "nCU1Ekp",
-"en": "reverse crunch"
-},
-{
-"group": "شکم",
-"name": "بالا آوردن پا",
-"aliases": "زیر شکم",
-"id": "WhuFnR7",
-"en": "lying leg raise flat bench"
-},
-{
-"group": "شکم",
-"name": "چرخش روسی",
-"aliases": "پهلو",
-"id": "XVDdcoj",
-"en": "russian twist"
-},
-{
-"group": "شکم",
-"name": "خم شدن به پهلو با دمبل",
-"aliases": "پهلو",
-"id": "IpONWYv",
-"en": "dumbbell side bend"
-},
-{
-"group": "شکم",
-"name": "ددباگ",
-"aliases": "",
-"id": "iny3m5y",
-"en": "dead bug"
-},
-{
-"group": "شکم",
-"name": "چرخ شکم",
-"aliases": "",
-"id": "NAgVB3t",
-"en": "wheel rollerout"
-},
-{
-"group": "شکم",
-"name": "پلانک",
-"aliases": "",
-"key": "plank"
-},
-{
-"group": "ساعد",
-"name": "ساعد هالتر از جلو",
-"aliases": "مچ",
-"id": "82LxxkW",
-"en": "barbell wrist curl"
-},
-{
-"group": "ساعد",
-"name": "ساعد هالتر از پشت",
-"aliases": "مچ",
-"id": "LsZkfU6",
-"en": "barbell reverse wrist curl"
-},
-{
-"group": "ساعد",
-"name": "جلو بازو هالتر دست برعکس",
-"aliases": "ساعد",
-"id": "xNrS20v",
-"en": "barbell reverse curl"
-},
-{
-"group": "حرکات ترکیبی",
-"name": "کلین و پرس",
-"aliases": "",
-"id": "SGY8Zui",
-"en": "barbell clean and press"
-},
-{
-"group": "حرکات ترکیبی",
-"name": "تراستر هالتر",
-"aliases": "",
-"id": "f7Y9eDZ",
-"en": "barbell thruster"
-},
-{
-"group": "حرکات ترکیبی",
-"name": "برپی",
-"aliases": "",
-"id": "dK9394r",
-"en": "burpee"
-},
-{
-"group": "حرکات ترکیبی",
-"name": "کوهنوردی",
-"aliases": "",
-"id": "RJgzwny",
-"en": "mountain climber"
-},
-{
-"group": "کاردیو",
-"name": "دویدن روی تردمیل",
-"aliases": "",
-"key": "treadmill"
-},
-{
-"group": "کاردیو",
-"name": "پیاده‌روی شیب‌دار روی تردمیل",
-"aliases": "",
-"id": "rjiM4L3",
-"en": "walking on incline treadmill"
-},
-{
-"group": "کاردیو",
-"name": "دوچرخه ثابت",
-"aliases": "",
-"id": "H1PESYI",
-"en": "stationary bike run"
-},
-{
-"group": "کاردیو",
-"name": "الپتیکال",
-"aliases": "",
-"id": "rjtuP6X",
-"en": "walk elliptical cross trainer"
-},
-{
-"group": "کاردیو",
-"name": "طناب‌زدن",
-"aliases": "",
-"key": "rope"
-}
+  {
+    "group": "سینه",
+    "name": "پرس سینه هالتر",
+    "aliases": "",
+    "id": "EIeI8Vf",
+    "en": "barbell bench press"
+  },
+  {
+    "group": "سینه",
+    "name": "پرس سینه بالا شیب‌دار",
+    "aliases": "پرس بالا سینه",
+    "id": "3TZduzM",
+    "en": "barbell incline bench press"
+  },
+  {
+    "group": "سینه",
+    "name": "پرس زیر سینه هالتر",
+    "aliases": "",
+    "id": "GrO65fd",
+    "en": "barbell decline bench press"
+  },
+  {
+    "group": "سینه",
+    "name": "پرس سینه دمبل",
+    "aliases": "",
+    "id": "SpYC0Kp",
+    "en": "dumbbell bench press"
+  },
+  {
+    "group": "سینه",
+    "name": "پرس بالا سینه دمبل",
+    "aliases": "",
+    "id": "ns0SIbU",
+    "en": "dumbbell incline bench press"
+  },
+  {
+    "group": "سینه",
+    "name": "پرس سینه اسمیت",
+    "aliases": "",
+    "id": "trqKQv2",
+    "en": "smith bench press"
+  },
+  {
+    "group": "سینه",
+    "name": "پرس سینه دستگاه ایستاده",
+    "aliases": "",
+    "id": "WbNq5Xu",
+    "en": "lever standing chest press"
+  },
+  {
+    "group": "سینه",
+    "name": "فلای دمبل",
+    "aliases": "قفسه سینه",
+    "id": "yz9nUhF",
+    "en": "dumbbell fly"
+  },
+  {
+    "group": "سینه",
+    "name": "قفسه بالا سینه دمبل",
+    "aliases": "فلای",
+    "id": "ESOd5Pl",
+    "en": "dumbbell incline fly"
+  },
+  {
+    "group": "سینه",
+    "name": "کراس‌اور سیم‌کش",
+    "aliases": "قفسه",
+    "id": "Pr9Rhf4",
+    "en": "cable standing fly"
+  },
+  {
+    "group": "سینه",
+    "name": "کراس‌اور از پایین",
+    "aliases": "بالا سینه",
+    "id": "FVmZVhk",
+    "en": "cable low fly"
+  },
+  {
+    "group": "سینه",
+    "name": "پلاور دمبل",
+    "aliases": "",
+    "id": "9XjtHvS",
+    "en": "dumbbell pullover"
+  },
+  {
+    "group": "سینه",
+    "name": "شنا سوئدی",
+    "aliases": "",
+    "id": "I4hDWkc",
+    "en": "push-up"
+  },
+  {
+    "group": "سینه",
+    "name": "شنا پا بالا",
+    "aliases": "",
+    "id": "i5cEhka",
+    "en": "decline push-up"
+  },
+  {
+    "group": "سینه",
+    "name": "پارالل",
+    "aliases": "دیپ سینه",
+    "id": "9WTm7dq",
+    "en": "chest dip"
+  },
+  {
+    "group": "سینه",
+    "name": "قفسه سینه دستگاه",
+    "aliases": "پک دک,فلای",
+    "key": "pecdeck"
+  },
+  {
+    "group": "پشت",
+    "name": "بارفیکس",
+    "aliases": "",
+    "id": "lBDjFxJ",
+    "en": "pull-up"
+  },
+  {
+    "group": "پشت",
+    "name": "بارفیکس دست برعکس",
+    "aliases": "",
+    "id": "T2mxWqc",
+    "en": "chin-up"
+  },
+  {
+    "group": "پشت",
+    "name": "بارفیکس با دستگاه کمکی",
+    "aliases": "اسیست",
+    "id": "kiJ4Z2K",
+    "en": "assisted pull-up"
+  },
+  {
+    "group": "پشت",
+    "name": "لت پول‌داون",
+    "aliases": "زیربغل لت",
+    "id": "LEprlgG",
+    "en": "cable lat pulldown full range of motion"
+  },
+  {
+    "group": "پشت",
+    "name": "لت دست موازی",
+    "aliases": "زیربغل",
+    "id": "rkg41Fb",
+    "en": "twin handle parallel grip lat pulldown"
+  },
+  {
+    "group": "پشت",
+    "name": "لت دست صاف سیم‌کش",
+    "aliases": "زیربغل",
+    "id": "x69MAlq",
+    "en": "cable straight arm pulldown"
+  },
+  {
+    "group": "پشت",
+    "name": "زیربغل سیم‌کش",
+    "aliases": "قایقی",
+    "id": "fUBheHs",
+    "en": "cable seated row"
+  },
+  {
+    "group": "پشت",
+    "name": "قایقی دست باز سیم‌کش",
+    "aliases": "زیربغل",
+    "id": "qcY50ZD",
+    "en": "cable seated wide-grip row"
+  },
+  {
+    "group": "پشت",
+    "name": "زیربغل هالتر",
+    "aliases": "روئینگ",
+    "id": "eZyBC3j",
+    "en": "barbell bent over row"
+  },
+  {
+    "group": "پشت",
+    "name": "زیربغل دمبل خم",
+    "aliases": "روئینگ",
+    "id": "BJ0Hz5L",
+    "en": "dumbbell bent over row"
+  },
+  {
+    "group": "پشت",
+    "name": "زیربغل دستگاه نشسته",
+    "aliases": "روئینگ",
+    "id": "7I6LNUG",
+    "en": "lever seated row"
+  },
+  {
+    "group": "پشت",
+    "name": "تی‌بار",
+    "aliases": "زیربغل",
+    "id": "aaXr7ld",
+    "en": "lever t bar row"
+  },
+  {
+    "group": "پشت",
+    "name": "ددلیفت",
+    "aliases": "",
+    "id": "ila4NZS",
+    "en": "barbell deadlift"
+  },
+  {
+    "group": "پشت",
+    "name": "ددلیفت از روی رک",
+    "aliases": "رک پول",
+    "id": "za9Ni4z",
+    "en": "barbell rack pull"
+  },
+  {
+    "group": "سرشانه",
+    "name": "پرس سرشانه هالتر نشسته",
+    "aliases": "",
+    "id": "kTbSH9h",
+    "en": "barbell seated overhead press"
+  },
+  {
+    "group": "سرشانه",
+    "name": "پرس نظامی ایستاده",
+    "aliases": "سرشانه هالتر",
+    "id": "Kyd9Rz5",
+    "en": "barbell standing wide military press"
+  },
+  {
+    "group": "سرشانه",
+    "name": "پرس سرشانه دمبل",
+    "aliases": "",
+    "id": "znQUdHY",
+    "en": "dumbbell seated shoulder press"
+  },
+  {
+    "group": "سرشانه",
+    "name": "پرس آرنولدی",
+    "aliases": "سرشانه",
+    "id": "Xy4jlWA",
+    "en": "dumbbell arnold press"
+  },
+  {
+    "group": "سرشانه",
+    "name": "پرس سرشانه اسمیت",
+    "aliases": "",
+    "id": "xUwnBMT",
+    "en": "smith seated shoulder press"
+  },
+  {
+    "group": "سرشانه",
+    "name": "پرس سرشانه دستگاه",
+    "aliases": "",
+    "id": "67n3r98",
+    "en": "lever shoulder press"
+  },
+  {
+    "group": "سرشانه",
+    "name": "نشر از جانب",
+    "aliases": "",
+    "id": "DsgkuIt",
+    "en": "dumbbell lateral raise"
+  },
+  {
+    "group": "سرشانه",
+    "name": "نشر جانب سیم‌کش",
+    "aliases": "",
+    "id": "goJ6ezq",
+    "en": "cable lateral raise"
+  },
+  {
+    "group": "سرشانه",
+    "name": "نشر از جلو",
+    "aliases": "",
+    "id": "3eGE2JC",
+    "en": "dumbbell front raise"
+  },
+  {
+    "group": "سرشانه",
+    "name": "نشر خم",
+    "aliases": "",
+    "id": "v1qBec9",
+    "en": "dumbbell rear lateral raise"
+  },
+  {
+    "group": "سرشانه",
+    "name": "فلای معکوس دستگاه",
+    "aliases": "نشر خم",
+    "id": "myfUsKf",
+    "en": "lever seated reverse fly"
+  },
+  {
+    "group": "سرشانه",
+    "name": "کول هالتر",
+    "aliases": "",
+    "id": "UDlhcO8",
+    "en": "barbell upright row"
+  },
+  {
+    "group": "سرشانه",
+    "name": "شراگ",
+    "aliases": "کول دمبل",
+    "id": "NJzBsGJ",
+    "en": "dumbbell shrug"
+  },
+  {
+    "group": "سرشانه",
+    "name": "شراگ هالتر",
+    "aliases": "کول",
+    "id": "dG7tG5y",
+    "en": "barbell shrug"
+  },
+  {
+    "group": "سرشانه",
+    "name": "فیس پول سیم‌کش",
+    "aliases": "پشت سرشانه",
+    "key": "facepull"
+  },
+  {
+    "group": "جلو بازو",
+    "name": "جلو بازو هالتر",
+    "aliases": "",
+    "id": "25GPyDY",
+    "en": "barbell curl"
+  },
+  {
+    "group": "جلو بازو",
+    "name": "جلو بازو دمبل",
+    "aliases": "",
+    "id": "NbVPDMW",
+    "en": "dumbbell biceps curl"
+  },
+  {
+    "group": "جلو بازو",
+    "name": "جلو بازو چکشی",
+    "aliases": "",
+    "id": "slDvUAU",
+    "en": "dumbbell hammer curl"
+  },
+  {
+    "group": "جلو بازو",
+    "name": "جلو بازو دمبل روی میز شیب‌دار",
+    "aliases": "",
+    "id": "ae9UoXQ",
+    "en": "dumbbell incline curl"
+  },
+  {
+    "group": "جلو بازو",
+    "name": "جلو بازو تمرکزی",
+    "aliases": "",
+    "id": "gvsWLQw",
+    "en": "dumbbell concentration curl"
+  },
+  {
+    "group": "جلو بازو",
+    "name": "جلو بازو لارنس",
+    "aliases": "",
+    "id": "qOgPVf6",
+    "en": "barbell preacher curl"
+  },
+  {
+    "group": "جلو بازو",
+    "name": "جلو بازو سیم‌کش",
+    "aliases": "",
+    "id": "G08RZcQ",
+    "en": "cable curl"
+  },
+  {
+    "group": "جلو بازو",
+    "name": "جلو بازو چکشی لارنس با طناب",
+    "aliases": "سیم‌کش",
+    "id": "PcPe0P5",
+    "en": "cable rope hammer preacher curl"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "پشت بازو سیم‌کش",
+    "aliases": "",
+    "id": "3ZflifB",
+    "en": "cable pushdown"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "پشت بازو بالای سر",
+    "aliases": "",
+    "id": "2IxROQ1",
+    "en": "cable overhead triceps extension (rope attachment)"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "پشت بازو دمبل خوابیده",
+    "aliases": "",
+    "id": "mpKZGWz",
+    "en": "dumbbell lying triceps extension"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "پشت بازو دمبل نشسته",
+    "aliases": "",
+    "id": "kont8Ut",
+    "en": "dumbbell seated triceps extension"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "پشت بازو هالتر خوابیده",
+    "aliases": "اسکال کراشر",
+    "id": "iZop9xO",
+    "en": "barbell lying triceps extension"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "پرس سینه دست جمع",
+    "aliases": "",
+    "id": "J6Dx1Mu",
+    "en": "barbell close-grip bench press"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "کیک‌بک پشت بازو",
+    "aliases": "",
+    "id": "W6PxUkg",
+    "en": "dumbbell kickback"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "دیپ",
+    "aliases": "",
+    "id": "X6C6i5Y",
+    "en": "triceps dip"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "دیپ روی نیمکت",
+    "aliases": "",
+    "id": "9RT8oQW",
+    "en": "bench dip on floor"
+  },
+  {
+    "group": "پشت بازو",
+    "name": "شنا دست جمع",
+    "aliases": "الماسی",
+    "id": "soIB2rj",
+    "en": "diamond push-up"
+  },
+  {
+    "group": "پا",
+    "name": "اسکات",
+    "aliases": "",
+    "id": "qXTaZnJ",
+    "en": "barbell full squat"
+  },
+  {
+    "group": "پا",
+    "name": "اسکات از جلو",
+    "aliases": "",
+    "id": "zG0zs85",
+    "en": "barbell front squat"
+  },
+  {
+    "group": "پا",
+    "name": "اسکات اسمیت",
+    "aliases": "",
+    "id": "jFtipLl",
+    "en": "smith squat"
+  },
+  {
+    "group": "پا",
+    "name": "اسکات گابلت",
+    "aliases": "",
+    "id": "yn8yg1r",
+    "en": "dumbbell goblet squat"
+  },
+  {
+    "group": "پا",
+    "name": "هاک اسکات",
+    "aliases": "",
+    "id": "Qa55kX1",
+    "en": "sled hack squat"
+  },
+  {
+    "group": "پا",
+    "name": "پرس پا",
+    "aliases": "",
+    "id": "10Z2DXU",
+    "en": "sled 45° leg press"
+  },
+  {
+    "group": "پا",
+    "name": "لانج",
+    "aliases": "",
+    "id": "RRWFUcw",
+    "en": "dumbbell lunge"
+  },
+  {
+    "group": "پا",
+    "name": "لانج راه رفتن",
+    "aliases": "",
+    "id": "IZVHb27",
+    "en": "walking lunge"
+  },
+  {
+    "group": "پا",
+    "name": "اسکات بلغاری",
+    "aliases": "",
+    "id": "qx4fgX7",
+    "en": "dumbbell single leg split squat"
+  },
+  {
+    "group": "پا",
+    "name": "استپ آپ دمبل",
+    "aliases": "بالا رفتن از نیمکت",
+    "id": "aXtJhlg",
+    "en": "dumbbell step-up"
+  },
+  {
+    "group": "پا",
+    "name": "ددلیفت رومانیایی",
+    "aliases": "",
+    "id": "wQ2c4XD",
+    "en": "barbell romanian deadlift"
+  },
+  {
+    "group": "پا",
+    "name": "ددلیفت سومو",
+    "aliases": "",
+    "id": "KgI0tqW",
+    "en": "barbell sumo deadlift"
+  },
+  {
+    "group": "پا",
+    "name": "گود مورنینگ",
+    "aliases": "",
+    "id": "XlZ4lAC",
+    "en": "barbell good morning"
+  },
+  {
+    "group": "پا",
+    "name": "پل باسن با هالتر",
+    "aliases": "",
+    "id": "qKBpF7I",
+    "en": "barbell glute bridge"
+  },
+  {
+    "group": "پا",
+    "name": "ساق پا ایستاده",
+    "aliases": "",
+    "id": "ykUOVze",
+    "en": "lever standing calf raise"
+  },
+  {
+    "group": "پا",
+    "name": "ساق پا نشسته",
+    "aliases": "",
+    "id": "r29jP7S",
+    "en": "dumbbell seated calf raise"
+  },
+  {
+    "group": "پا",
+    "name": "ساق پا با دستگاه پرس",
+    "aliases": "",
+    "id": "ykHcWme",
+    "en": "sled calf press on leg press"
+  },
+  {
+    "group": "پا",
+    "name": "جلو پا",
+    "aliases": "جلو ران دستگاه",
+    "key": "legext"
+  },
+  {
+    "group": "پا",
+    "name": "پشت پا",
+    "aliases": "پشت ران دستگاه",
+    "key": "legcurl"
+  },
+  {
+    "group": "پا",
+    "name": "هیپ تراست",
+    "aliases": "باسن",
+    "key": "hipthrust"
+  },
+  {
+    "group": "پا",
+    "name": "کیک‌بک",
+    "aliases": "باسن سیم‌کش",
+    "key": "glutekick"
+  },
+  {
+    "group": "شکم",
+    "name": "کرانچ",
+    "aliases": "",
+    "id": "TFqbd8t",
+    "en": "crunch floor"
+  },
+  {
+    "group": "شکم",
+    "name": "کرانچ سیم‌کش",
+    "aliases": "",
+    "id": "WW95auq",
+    "en": "cable kneeling crunch"
+  },
+  {
+    "group": "شکم",
+    "name": "کرانچ معکوس",
+    "aliases": "زیر شکم",
+    "id": "nCU1Ekp",
+    "en": "reverse crunch"
+  },
+  {
+    "group": "شکم",
+    "name": "بالا آوردن پا",
+    "aliases": "زیر شکم",
+    "id": "WhuFnR7",
+    "en": "lying leg raise flat bench"
+  },
+  {
+    "group": "شکم",
+    "name": "چرخش روسی",
+    "aliases": "پهلو",
+    "id": "XVDdcoj",
+    "en": "russian twist"
+  },
+  {
+    "group": "شکم",
+    "name": "خم شدن به پهلو با دمبل",
+    "aliases": "پهلو",
+    "id": "IpONWYv",
+    "en": "dumbbell side bend"
+  },
+  {
+    "group": "شکم",
+    "name": "ددباگ",
+    "aliases": "",
+    "id": "iny3m5y",
+    "en": "dead bug"
+  },
+  {
+    "group": "شکم",
+    "name": "چرخ شکم",
+    "aliases": "",
+    "id": "NAgVB3t",
+    "en": "wheel rollerout"
+  },
+  {
+    "group": "شکم",
+    "name": "پلانک",
+    "aliases": "",
+    "key": "plank"
+  },
+  {
+    "group": "ساعد",
+    "name": "ساعد هالتر از جلو",
+    "aliases": "مچ",
+    "id": "82LxxkW",
+    "en": "barbell wrist curl"
+  },
+  {
+    "group": "ساعد",
+    "name": "ساعد هالتر از پشت",
+    "aliases": "مچ",
+    "id": "LsZkfU6",
+    "en": "barbell reverse wrist curl"
+  },
+  {
+    "group": "ساعد",
+    "name": "جلو بازو هالتر دست برعکس",
+    "aliases": "ساعد",
+    "id": "xNrS20v",
+    "en": "barbell reverse curl"
+  },
+  {
+    "group": "حرکات ترکیبی",
+    "name": "کلین و پرس",
+    "aliases": "",
+    "id": "SGY8Zui",
+    "en": "barbell clean and press"
+  },
+  {
+    "group": "حرکات ترکیبی",
+    "name": "تراستر هالتر",
+    "aliases": "",
+    "id": "f7Y9eDZ",
+    "en": "barbell thruster"
+  },
+  {
+    "group": "حرکات ترکیبی",
+    "name": "برپی",
+    "aliases": "",
+    "id": "dK9394r",
+    "en": "burpee"
+  },
+  {
+    "group": "حرکات ترکیبی",
+    "name": "کوهنوردی",
+    "aliases": "",
+    "id": "RJgzwny",
+    "en": "mountain climber"
+  },
+  {
+    "group": "کاردیو",
+    "name": "دویدن روی تردمیل",
+    "aliases": "",
+    "key": "treadmill"
+  },
+  {
+    "group": "کاردیو",
+    "name": "پیاده‌روی شیب‌دار روی تردمیل",
+    "aliases": "",
+    "id": "rjiM4L3",
+    "en": "walking on incline treadmill"
+  },
+  {
+    "group": "کاردیو",
+    "name": "دوچرخه ثابت",
+    "aliases": "",
+    "id": "H1PESYI",
+    "en": "stationary bike run"
+  },
+  {
+    "group": "کاردیو",
+    "name": "الپتیکال",
+    "aliases": "",
+    "id": "rjtuP6X",
+    "en": "walk elliptical cross trainer"
+  },
+  {
+    "group": "کاردیو",
+    "name": "طناب‌زدن",
+    "aliases": "",
+    "key": "rope"
+  },
+  {
+    "id": "A9qxk2F",
+    "name": "شنا کماندار",
+    "group": "سینه",
+    "aliases": ""
+  },
+  {
+    "id": "7xI5MXA",
+    "name": "پرس سینه سیم‌کش",
+    "group": "سینه",
+    "aliases": ""
+  },
+  {
+    "id": "7saC5zz",
+    "name": "فلای زیر سینه سیم‌کش",
+    "group": "سینه",
+    "aliases": ""
+  },
+  {
+    "id": "tBWXbIT",
+    "name": "فلای بالا سینه سیم‌کش",
+    "group": "سینه",
+    "aliases": ""
+  },
+  {
+    "id": "wigSg76",
+    "name": "شنا کف زدن",
+    "group": "سینه",
+    "aliases": ""
+  },
+  {
+    "id": "i6LWjok",
+    "name": "پول‌اور هالتر",
+    "group": "پشت",
+    "aliases": ""
+  },
+  {
+    "id": "RVwzP10",
+    "name": "لت پول‌داون سیم‌کش",
+    "group": "پشت",
+    "aliases": ""
+  },
+  {
+    "id": "f4xtKBj",
+    "name": "بارفیکس کمکی",
+    "group": "پشت",
+    "aliases": ""
+  },
+  {
+    "id": "DptumMx",
+    "name": "لت پول‌داون باریک کش",
+    "group": "پشت",
+    "aliases": ""
+  },
+  {
+    "id": "mExgrF9",
+    "name": "بارفیکس روی نیمکت",
+    "group": "پشت",
+    "aliases": ""
+  },
+  {
+    "id": "TFA88iB",
+    "name": "نشر از جلو کش",
+    "group": "سرشانه",
+    "aliases": ""
+  },
+  {
+    "id": "u2X71Np",
+    "name": "نشر از جلو سیم‌کش",
+    "group": "سرشانه",
+    "aliases": ""
+  },
+  {
+    "id": "QfAKy1G",
+    "name": "پرس کوبایی دمبل",
+    "group": "سرشانه",
+    "aliases": ""
+  },
+  {
+    "id": "b2Uoz54",
+    "name": "نشر از جلو هالتر",
+    "group": "سرشانه",
+    "aliases": ""
+  },
+  {
+    "id": "cALKspW",
+    "name": "زیربغل ایستاده سیم‌کش",
+    "group": "سرشانه",
+    "aliases": ""
+  },
+  {
+    "id": "NvfE43H",
+    "name": "جلو بازو تمرکزی سیم‌کش",
+    "group": "جلو بازو",
+    "aliases": ""
+  },
+  {
+    "id": "qAmNMJY",
+    "name": "جلو بازو بالا دمبل",
+    "group": "جلو بازو",
+    "aliases": ""
+  },
+  {
+    "id": "IENzBdA",
+    "name": "جلو بازو درگ هالتر",
+    "group": "جلو بازو",
+    "aliases": ""
+  },
+  {
+    "id": "P2lNrGL",
+    "name": "جلو بازو لارنس سیم‌کش",
+    "group": "جلو بازو",
+    "aliases": ""
+  },
+  {
+    "id": "HEJ6DIX",
+    "name": "پشت بازو کیک‌بک سیم‌کش",
+    "group": "پشت بازو",
+    "aliases": ""
+  },
+  {
+    "id": "s5PdDyY",
+    "name": "پرس تیت دمبل",
+    "group": "پشت بازو",
+    "aliases": ""
+  },
+  {
+    "id": "EMpUwRI",
+    "name": "پشت بازو خوابیده هالتر",
+    "group": "پشت بازو",
+    "aliases": ""
+  },
+  {
+    "id": "x6KpKpq",
+    "name": "شنا دست باریک",
+    "group": "پشت بازو",
+    "aliases": ""
+  },
+  {
+    "id": "vUTfFHw",
+    "name": "جلو ساعد کش",
+    "group": "ساعد",
+    "aliases": ""
+  },
+  {
+    "id": "LrV4s90",
+    "name": "جلو ساعد سیم‌کش",
+    "group": "ساعد",
+    "aliases": ""
+  },
+  {
+    "id": "mtXengz",
+    "name": "انگشت ساعد دمبل",
+    "group": "ساعد",
+    "aliases": ""
+  },
+  {
+    "id": "gfk9kD4",
+    "name": "اسکات بالای سر هالتر",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "xdYPUtE",
+    "name": "اسکات سیسی",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "Gu2rNJd",
+    "name": "اسکات صندلی اسمیت",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "gFyFj9z",
+    "name": "لانج پله دمبل",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "FkBIE6a",
+    "name": "پشت پا خوابیده دمبل",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "SiWCcTN",
+    "name": "پاور کلین",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "VedGSby",
+    "name": "پشت پا کمکی",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "E4R8Hz1",
+    "name": "هیپ لیفت کش",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "VtTbiP3",
+    "name": "پول‌ترا کش",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "5VCj6iH",
+    "name": "اسکات هک هالتر",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "VaP75jl",
+    "name": "لانج عقب هالتر",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "u5ESqzH",
+    "name": "ساق پا خری",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "Y4QlY8z",
+    "name": "ساق پا اسمیت",
+    "group": "پا",
+    "aliases": ""
+  },
+  {
+    "id": "2gPfomN",
+    "name": "کرانچ سه‌چهارم",
+    "group": "شکم",
+    "aliases": ""
+  },
+  {
+    "id": "1ZFqTDN",
+    "name": "دوچرخه‌ی هوایی",
+    "group": "شکم",
+    "aliases": ""
+  },
+  {
+    "id": "qaZVsGk",
+    "name": "لمس پاشنه‌ها",
+    "group": "شکم",
+    "aliases": ""
+  },
+  {
+    "id": "tZkGYZ9",
+    "name": "کرانچ دوچرخه کش",
+    "group": "شکم",
+    "aliases": ""
+  },
+  {
+    "id": "wnEscH8",
+    "name": "سیت‌آپ پرس هالتر",
+    "group": "شکم",
+    "aliases": ""
+  },
+  {
+    "id": "8DiFDVA",
+    "name": "نشر خم دمبل",
+    "group": "سرشانه",
+    "aliases": ""
+  }
 ]

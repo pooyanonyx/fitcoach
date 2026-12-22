@@ -833,14 +833,48 @@ function openExercisePreview(ex) {
   });
 }
 
-function openExercisePicker(onPick) {
+function openExercisePicker(onConfirm) {
   openSheet(async (body, close) => {
+    const selected = new Map(); // id -> exercise
     let groups = [];
     let group = '';
     let searchTimer;
     const cats = el('div', {className: 'catgrid'});
     const input = el('input', {placeholder: 'جستجوی نام حرکت (اختیاری)'});
     const results = el('div', {className: 'picker-results'});
+    const selectedWrap = el('div', {className: 'picker-selected'});
+    const confirmBtn = btn('تأیید و ادامه', () => {}, 'wide', 'check');
+    confirmBtn.disabled = true;
+    function updateConfirm() {
+      const n = selected.size;
+      confirmBtn.disabled = n === 0;
+      confirmBtn.textContent = n ? `تأیید ${fa(n)} حرکت و ادامه` : 'تأیید و ادامه';
+    }
+    function renderSelected() {
+      selectedWrap.replaceChildren();
+      if (!selected.size) {
+        selectedWrap.append(T('p', 'هنوز حرکتی انتخاب نشده است.', 'muted small'));
+        updateConfirm(); return;
+      }
+      selectedWrap.append(T('div', `حرکات انتخاب‌شده (${fa(selected.size)})`, 'nm small'));
+      for (const ex of selected.values()) {
+        const row = el('div', {className: 'item'},
+          el('div', {className: 'grow'}, T('div', ex.name, 'nm'), T('div', `${ex.group}${ex.equipment ? ' · ' + ex.equipment : ''}`, 'exmeta')));
+        row.append(iconBtn('x', 'حذف از انتخاب', () => { selected.delete(ex.id); renderSelected(); refreshPlusButtons(); }, 'iconbtn sm'));
+        selectedWrap.append(row);
+      }
+      updateConfirm();
+    }
+    function refreshPlusButtons() {
+      results.querySelectorAll('.picker-plus').forEach(b => {
+        const id = b.getAttribute('data-id');
+        const on = selected.has(id);
+        b.textContent = '';
+        // keep icon via class only; update title
+        b.title = on ? 'انتخاب شده (برای حذف کلیک کنید)' : 'افزودن حرکت';
+        b.classList.toggle('ok', on);
+      });
+    }
     function drawCats(active) {
       cats.replaceChildren(
         el('button', {type: 'button', className: active === '' ? 'on' : '', textContent: 'همه', onclick: () => { group = ''; drawCats(''); load(); }}),
@@ -857,18 +891,35 @@ function openExercisePicker(onPick) {
         if (!groups.length && d.groups) { groups = d.groups; drawCats(group); }
         if (!d.items.length) { results.replaceChildren(EMPTY('حرکتی با این فیلتر پیدا نشد.', 'search')); return; }
         results.replaceChildren(...d.items.map(ex => {
+          const isSelected = selected.has(ex.id);
           const row = el('div', {className: 'exrow'},
             el('div', {className: 'grow'}, el('div', {className: 'exname'}, el('span', {}, ex.name), (ex.media || []).length ? mediaIcons(ex.media) : null),
               T('div', `${ex.group}${ex.equipment ? ' · ' + ex.equipment : ''}`, 'exmeta')));
           if ((ex.media || []).length) row.append(iconBtn('eye', 'پیش‌نمایش حرکت', () => openExercisePreview(ex), 'iconbtn sm'));
-          row.append(iconBtn('plus', 'افزودن حرکت', () => { onPick(ex); close(); }, 'iconbtn sm'));
+          const plus = iconBtn(isSelected ? 'check' : 'plus', isSelected ? 'انتخاب شده' : 'افزودن حرکت', () => {
+            if (selected.has(ex.id)) selected.delete(ex.id); else selected.set(ex.id, ex);
+            plus.classList.toggle('ok', selected.has(ex.id));
+            plus.title = selected.has(ex.id) ? 'انتخاب شده (برای حذف کلیک کنید)' : 'افزودن حرکت';
+            renderSelected();
+          }, 'iconbtn sm picker-plus');
+          plus.setAttribute('data-id', ex.id);
+          if (isSelected) plus.classList.add('ok');
+          row.append(plus);
           return row;
         }));
       } catch (x) { results.replaceChildren(el('div', {className: 'error-box'}, x.message || String(x))); }
     }
     input.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(load, 260); };
-    body.append(T('h3', 'انتخاب حرکت از کتابخانه'), T('p', 'دسته‌بندی را انتخاب کنید، جستجو کنید یا پیش‌نمایش حرکت را ببینید.', 'muted small'),
-      T('label', 'دسته‌بندی‌ها'), cats, input, results);
+    confirmBtn.onclick = () => {
+      if (!selected.size) return;
+      onConfirm(Array.from(selected.values()));
+      close();
+    };
+    body.append(T('h3', 'انتخاب حرکت از کتابخانه'), T('p', 'چند حرکت را پیاپی انتخاب کنید، سپس «تأیید» را بزنید.', 'muted small'),
+      T('label', 'حرکات انتخاب‌شده'), selectedWrap,
+      T('label', 'دسته‌بندی‌ها'), cats, input, results,
+      el('div', {className: 'btnrow'}, confirmBtn));
+    renderSelected();
     const first = await api('exercises?limit=1').catch(() => null);
     if (first && first.groups) { groups = first.groups; drawCats(group); }
     await load();
@@ -993,8 +1044,8 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
           };
           renderItems();
           const head = el('div', {className: 'head'}, T('h4', `جلسه ${fa(si + 1)}`),
-            btn('افزودن حرکت', () => openExercisePicker(ex => {
-              s.items.push({id: ex.id, name: ex.name, sets: '', reps: '', rest: '', notes: ''}); renderItems();
+            btn('افزودن حرکت', () => openExercisePicker(exs => {
+              exs.forEach(ex => s.items.push({id: ex.id, name: ex.name, sets: '', reps: '', rest: '', notes: ''})); renderItems();
             }), 'sm', 'plus'));
           const box = el('div', {className: 'session'}, head, st, sn, itemsWrap);
           if (state.sessions.length > 1) {
