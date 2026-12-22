@@ -19,10 +19,14 @@ def review_caption(inv: Invoice, duplicate: Invoice | None = None) -> str:
     warn = (f"⚠️ <b>هشدار:</b> همین تصویر رسید قبلاً برای فاکتور #{duplicate.id} هم ثبت شده است!\n\n"
             if duplicate else "")
     sim = "🧪 <b>فاکتور شبیه‌سازی (توسعه)</b>\n" if inv.is_simulated else ""
+    label = inv.product.title if inv.product_id and inv.product is not None else PLAN_LABEL[inv.plan]
+    money_line = (f"مبلغ کل: {money(inv.original_amount or inv.amount)} | از کیف پول: {money(inv.wallet_used)}\n"
+                  f"قابل پرداخت: <b>{money(inv.amount)}</b> تومان" if inv.wallet_used
+                  else f"مبلغ: <b>{money(inv.amount)}</b> تومان")
     return (f"🧾 <b>رسید پرداخت</b>\n{sim}{warn}"
             f"فاکتور: #{inv.id}\nخریدار: {esc(u.full_name)} (@{esc(u.username or '-')})\n"
-            f"شناسه: <code>{u.telegram_id}</code>\nطرح: {PLAN_LABEL[inv.plan]}\n"
-            f"مبلغ: <b>{money(inv.amount)}</b> تومان\nکارت مقصد: <code>{format_card(inv.card_number) or '—'}</code>\n"
+            f"شناسه: <code>{u.telegram_id}</code>\nطرح: {esc(label)}\n"
+            f"{money_line}\nکارت مقصد: <code>{format_card(inv.card_number) or '—'}</code>\n"
             f"زمان ارسال: {fmt_date(inv.receipt_sent_at, True)}"
             + (f"\n\n📝 رسید متنی:\n{esc(inv.receipt_text[:500])}" if inv.receipt_text else ""))
 

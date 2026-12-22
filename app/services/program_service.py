@@ -33,7 +33,7 @@ async def create_draft(session: AsyncSession, coach_id: int, athlete_id: int | N
     """athlete_id=None → برنامه‌ی مستقل. اگر ورزشکار داده شود باید متعلق به همین مربی باشد (بررسی در سرویس)."""
     if athlete_id is not None and await athlete_of_coach(session, coach_id, athlete_id) is None:
         raise ProgramError("این ورزشکار متعلق به شما نیست.")
-    p = Program(coach_id=coach_id, athlete_id=athlete_id, title=title)
+    p = Program(coach_id=coach_id, athlete_id=athlete_id, title=title, temp=True)
     session.add(p)
     await session.flush()
     await session.refresh(p, ["items", "days"])
@@ -43,6 +43,105 @@ async def create_draft(session: AsyncSession, coach_id: int, athlete_id: int | N
 async def get_for_coach(session: AsyncSession, coach_id: int, program_id: int, *, fresh=False) -> Program | None:
     p = await session.get(Program, program_id, populate_existing=fresh)
     return p if p and p.coach_id == coach_id else None
+
+
+# ---------------- هویت ورزشکار برنامه ----------------
+def athlete_display(p: Program, athlete: Athlete | None = None) -> str:
+    """نام ورزشکار: اول اطلاعات ثبت‌شده روی برنامه، سپس حساب ورزشکار قدیمی."""
+    if p.athlete_name:
+        return p.athlete_name
+    if athlete is not None:
+        return athlete.user.full_name or athlete.user.username or f"ورزشکار {athlete.id}"
+    return ""
+
+
+async def athlete_of_program(session: AsyncSession, p: Program) -> Athlete | None:
+    return await session.get(Athlete, p.athlete_id) if p.athlete_id is not None else None
+
+
+def athlete_identity(p: Program, new_name: str | None = None) -> str:
+    """شناسه‌ی منطقی ورزشکار برای تشخیص «واگذاری به ورزشکار دیگر»."""
+    if p.athlete_id is not None:
+        return f"id:{p.athlete_id}"
+    name = p.athlete_name if new_name is None else new_name
+    return "name:" + " ".join((name or "").split()).lower() if (name or "").strip() else ""
+
+
+async def set_athlete_info(session: AsyncSession, p: Program, *, name: str | None = None,
+                           weight: str | None = None, height: str | None = None,
+                           notes: str | None = None) -> None:
+    if name is not None:
+        clean = " ".join(str(name).split())[:120]
+        p.athlete_name = clean or None
+    p.athlete_weight = (" ".join(str(weight).split())[:20] or None) if weight is not None else p.athlete_weight
+    p.athlete_height = (" ".join(str(height).split())[:20] or None) if height is not None else p.athlete_height
+    if notes is not None:
+        p.athlete_notes = str(notes).strip()[:1000] or None
+    await session.flush()
+
+
+async def update_athlete_info(session: AsyncSession, p: Program, *, name: str, weight: str | None = None,
+                              height: str | None = None, notes: str | None = None) -> bool:
+    """ثبت/ویرایش اطلاعات ورزشکار. تغییر ورزشکارِ برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد؛ ویرایش همان ورزشکار رایگان است.
+
+    خروجی: True اگر به‌خاطر واگذاری به ورزشکار دیگر ۱ اعتبار مصرف شد.
+    """
+    clean_name = " ".join(str(name or "").split())[:120]
+    athlete = await athlete_of_program(session, p)
+    current = athlete_display(p, athlete)
+    old_identity = athlete_identity(p)
+    if p.athlete_id is not None and clean_name != current:
+        new_identity = ("name:" + clean_name.lower()) if clean_name else ""
+    else:
+        new_identity = athlete_identity(p, new_name=clean_name)
+    if p.confirmed_at is not None and len(clean_name) < 2:
+        raise ProgramError("نام ورزشکار را وارد کنید.")
+    charged = False
+    if p.confirmed_at is not None and old_identity and new_identity and new_identity != old_identity:
+        if not await credit_service.consume(session, p.coach_id, f"assign:{p.id}:{utcnow().timestamp():.6f}"):
+            raise ProgramError("برای واگذاری این برنامه به ورزشکار دیگر ۱ اعتبار لازم است. "
+                               + credit_service.RULES)
+        charged = True
+    if p.athlete_id is not None and clean_name != current:
+        p.athlete_id = None
+    await set_athlete_info(session, p, name=clean_name, weight=weight, height=height, notes=notes)
+    if p.confirmed_at is not None:
+        from app.services import plan_links
+        plan_links.touch(p)
+    return charged
+
+
+async def copy_plan(session: AsyncSession, coach_id: int, source: Program) -> Program:
+    """کپی برنامه به پیش‌نویس تازه‌ی تأییدنشده؛ مصرف اعتبار هنگام «تأیید و ذخیره» انجام می‌شود."""
+    title = (source.title[:112] + " (کپی)").strip() if source.title else "برنامه جدید"
+    p = await create_draft(session, coach_id, None, title)
+    p.notes = source.notes
+    p.athlete_name, p.athlete_weight = source.athlete_name, source.athlete_weight
+    p.athlete_height, p.athlete_notes = source.athlete_height, source.athlete_notes
+    if source.days:
+        await set_session_count(session, p, len(source.days))
+        for i, (_, day, items) in enumerate(sessions(source, with_empty=True)):
+            target_day = p.days[i].id if p.days else None
+            if target_day:
+                await set_session(session, p, target_day, title=day.title if day else "",
+                                  notes=day.notes if day else "")
+            for it in items:
+                ex = it.exercise
+                if ex is None or ex.coach_id is not None or ex.is_archived:
+                    continue   # حرکت غیرفعال/حذف‌شده کپی نمی‌شود
+                new_item = await add_exercise(session, p, ex, target_day)
+                await update_item(session, p, new_item.id, sets=it.sets, reps=it.reps,
+                                  rest_seconds=it.rest_seconds, notes=it.notes)
+    else:
+        for it in source.items:
+            ex = it.exercise
+            if ex is None or ex.coach_id is not None or ex.is_archived:
+                continue
+            new_item = await add_exercise(session, p, ex)
+            await update_item(session, p, new_item.id, sets=it.sets, reps=it.reps,
+                              rest_seconds=it.rest_seconds, notes=it.notes)
+    await session.flush()
+    return p
 
 
 async def get_for_athlete(session: AsyncSession, athlete_id: int, program_id: int) -> Program | None:

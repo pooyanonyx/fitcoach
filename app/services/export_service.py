@@ -66,6 +66,7 @@ class ProgramView:
     date: str
     notes: str | None
     items: list[ItemView]
+    athlete_details: str | None = None
 
 
 def _thumb(storage: LocalStorage, path: str | None) -> bytes | None:
@@ -113,8 +114,17 @@ async def build_view(session: AsyncSession, storage: LocalStorage, program: Prog
             # فقط وقتی لینک واقعاً GIF را نشان می‌دهد: حرکت مرکزی، فعال و دارای GIF
             gif_link=links.get(ex.id) if ex else None,
         ))
-    return ProgramView(program.title, cname, (athlete.user.full_name or "ورزشکار") if athlete else None,
-                       fmt_date(program.published_at or program.created_at), program.notes, items)
+    aname = ps.athlete_display(program, athlete) or None
+    details = []
+    if program.athlete_weight:
+        details.append(f"وزن: {program.athlete_weight}")
+    if program.athlete_height:
+        details.append(f"قد: {program.athlete_height}")
+    if program.athlete_notes:
+        details.append(program.athlete_notes)
+    return ProgramView(program.title, cname, aname,
+                       fmt_date(program.published_at or program.created_at), program.notes, items,
+                       " · ".join(details) or None)
 
 
 # ---------------- PDF ----------------
@@ -198,6 +208,8 @@ def build_pdf(v: ProgramView) -> bytes:
 
     story = [P(v.title, h1)]
     meta = [f"مربی: {v.coach_name}"] + ([f"ورزشکار: {v.athlete_name}"] if v.athlete_name else []) + [f"تاریخ: {v.date}"]
+    if v.athlete_details:
+        meta.append(v.athlete_details)
     story.append(P("   |   ".join(meta), S("m", 9, color=colors.HexColor("#566573"))))
     if v.notes:
         story += [Spacer(1, 2 * mm), P(v.notes, body)]
@@ -284,6 +296,8 @@ def build_xlsx(v: ProgramView) -> bytes:
     ws.append([v.title])
     ws["A1"].font = Font(bold=True, size=16, color="1B4F72")
     info = [("مربی", v.coach_name)] + ([("ورزشکار", v.athlete_name)] if v.athlete_name else []) + [("تاریخ", v.date)]
+    if v.athlete_details:
+        info.append(("مشخصات ورزشکار", v.athlete_details))
     if v.notes:
         info.append(("توضیحات", v.notes))
     for k, val in info:
@@ -396,6 +410,8 @@ def _header(v: ProgramView) -> list[Line]:
     lines.append((f"👤 مربی: {v.coach_name}", False))
     if v.athlete_name:
         lines.append((f"ورزشکار: {v.athlete_name}", False))
+    if v.athlete_details:
+        lines.append((f"مشخصات: {v.athlete_details}", False))
     lines.append((f"📅 {_fa(v.date)}", False))
     return lines
 

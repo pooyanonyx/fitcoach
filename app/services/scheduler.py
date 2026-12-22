@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.database.models import Coach, Invoice, InvoiceStatus, Subscription
+from app.services import cleanup_service
 from app.services import payment_service, settings_service as cfg
 from app.services.notification_service import safe_send
 from app.services.storage import LocalStorage
@@ -20,12 +21,20 @@ log = logging.getLogger(__name__)
 INTERVAL = 60
 
 
+_last_orphan_scan = None
+
+
 async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage: LocalStorage) -> None:
     for inv in await payment_service.expire_stale(session):
         await safe_send(bot, inv.coach.user.telegram_id,
                         f"⌛ مهلت پرداخت فاکتور #{inv.id} تمام شد. برای ادامه فاکتور جدید بسازید.")
 
     now = utcnow()
+    await cleanup_service.purge_plans(session, now)
+    global _last_orphan_scan
+    if _last_orphan_scan is None or now - _last_orphan_scan > timedelta(hours=6):
+        _last_orphan_scan = now
+        await cleanup_service.purge_orphans(session, storage, now)
     for inv in (await session.execute(select(Invoice).where(
             Invoice.status == InvoiceStatus.PENDING, Invoice.expiry_reminded.is_(False),
             Invoice.expires_at <= now + timedelta(minutes=10), Invoice.expires_at > now))).scalars().all():
@@ -71,7 +80,7 @@ async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage:
 async def purge_receipts(session: AsyncSession, storage: LocalStorage, now) -> None:
     """۲۴ ساعت پس از تأیید/رد: عکس و متن رسید پاک می‌شود؛ سابقه‌ی پرداخت (و hash ضدتکرار) می‌ماند."""
     for inv in (await session.execute(select(Invoice).where(
-            Invoice.status.in_([InvoiceStatus.APPROVED, InvoiceStatus.REJECTED]),
+            Invoice.status.in_([InvoiceStatus.APPROVED, InvoiceStatus.REJECTED, InvoiceStatus.REFUNDED]),
             Invoice.reviewed_at <= now - timedelta(hours=24),
             or_(Invoice.receipt_path.is_not(None), Invoice.receipt_file_id.is_not(None),
                 Invoice.receipt_text.is_not(None))))).scalars().all():

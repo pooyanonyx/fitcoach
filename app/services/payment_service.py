@@ -1,4 +1,11 @@
-"""پرداخت دستی: فاکتور یک‌ساعته → رسید → تأیید/رد ادمین → فعال‌سازی اشتراک."""
+"""پرداخت دستی + کیف پول: فاکتور → کسر اختیاری از کیف پول → رسید باقی‌مانده → تأیید/رد ادمین → فعال‌سازی.
+
+نکات مالی:
+- کسر کیف پول فقط یک بار با ref یکتا («inv:<id>:wallet») انجام می‌شود.
+- لغو/انقضا/رد/برگشت فاکتور، سهم کیف پول را با ref یکتا برمی‌گرداند.
+- پرداخت کامل با کیف پول بدون نیاز به رسید فوراً تکمیل می‌شود.
+- تأیید/فعال‌سازی با UPDATE شرطی و قید یکتای subscriptions.invoice_id از پردازش دوباره جلوگیری می‌کند.
+"""
 from __future__ import annotations
 
 import csv
@@ -6,13 +13,15 @@ import hashlib
 import io
 from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.database.models import Coach, Invoice, InvoiceStatus, Plan, Role, Subscription, User
+from app.database.models import (
+    Coach, Invoice, InvoiceStatus, Plan, Product, Role, Subscription, User,
+)
 from app.security.audit import record_audit
-from app.services import settings_service as cfg
+from app.services import credit_service, referral_service, settings_service as cfg, wallet_service as wallet
 from app.services.subscription_service import PLAN_DAYS, PLAN_LABEL, grant_days
 from app.utils.dates import as_utc, fmt_date, utcnow
 
@@ -20,37 +29,188 @@ STATUS_LABEL = {
     InvoiceStatus.PENDING: "⏳ در انتظار پرداخت", InvoiceStatus.RECEIPT_SENT: "🧾 در انتظار تأیید",
     InvoiceStatus.APPROVED: "✅ تأیید شده", InvoiceStatus.REJECTED: "❌ رد شده",
     InvoiceStatus.EXPIRED: "⌛ منقضی شده", InvoiceStatus.CANCELLED: "🚫 لغو شده",
+    InvoiceStatus.REFUNDED: "↩️ برگشت وجه",
 }
+DEFAULT_PACKAGE_CODE = "credits_20"
+DEFAULT_PACKAGE_CREDITS = 20
 
 
 class PaymentError(Exception):
     pass
 
 
-async def create_invoice(session: AsyncSession, settings: Settings, coach_id: int, plan: Plan) -> Invoice:
-    if plan not in PLAN_DAYS:
-        raise PaymentError("طرح نامعتبر است.")
-    amount = await cfg.get_value(session, settings, "price_monthly" if plan == Plan.MONTHLY else "price_yearly")
-    sim = await cfg.get_value(session, settings, "payment_simulation")
-    card = await cfg.get_value(session, settings, "card_number")
-    owner = await cfg.get_value(session, settings, "card_owner")
-    if not sim and not card:
-        raise PaymentError("اطلاعات کارت هنوز توسط ادمین تنظیم نشده است. با پشتیبانی تماس بگیرید.")
-    if amount <= 0:
+# ---------------- محصولات (بسته‌های اعتبار) ----------------
+async def ensure_default_products(session: AsyncSession, settings: Settings) -> None:
+    """بسته‌ی پیش‌فرض ۲۰ اعتباری را در صورت نبودن می‌سازد (قیمت اولیه از PRICE_CREDITS_20)."""
+    exists = (await session.execute(select(Product.id).where(Product.code == DEFAULT_PACKAGE_CODE))).first()
+    if exists is None:
+        price = int(getattr(settings, "price_credits_20", 500000) or 0)
+        session.add(Product(code=DEFAULT_PACKAGE_CODE, kind="credits",
+                             title=f"بسته {DEFAULT_PACKAGE_CREDITS} اعتبار ساخت برنامه",
+                             credits=DEFAULT_PACKAGE_CREDITS, price=price, active=True, sort=10))
+        await session.flush()
+
+
+async def list_products(session: AsyncSession, *, kind: str | None = None,
+                        active_only: bool = True) -> list[Product]:
+    stmt = select(Product)
+    if kind:
+        stmt = stmt.where(Product.kind == kind)
+    if active_only:
+        stmt = stmt.where(Product.active.is_(True))
+    return list((await session.execute(stmt.order_by(Product.sort, Product.id))).scalars().all())
+
+
+def _clean_product_title(raw: str) -> str:
+    title = " ".join(str(raw or "").split())[:120]
+    if len(title) < 2:
+        raise PaymentError("نام محصول خیلی کوتاه است.")
+    return title
+
+
+async def create_product(session: AsyncSession, *, title: str, credits: int, price: int,
+                         code: str | None = None, sort: int = 0, active: bool = True) -> Product:
+    if credits < 1 or credits > 1000:
+        raise PaymentError("تعداد اعتبار باید بین ۱ تا ۱۰۰۰ باشد.")
+    if price < 1 or price > 10**11:
+        raise PaymentError("قیمت نامعتبر است.")
+    code = (code or f"pkg_{utcnow():%Y%m%d%H%M%S%f}")[:32]
+    if (await session.execute(select(Product.id).where(Product.code == code))).first():
+        raise PaymentError("کد محصول تکراری است.")
+    p = Product(code=code, kind="credits", title=_clean_product_title(title), credits=int(credits),
+                price=int(price), active=active, sort=int(sort))
+    session.add(p)
+    await session.flush()
+    return p
+
+
+async def update_product(session: AsyncSession, product: Product, **fields) -> Product:
+    if "title" in fields and fields["title"] is not None:
+        product.title = _clean_product_title(fields["title"])
+    if "credits" in fields and fields["credits"] is not None:
+        c = int(fields["credits"])
+        if not 1 <= c <= 1000:
+            raise PaymentError("تعداد اعتبار باید بین ۱ تا ۱۰۰۰ باشد.")
+        product.credits = c
+    if "price" in fields and fields["price"] is not None:
+        v = int(fields["price"])
+        if not 1 <= v <= 10**11:
+            raise PaymentError("قیمت نامعتبر است.")
+        product.price = v
+    if "active" in fields and fields["active"] is not None:
+        product.active = bool(fields["active"])
+    if "sort" in fields and fields["sort"] is not None:
+        product.sort = int(fields["sort"])
+    await session.flush()
+    return product
+
+
+def invoice_label(inv: Invoice, product: Product | None = None) -> str:
+    if product is not None:
+        return product.title
+    if inv.plan == Plan.CREDITS:
+        return inv.product.title if inv.product_id and getattr(inv, "product", None) else "بسته اعتبار"
+    return PLAN_LABEL.get(inv.plan, inv.plan.value)
+
+
+# ---------------- فاکتور ----------------
+async def _resolve_purchase(session: AsyncSession, settings: Settings, plan: Plan | None,
+                            product_id: int | None) -> tuple[Plan, int, int, Product | None]:
+    product = None
+    if product_id is not None:
+        product = await session.get(Product, product_id)
+        if product is None or not product.active:
+            raise PaymentError("این محصول در دسترس نیست.")
+        if product.kind == "credits":
+            plan = Plan.CREDITS
+            credits = int(product.credits)
+        else:
+            plan = product.plan or plan
+            credits = 0
+        if plan not in PLAN_DAYS and plan != Plan.CREDITS:
+            raise PaymentError("طرح محصول نامعتبر است.")
+        price = int(product.price)
+    else:
+        if plan is None or plan not in PLAN_DAYS:
+            raise PaymentError("طرح نامعتبر است.")
+        price = int(await cfg.get_value(session, settings, "price_monthly" if plan == Plan.MONTHLY else "price_yearly"))
+        credits = 0
+    if price <= 0:
         raise PaymentError("قیمت این طرح هنوز تنظیم نشده است.")
+    return plan, price, credits, product
+
+
+async def _refund_wallet(session: AsyncSession, inv: Invoice, reason: str) -> None:
+    if inv.wallet_used and inv.wallet_used > 0:
+        await wallet.apply(session, inv.coach_id, int(inv.wallet_used), "refund",
+                           ref=f"inv:{inv.id}:wallet_refund", description=reason[:300], invoice_id=inv.id)
+
+
+async def _grant_purchase(session: AsyncSession, inv: Invoice, actor_user_id: int | None = None) -> Subscription | None:
+    """اعطای مزایای خرید تأییدشده. فراخواننده باید status=APPROVED را اتمی ثبت کرده باشد."""
+    user = inv.coach.user
+    if user.role is None:       # خرید بدون کد: با تأیید پرداخت، حساب مربی فعال می‌شود
+        user.role = Role.COACH
+        await record_audit(session, action="coach.activated", actor_user_id=actor_user_id,
+                           target_type="coach", target_id=inv.coach_id, details={"via": "purchase"})
+    if inv.credits and inv.credits > 0:
+        await credit_service.add(session, inv.coach_id, int(inv.credits), "pkg",
+                                 ref=f"inv:{inv.id}:credits", actor=actor_user_id)
+        await record_audit(session, action="credits.purchased", actor_user_id=actor_user_id,
+                           target_type="invoice", target_id=inv.id,
+                           details={"credits": inv.credits, "coach_id": inv.coach_id})
+        return None
+    if inv.plan in PLAN_DAYS:
+        return await grant_days(session, inv.coach_id, PLAN_DAYS[inv.plan], inv.plan, invoice_id=inv.id)
+    raise PaymentError("طرح این فاکتور نامعتبر است.")
+
+
+async def create_invoice(session: AsyncSession, settings: Settings, coach_id: int, plan: Plan | None = None,
+                         *, product_id: int | None = None, use_wallet: bool = True) -> Invoice:
+    plan, price, credits, product = await _resolve_purchase(session, settings, plan, product_id)
+    # یک رسید در انتظار بررسی: فاکتور جدید ساخته نمی‌شود
     if (await session.execute(select(Invoice.id).where(
             Invoice.coach_id == coach_id, Invoice.status == InvoiceStatus.RECEIPT_SENT).limit(1))).first():
         raise PaymentError("رسید قبلی شما در انتظار بررسی است؛ تا اعلام نتیجه فاکتور جدید ساخته نمی‌شود.")
-    # فاکتورهای باز قبلی (بدون رسید) لغو می‌شوند؛ فاکتور دارای رسید دست‌نخورده می‌ماند.
-    await session.execute(
-        update(Invoice).where(Invoice.coach_id == coach_id, Invoice.status == InvoiceStatus.PENDING)
-        .values(status=InvoiceStatus.CANCELLED)
-    )
+    sim = await cfg.get_value(session, settings, "payment_simulation")
+    card = await cfg.get_value(session, settings, "card_number")
+    owner = await cfg.get_value(session, settings, "card_owner")
+    balance = await wallet.balance(session, coach_id)
+    wallet_used = min(balance, price) if use_wallet and balance > 0 else 0
+    payable = price - wallet_used
+    if payable > 0 and not sim and not card:
+        raise PaymentError("اطلاعات کارت هنوز توسط ادمین تنظیم نشده است. با پشتیبانی تماس بگیرید.")
+    # فاکتورهای باز قبلی (بدون رسید) لغو و سهم کیف پولشان برمی‌گردد؛ فاکتور دارای رسید دست‌نخورده می‌ماند.
+    for old in (await session.execute(
+            select(Invoice).where(Invoice.coach_id == coach_id, Invoice.status == InvoiceStatus.PENDING)
+    )).scalars().all():
+        old.status = InvoiceStatus.CANCELLED
+        await _refund_wallet(session, old, f"لغو فاکتور #{old.id} به‌خاطر فاکتور جدید")
     minutes = await cfg.get_value(session, settings, "invoice_minutes")
-    inv = Invoice(coach_id=coach_id, plan=plan, amount=amount, card_number=card, card_owner=owner,
-                  is_simulated=bool(sim), expires_at=utcnow() + timedelta(minutes=minutes))
+    coach = await session.get(Coach, coach_id)
+    if coach is None:
+        raise PaymentError("حساب مربی پیدا نشد.")
+    inv = Invoice(coach_id=coach_id, plan=plan, amount=payable, original_amount=price, wallet_used=0,
+                  product_id=product.id if product else None, credits=credits,
+                  card_number=card, card_owner=owner, is_simulated=bool(sim),
+                  expires_at=utcnow() + timedelta(minutes=minutes), coach=coach, product=product)
     session.add(inv)
     await session.flush()
+    if wallet_used > 0:
+        await wallet.apply(session, coach_id, -wallet_used, "purchase", ref=f"inv:{inv.id}:wallet",
+                           description=f"پرداخت از کیف پول برای فاکتور #{inv.id}", invoice_id=inv.id)
+        inv.wallet_used = wallet_used
+        await session.flush()
+    if payable == 0:   # پرداخت کامل با کیف پول؛ بدون نیاز به رسید
+        inv.status = InvoiceStatus.APPROVED
+        inv.reviewed_at = utcnow()
+        await session.flush()
+        await _grant_purchase(session, inv)
+        await record_audit(session, action="payment.approved", actor_user_id=None,
+                           target_type="invoice", target_id=inv.id,
+                           details={"coach_id": inv.coach_id, "plan": inv.plan.value,
+                                    "amount": inv.amount, "via": "wallet"})
+        await referral_service.qualify_for_invoice(session, inv)
     return inv
 
 
@@ -95,7 +255,7 @@ async def submit_receipt(session: AsyncSession, inv: Invoice, *, file_id: str | 
     await session.refresh(inv)
 
 
-async def approve(session: AsyncSession, invoice_id: int, admin_user_id: int) -> Subscription:
+async def approve(session: AsyncSession, invoice_id: int, admin_user_id: int) -> Subscription | None:
     """تأیید اتمی: فقط یک‌بار موفق می‌شود (UPDATE شرطی + قید یکتای subscriptions.invoice_id)."""
     pending = await session.get(Invoice, invoice_id)
     if pending is not None and pending.coach.user.role == Role.ATHLETE:   # پیش از هر تغییری
@@ -106,17 +266,13 @@ async def approve(session: AsyncSession, invoice_id: int, admin_user_id: int) ->
     )
     if res.rowcount != 1:
         raise PaymentError("این فاکتور قبلاً بررسی شده یا در انتظار تأیید نیست.")
-    inv = await session.get(Invoice, invoice_id)
-    await session.refresh(inv)
-    user = inv.coach.user
-    if user.role is None:       # خرید بدون کد: با تأیید پرداخت، حساب مربی فعال می‌شود
-        user.role = Role.COACH
-        await record_audit(session, action="coach.activated", actor_user_id=admin_user_id,
-                           target_type="coach", target_id=inv.coach_id, details={"via": "purchase"})
-    sub = await grant_days(session, inv.coach_id, PLAN_DAYS[inv.plan], inv.plan, invoice_id=inv.id)
+    inv = await session.get(Invoice, invoice_id, populate_existing=True)
+    sub = await _grant_purchase(session, inv, actor_user_id=admin_user_id)
     await record_audit(session, action="payment.approved", actor_user_id=admin_user_id,
                        target_type="invoice", target_id=inv.id,
-                       details={"coach_id": inv.coach_id, "plan": inv.plan.value, "amount": inv.amount})
+                       details={"coach_id": inv.coach_id, "plan": inv.plan.value, "amount": inv.amount,
+                                "credits": inv.credits})
+    await referral_service.qualify_for_invoice(session, inv)
     return sub
 
 
@@ -128,11 +284,67 @@ async def reject(session: AsyncSession, invoice_id: int, admin_user_id: int, rea
     )
     if res.rowcount != 1:
         raise PaymentError("این فاکتور قبلاً بررسی شده یا در انتظار تأیید نیست.")
-    inv = await session.get(Invoice, invoice_id)
-    await session.refresh(inv)
+    inv = await session.get(Invoice, invoice_id, populate_existing=True)
+    await _refund_wallet(session, inv, f"برگشت کیف پول برای فاکتور ردشده #{inv.id}")
     await record_audit(session, action="payment.rejected", actor_user_id=admin_user_id,
                        target_type="invoice", target_id=inv.id, details={"reason": reason})
     return inv
+
+
+async def cancel(session: AsyncSession, invoice_id: int, coach_id: int | None = None,
+                 admin_user_id: int | None = None) -> Invoice:
+    stmt = update(Invoice).where(Invoice.id == invoice_id, Invoice.status == InvoiceStatus.PENDING)
+    if coach_id is not None:
+        stmt = stmt.where(Invoice.coach_id == coach_id)
+    res = await session.execute(stmt.values(status=InvoiceStatus.CANCELLED))
+    if res.rowcount != 1:
+        raise PaymentError("این فاکتور دیگر قابل لغو نیست.")
+    inv = await session.get(Invoice, invoice_id, populate_existing=True)
+    await _refund_wallet(session, inv, f"لغو فاکتور #{inv.id}")
+    await record_audit(session, action="payment.cancelled", actor_user_id=admin_user_id,
+                       target_type="invoice", target_id=inv.id)
+    return inv
+
+
+async def reverse_invoice(session: AsyncSession, invoice_id: int, admin_user_id: int,
+                          reason: str | None = None) -> Invoice:
+    """برگشت وجه فاکتور تأییدشده: مزایا و پاداش معرفی به‌صورت سازگار پس گرفته می‌شوند."""
+    res = await session.execute(
+        update(Invoice).where(Invoice.id == invoice_id, Invoice.status == InvoiceStatus.APPROVED)
+        .values(status=InvoiceStatus.REFUNDED, reject_reason=(reason or None)[:300] if reason else None)
+    )
+    if res.rowcount != 1:
+        raise PaymentError("فقط فاکتور تأییدشده قابل برگشت است.")
+    inv = await session.get(Invoice, invoice_id, populate_existing=True)
+    await _refund_wallet(session, inv, f"برگشت کیف پول فاکتور #{inv.id}")
+    if inv.credits and inv.credits > 0:
+        have = await credit_service.balance(session, inv.coach_id)
+        deduct = min(have, int(inv.credits))
+        if deduct > 0:
+            await credit_service.add(session, inv.coach_id, -deduct, "admin",
+                                     ref=f"inv:{inv.id}:revoke_credits", actor=admin_user_id)
+    else:
+        sub = (await session.execute(
+            select(Subscription).where(Subscription.invoice_id == inv.id)
+        )).scalar_one_or_none()
+        days = PLAN_DAYS.get(inv.plan)
+        if sub is not None and days:
+            await _reduce_subscription(session, inv.coach_id, days)
+        have = await credit_service.balance(session, inv.coach_id)
+        deduct = min(have, credit_service.PER_SUBSCRIPTION)
+        if deduct > 0:
+            await credit_service.add(session, inv.coach_id, -deduct, "admin",
+                                     ref=f"inv:{inv.id}:revoke_credits", actor=admin_user_id)
+    await referral_service.reverse_for_invoice(session, inv.id, admin_user_id)
+    await record_audit(session, action="payment.reversed", actor_user_id=admin_user_id,
+                       target_type="invoice", target_id=inv.id,
+                       details={"reason": reason, "amount": inv.amount})
+    return inv
+
+
+async def _reduce_subscription(session: AsyncSession, coach_id: int, days: int) -> None:
+    from app.services import subscription_service as subs
+    await subs.reduce_time(session, coach_id, days)
 
 
 async def expire_stale(session: AsyncSession) -> list[Invoice]:
@@ -142,6 +354,8 @@ async def expire_stale(session: AsyncSession) -> list[Invoice]:
     )).scalars().all()
     for inv in rows:
         inv.status = InvoiceStatus.EXPIRED
+        await session.flush()
+        await _refund_wallet(session, inv, f"انقضای فاکتور #{inv.id}")
     await session.flush()
     return list(rows)
 
@@ -165,13 +379,16 @@ async def export_csv(session: AsyncSession) -> bytes:
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["شماره فاکتور", "آیدی تلگرام", "نام", "نام کاربری", "طرح", "مبلغ (تومان)", "وضعیت",
-                "تاریخ صدور", "ارسال رسید", "تاریخ بررسی", "ادمین بررسی‌کننده", "دلیل رد", "آزمایشی"])
+                "تاریخ صدور", "ارسال رسید", "تاریخ بررسی", "ادمین بررسی‌کننده", "دلیل رد", "آزمایشی",
+                "کیف پول مصرف‌شده", "اعتبار بسته"])
     reviewers = {u.id: u.full_name or u.telegram_id for u in (await session.execute(
         select(User).where(User.id.in_(select(Invoice.reviewed_by_user_id))))).scalars()}
     for i in (await session.execute(select(Invoice).order_by(Invoice.id))).scalars():
         u = i.coach.user
         w.writerow([safe(x) for x in (
-            i.id, u.telegram_id, u.full_name, u.username, PLAN_LABEL[i.plan], i.amount, STATUS_LABEL[i.status],
+            i.id, u.telegram_id, u.full_name, u.username, PLAN_LABEL.get(i.plan, i.plan.value),
+            i.amount, STATUS_LABEL[i.status],
             fmt_date(i.created_at, True), fmt_date(i.receipt_sent_at, True), fmt_date(i.reviewed_at, True),
-            reviewers.get(i.reviewed_by_user_id), i.reject_reason, "بله" if i.is_simulated else "خیر")])
+            reviewers.get(i.reviewed_by_user_id), i.reject_reason, "بله" if i.is_simulated else "خیر",
+            i.wallet_used or 0, i.credits or 0)])
     return out.getvalue().encode("utf-8-sig")

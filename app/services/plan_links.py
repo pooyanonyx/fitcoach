@@ -15,6 +15,12 @@ base_url = ""   # وقتی وب‌سرور روشن شد پر می‌شود
 RULES = "لینک همیشه آخرین نسخه‌ی برنامه را نشان می‌دهد. حداکثر ۳۰ روز پس از ساخت برنامه، یا ۷ روز بدون بازدیدِ مربی و ورزشکار، منقضی می‌شود."
 
 
+def retention_until(p: Program) -> datetime:
+    """پایان عمر برنامه: حداکثر ۳۰ روز از ساخت، یا ۷ روز بی‌استفاده (هرکدام زودتر)."""
+    last = as_utc(p.share_active_at or p.created_at)
+    return min(as_utc(p.created_at) + MAX_AGE, last + IDLE)
+
+
 def expires_at(p: Program) -> datetime | None:
     if not p.share_token:
         return None
@@ -27,8 +33,15 @@ def alive(p: Program) -> bool:
 
 
 def touch(p: Program) -> None:
-    """فعالیت واقعی؛ لینکِ منقضی‌شده را زنده نمی‌کند."""
-    if alive(p):
+    """فعالیت واقعی مربی یا ورزشکار (ربات‌ها شمرده نمی‌شوند). لینکِ منقضی‌شده را زنده نمی‌کند.
+
+    فعالیت مربی روی برنامه‌ی بدون لینک هم ثبت می‌شود تا پاک‌سازیِ بی‌استفادگی آن را حذف نکند.
+    """
+    if p.confirmed_at is None:
+        return
+    if utcnow() >= as_utc(p.created_at) + MAX_AGE:
+        return   # سقف مطلق ۳۰ روزه با هیچ فعالیتی تمدید نمی‌شود
+    if not p.share_token or alive(p):
         p.share_active_at = utcnow()
 
 
@@ -46,7 +59,9 @@ def create(p: Program) -> str:
 
 
 async def delete_plan(session, p: Program) -> None:
-    """حذف فوری برنامه با وابسته‌هایش؛ کتابخانه و سوابق مالی دست نمی‌خورند."""
+    """حذف فوری برنامه با وابسته‌هایش؛ لینک همان لحظه باطل، کتابخانه و سوابق مالی دست نمی‌خورند."""
+    p.share_token = None
+    await session.flush()
     await session.execute(delete(WorkoutLog).where(WorkoutLog.program_id == p.id))
     p.items.clear()   # delete-orphan
     await session.flush()

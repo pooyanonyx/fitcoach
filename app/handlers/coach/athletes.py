@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from aiogram import Bot, F, Router
+from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.keyboards import menus as M
 from app.database.models import CodeKind, CodeStatus
-from app.handlers.helpers import PER_PAGE, arg, bot_username, btn, current_coach, kb, pager, show
+from app.handlers.helpers import PER_PAGE, arg, btn, current_coach, kb, pager, show
 from app.security.authorization import AuthContext
 from app.services import code_service, program_service as ps
 from app.utils.dates import fmt_date
@@ -16,25 +16,12 @@ from app.utils.text import esc
 router = Router(name="coach_athletes")
 
 
-@router.message(F.text == M.C_ADD_ATHLETE)
-async def add_athlete(message: Message, session: AsyncSession, auth: AuthContext, bot: Bot, state: FSMContext):
-    await state.clear()
-    coach = await current_coach(session, auth)
-    code = await code_service.create_code(session, kind=CodeKind.ATHLETE_INVITE,
-                                          created_by_user_id=auth.user_id, coach_id=coach.id)
-    link = f"https://t.me/{await bot_username(bot)}?start={code}"
-    await message.answer(
-        f"✅ کد دعوت ورزشکار:\n\n<code>{code_service.display(code)}</code>\n\nلینک مستقیم:\n{link}\n\n"
-        "ورزشکار با باز کردن لینک (یا فرستادن کد به ربات) به شما وصل می‌شود. کد تک‌مصرف است و انقضای خودکار ندارد؛ "
-        "تا قبل از استفاده از «ورزشکاران من ← کدهای دعوت» قابل ابطال است. این کد فقط همین‌جا نمایش داده می‌شود.")
-
-
 async def _render_athletes(target, session, coach_id, page=0):
     rows, total = await ps.coach_athletes(session, coach_id, offset=page * PER_PAGE, limit=PER_PAGE)
     buttons = [[btn(f"🏋️ {a.user.full_name or a.user.telegram_id}", f"ath:d:{a.id}:{page}")] for a in rows]
     buttons.append(pager("ath:l", page, total))
     buttons.append([btn("🎟 کدهای دعوت", "ath:inv:0")])
-    await show(target, f"<b>ورزشکاران من</b> ({total})" if total else "هنوز ورزشکاری ندارید. از «افزودن ورزشکار» دعوت‌نامه بسازید.",
+    await show(target, f"<b>ورزشکاران من</b> ({total})" if total else "هنوز ورزشکاری ندارید. از «🎟 کدهای دعوت» برای ورزشکار دعوت‌نامه بسازید؛ نام ورزشکار را هم می‌توانید مستقیم روی برنامه بنویسید.",
                kb([b for b in buttons if b]))
 
 

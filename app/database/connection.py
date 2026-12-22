@@ -42,9 +42,15 @@ async def database_is_migrated(engine: AsyncEngine) -> bool:
     async with engine.connect() as conn:
         def ready(sync_conn) -> bool:
             db = inspect(sync_conn)
-            return db.has_table("users") and db.has_table("exercises") and db.has_table("ticket_messages") and db.has_table("credit_entries") and any(
-                c["name"] == "public_token" for c in db.get_columns("exercises")) and any(
-                c["name"] == "notes" for c in db.get_columns("program_days")) and any(
-                c["name"] == "share_token" for c in db.get_columns("programs"))
+            return (db.has_table("users") and db.has_table("exercises") and db.has_table("ticket_messages")
+                    and db.has_table("credit_entries") and db.has_table("wallets")
+                    and db.has_table("wallet_transactions") and db.has_table("referrals")
+                    and db.has_table("products") and any(
+                        c["name"] == "public_token" for c in db.get_columns("exercises")) and any(
+                        c["name"] == "notes" for c in db.get_columns("program_days")) and any(
+                        c["name"] == "temp" for c in db.get_columns("programs")) and any(
+                        c["name"] == "athlete_name" for c in db.get_columns("programs")) and any(
+                        c["name"] == "wallet_used" for c in db.get_columns("invoices")) and any(
+                        c["name"] == "referral_code" for c in db.get_columns("coaches")))
 
         return await conn.run_sync(ready)

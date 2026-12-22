@@ -23,7 +23,7 @@ from app.handlers.helpers import PER_PAGE, arg, btn, current_coach, kb, pager, r
 from app.handlers.render import STATUS_LABEL, details_text, items_block, media_marks, program_text
 from app.security.authorization import AuthContext, coach_can_access_athlete
 from app.services import plan_links
-from app.services import exercise_service as es, program_service as ps, subscription_service as subs
+from app.services import credit_service, exercise_service as es, program_service as ps, subscription_service as subs
 from app.services.notification_service import safe_send, send_exercise_media
 from app.services.storage import LocalStorage
 from app.utils.dates import fmt_date
@@ -132,8 +132,9 @@ async def build_for_athlete(message: Message, session: AsyncSession, auth: AuthC
 async def _pick_athlete(target, session, coach_id, page):
     rows, total = await ps.coach_athletes(session, coach_id, offset=page * PER_PAGE, limit=PER_PAGE)
     if not total:
-        await show(target, "هنوز ورزشکاری ندارید.\nبرای ساخت برنامه‌ی مستقل از «" + M.C_BUILD_STANDALONE +
-                   "» استفاده کنید، یا ابتدا «افزودن ورزشکار» را بزنید.")
+        await show(target, "هنوز ورزشکار ثبت‌شده‌ای ندارید.\nاز «" + M.C_BUILD_STANDALONE +
+                   "» استفاده کنید و نام ورزشکار را روی خود برنامه وارد کنید؛ برای ورزشکار دارای حساب هم "
+                   "از «ورزشکاران من ← کدهای دعوت» دعوت‌نامه بسازید.")
         return
     buttons = [[btn(a.user.full_name or str(a.user.telegram_id), f"bld:new:{a.id}")] for a in rows]
     buttons.append(pager("bld:pl", page, total))
@@ -334,7 +335,7 @@ async def _program_screen(target, session, p: Program, page: int = 0, notice: st
         hint = "\n\n<i>برای تنظیم ست/تکرار/استراحت/توضیحات (اختیاری) یا جابه‌جایی، روی شماره‌ی حرکت بزنید؛ سپس «تأیید و ذخیره».</i>" if n else ""
     else:
         hint = "\n\n<i>برای ویرایش جزئیات یک حرکت روی شماره‌ی آن بزنید.</i>" if n else ""
-    who = (f"ورزشکار: {esc(athlete.user.full_name)}" if athlete else "📄 برنامه‌ی مستقل") + "\n"
+    who = _athlete_line(p, athlete)
     head = f"<b>{esc(p.title) if ps.is_named(p) else 'برنامه‌ی جدید'}</b> — {STATUS_LABEL[p.status]}\n{who}"
     if p.notes:
         head += f"{esc(p.notes)}\n"
@@ -343,10 +344,28 @@ async def _program_screen(target, session, p: Program, page: int = 0, notice: st
     await show(target, (f"{notice}\n\n" if notice else "") + f"{head}\n\n{body}{hint}", kb([r for r in rows if r]))
 
 
+def _athlete_line(p: Program, athlete=None) -> str:
+    """خط اطلاعات ورزشکار برای سرصفحه‌ی برنامه."""
+    name = ps.athlete_display(p, athlete)
+    if not name:
+        who = "📄 بدون ورزشکار"
+    else:
+        extra = []
+        if p.athlete_weight:
+            extra.append(f"وزن: {esc(p.athlete_weight)}")
+        if p.athlete_height:
+            extra.append(f"قد: {esc(p.athlete_height)}")
+        who = f"👤 ورزشکار: {esc(name)}" + (f" ({' · '.join(extra)})" if extra else "")
+    if p.athlete_notes:
+        who += f"\n📝 {esc(p.athlete_notes[:200])}"
+    return who
+
+
 def _footer(p: Program, athlete) -> list:
     """دکمه‌های کلِ برنامه؛ مشترک بین برنامه‌ی تک‌جلسه‌ای و فهرست جلسه‌ها."""
     pid, rows = p.id, []
     if _building(p):
+        rows.append([btn("👤 اطلاعات ورزشکار (نام/وزن/قد)", f"bld:ai:{pid}")])
         if p.items:
             rows.append([btn("✅ تأیید و ذخیره", f"bld:ok:{pid}")])
         rows.append([btn("✖️ انصراف و حذف پیش‌نویس", f"bld:cx:{pid}")])
@@ -354,6 +373,7 @@ def _footer(p: Program, athlete) -> list:
     rows += exports.export_rows("exp", pid, p.athlete_id is not None)
     if athlete and p.status == ProgramStatus.DRAFT:
         rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{pid}")])
+    rows.append([btn("👤 اطلاعات ورزشکار", f"bld:ai:{pid}"), btn("📄 کپی برنامه", f"bld:cp:{pid}")])
     rows.append([btn("✏️ نام و توضیحات", f"bld:tt:{pid}")])
     rows.append([btn("🗑 حذف پیش‌نویس", f"bld:cx:{pid}")] if p.status == ProgramStatus.DRAFT
                 else [btn("📦 بایگانی", f"bld:ar:{pid}")])
@@ -369,7 +389,7 @@ async def _sessions_screen(target, p: Program, athlete, notice: str = ""):
         lines.append(f"{mark} <b>{esc(label)}</b> — {len(items)} حرکت")
     rows.append([btn("➕ افزودن جلسه", f"bld:sa:{p.id}")])
     rows += _footer(p, athlete)
-    who = f"ورزشکار: {esc(athlete.user.full_name)}" if athlete else "📄 برنامه‌ی مستقل"
+    who = _athlete_line(p, athlete)
     head = f"<b>{esc(p.title)}</b> — {STATUS_LABEL[p.status]}\n{who}"
     if p.notes:
         head += f"\n{esc(p.notes[:500])}"
@@ -707,6 +727,73 @@ async def item_media(cb: CallbackQuery, session: AsyncSession, auth: AuthContext
     await cb.answer()
 
 
+# ======================= اطلاعات ورزشکار / کپی برنامه =======================
+@router.callback_query(F.data.startswith("bld:ai:"))
+async def athlete_info_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    p = r[1]
+    await state.set_state(CoachStates.athlete_info)
+    await state.update_data(program_id=p.id)
+    cur = _athlete_line(p, await ps.athlete_of_program(session, p))
+    rows = [[btn("⬅️ انصراف", f"bld:o:{p.id}:0")]]
+    if p.athlete_name or p.athlete_weight or p.athlete_height:
+        rows.insert(0, [btn("🧹 پاک‌کردن وزن/قد/توضیح", f"bld:aix:{p.id}")])
+    await show(cb, f"<b>👤 اطلاعات ورزشکار</b>\n{cur}\n\nنام ورزشکار را در <b>خط اول</b>، وزن را خط دوم، "
+                   "قد را خط سوم و توضیح دلخواه را در خط‌های بعدی بنویسید.\n"
+                   "<i>وزن، قد و توضیح اختیاری‌اند. عوض‌کردن ورزشکار برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد؛ "
+                   "ویرایش نام‌های همان ورزشکار رایگان است.</i>", kb(rows))
+
+
+@router.callback_query(F.data.startswith("bld:aix:"))
+async def athlete_info_clear(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if r:
+        await ps.set_athlete_info(session, r[1], weight="", height="", notes="")
+        await _program_screen(cb, session, r[1], notice="مشخصات اضافه پاک شد.")
+
+
+@router.message(CoachStates.athlete_info, F.text)
+async def athlete_info_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    data = await state.get_data()
+    r = await _editable(message, session, auth, data.get("program_id", 0))
+    if not r:
+        await state.clear()
+        return
+    p = r[1]
+    parts = [x.strip() for x in (message.text or "").replace("|", "\n").splitlines()]
+    parts += [""] * max(0, 4 - len(parts))
+    name, weight, height = parts[0], parts[1], parts[2]
+    notes = "\n".join(parts[3:]).strip()
+    if len(name) < 2:
+        await message.answer("نام ورزشکار را در خط اول بنویسید (حداقل ۲ نویسه).")
+        return
+    try:
+        charged = await ps.update_athlete_info(session, p, name=name, weight=weight, height=height, notes=notes)
+    except ps.ProgramError as exc:
+        await message.answer(f"⚠️ {esc(str(exc))}")
+        return
+    await state.clear()
+    note = "✅ اطلاعات ورزشکار ذخیره شد." + (" (۱ اعتبار برای واگذاری مصرف شد)" if charged else "")
+    await _program_screen(message, session, p, 0, notice=note)
+
+
+@router.callback_query(F.data.startswith("bld:cp:"))
+async def copy_program(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
+    r = await _editable(cb, session, auth, arg(cb, 2))
+    if not r:
+        return
+    try:
+        new_p = await ps.copy_plan(session, r[0].id, r[1])
+    except ps.ProgramError as exc:
+        await cb.answer(str(exc), show_alert=True)
+        return
+    await _program_screen(cb, session, new_p, 0,
+                          notice="📄 کپی ساخته شد. نام ورزشکار را عوض کنید و «تأیید و ذخیره» را بزنید "
+                                 "(کپی برای ورزشکار دیگر ۱ اعتبار مصرف می‌کند).")
+
+
 # ======================= تأیید → نام → توضیحات → خروجی =======================
 @router.callback_query(F.data.startswith("bld:ok:"))
 async def confirm(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
@@ -716,11 +803,15 @@ async def confirm(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, s
     if not r:
         return
     p = r[1]
+    if p.athlete_id is None and len((p.athlete_name or "").strip()) < 2:
+        await cb.answer("ابتدا از دکمه‌ی «👤 اطلاعات ورزشکار» نام ورزشکار را ثبت کنید.", show_alert=True)
+        return
     try:
         await ps.complete(session, p)
     except ps.ProgramError as exc:
         await cb.answer(str(exc), show_alert=True)
         return
+    plan_links.touch(p)
     await _export_screen(cb, session, p)
 
 
@@ -729,7 +820,7 @@ async def _export_screen(target, session, p: Program):
     if p.athlete_id is not None and p.status == ProgramStatus.DRAFT:
         rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{p.id}")])
     rows.append([btn("⏭ فعلاً خروجی نمی‌خواهم", f"bld:o:{p.id}:0")])
-    await show(target, f"✅ برنامه‌ی <b>{esc(p.title)}</b> ذخیره شد ({f'{len(p.days)} جلسه، ' if p.days else ''}{len(p.items)} حرکت).\n\n"
+    await show(target, f"✅ برنامه‌ی <b>{esc(p.title)}</b> ذخیره شد ({f'{len(p.days)} جلسه، ' if p.days else ''}{len(p.items)} حرکت).\n⏳ برنامه موقتی است: حداکثر ۳۰ روز، یا ۷ روز بدون استفاده؛ سپس برای همیشه حذف می‌شود.\n\n"
                        "خروجی را در چه قالبی می‌خواهید؟\n"
                        "<i>هر زمان خواستید از «برنامه‌های من» هم می‌توانید خروجی بگیرید.</i>", kb(rows))
 

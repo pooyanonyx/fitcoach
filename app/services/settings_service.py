@@ -26,6 +26,7 @@ class SettingDef:
 DEFS: dict[str, SettingDef] = {d.key: d for d in [
     SettingDef("price_monthly", "قیمت اشتراک ماهانه (تومان)", "int", "payment", "price_monthly", 0),
     SettingDef("price_yearly", "قیمت اشتراک سالانه (تومان)", "int", "payment", "price_yearly", 0),
+    SettingDef("price_credits_20", "قیمت بسته ۲۰ اعتبار (تومان)", "int", "payment", "price_credits_20", 0),
     SettingDef("card_number", "شماره کارت", "str", "payment", "card_number",
                hint="۱۶ رقم؛ برای خالی‌کردن «-» بفرستید"),
     SettingDef("card_owner", "نام صاحب کارت", "str", "payment", "card_owner",

@@ -211,6 +211,8 @@ async def build_html(session: AsyncSession, storage: LocalStorage, program: Prog
                      + "".join(c for _, c in rows) + "</section>")
     sections = "".join(parts)
     meta = [f"مربی: {view.coach_name}"] + ([f"ورزشکار: {view.athlete_name}"] if view.athlete_name else [])
+    if view.athlete_details:
+        meta.append(f"مشخصات: {view.athlete_details}")
     meta.append(f"تاریخ: {ex_svc._fa(view.date)}")
     page = (
         '<!doctype html>\n<html lang="fa" dir="rtl"><head><meta charset="utf-8">'

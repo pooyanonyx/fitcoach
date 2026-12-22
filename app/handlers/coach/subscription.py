@@ -25,7 +25,7 @@ from app.utils.dates import as_utc, fmt_date, utcnow
 from app.utils.text import esc, format_card, money
 
 log = logging.getLogger(__name__)
-from app.services import credit_service
+from app.services import credit_service, payment_service, referral_service, wallet_service
 
 router = Router(name="coach_subscription")
 
@@ -49,10 +49,18 @@ MAX_RECEIPT_BYTES = 10 * 1024 * 1024
 def invoice_text(inv: Invoice, minutes_left: int) -> str:
     card = (f"💳 شماره کارت: <code>{format_card(inv.card_number)}</code>\n👤 به نام: {esc(inv.card_owner) or '—'}\n"
             if inv.card_number else "💳 (حالت شبیه‌سازی: اطلاعات کارت تنظیم نشده)\n")
-    return (f"🧾 <b>فاکتور #{inv.id}</b> — اشتراک {subs.PLAN_LABEL[inv.plan]}\n"
-            f"💰 مبلغ: <b>{money(inv.amount)}</b> تومان\n{card}"
+    label = (inv.product.title if inv.product_id and inv.product is not None
+             else subs.PLAN_LABEL.get(inv.plan, inv.plan.value))
+    breakdown = f"💰 مبلغ کل: {money(inv.original_amount if inv.original_amount is not None else inv.amount)} تومان\n"
+    if inv.wallet_used:
+        breakdown += (f"👛 از کیف پول: {money(inv.wallet_used)} تومان\n"
+                      f"💵 قابل پرداخت: <b>{money(inv.amount)}</b> تومان\n")
+    else:
+        breakdown += f"💵 قابل پرداخت: <b>{money(inv.amount)}</b> تومان\n"
+    return (f"🧾 <b>فاکتور #{inv.id}</b> — {esc(label)}\n"
+            f"{breakdown}{card}"
             f"⏳ اعتبار فاکتور: {minutes_left} دقیقه (تا {fmt_date(inv.expires_at, True)})\n\n"
-            "⚠️ مبلغ را دقیق واریز کنید. پس از واریز، «پرداخت کردم» را بزنید و عکس رسید "
+            "⚠️ مبلغ قابل پرداخت را دقیق واریز کنید. پس از واریز، «پرداخت کردم» را بزنید و عکس رسید "
             "(یا متن آن با شماره پیگیری) را بفرستید.")
 
 
@@ -87,12 +95,16 @@ async def sub_menu(message: Message, session: AsyncSession, auth: AuthContext, s
         status = "طرح را انتخاب کنید؛ پس از تأیید پرداخت حساب مربی خودکار فعال می‌شود."
     if coach:
         status += f"\n{await credit_service.summary(session, coach.id)}"
+        status += f"\n👛 موجودی کیف پول: <b>{money(await wallet_service.balance(session, coach.id))}</b> تومان"
     status += f"\n<i>{credit_service.RULES}</i>"
     pm, py = await cfg.get_value(session, settings, "price_monthly"), await cfg.get_value(session, settings, "price_yearly")
     await message.answer(
-        f"<b>اشتراک مربی</b>\n{status}\n\nتعداد ورزشکار نامحدود است.",
+        f"<b>اشتراک مربی</b>\n{status}\n\nتعداد ورزشکار نامحدود است.\n"
+        "💡 موجودی کیف پول به‌صورت خودکار (کامل یا بخشی) از مبلغ فاکتور کسر می‌شود.",
         reply_markup=kb([[btn(f"ماهانه — {money(pm)} تومان", "sub:buy:MONTHLY")],
                          [btn(f"سالانه — {money(py)} تومان", "sub:buy:YEARLY")],
+                         [btn("📦 بسته‌های اعتبار", "fin:p"), btn("👛 کیف پول", "fin:w")],
+                         [btn("🎁 کد معرف و پاداش", "fin:r")],
                          [btn("🧾 فاکتورهای من", "sub:list")], menu_button()]))
 
 
@@ -128,13 +140,23 @@ async def buy_help(message: Message, role: Role | None):
                          "۴) پس از تأیید ادمین، منوی مربی خودکار باز می‌شود.", reply_markup=M.menu_for_role(role))
 
 
-@router.callback_query(F.data.startswith("sub:buy:"))
+@router.callback_query(F.data.startswith(("sub:buy:", "sub:pkg:")))
 async def buy(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, settings: Settings):
     coach = await pay.coach_for_purchase(session, auth.user_id)
     try:
-        inv = await pay.create_invoice(session, settings, coach.id, Plan(cb.data.split(":")[2]))
+        if cb.data.startswith("sub:pkg:"):
+            inv = await pay.create_invoice(session, settings, coach.id, None,
+                                           product_id=int(cb.data.split(":")[2]))
+        else:
+            inv = await pay.create_invoice(session, settings, coach.id, Plan(cb.data.split(":")[2]))
     except (pay.PaymentError, ValueError) as exc:
         await cb.answer(str(exc), show_alert=True)
+        return
+    await session.commit()
+    if inv.status == InvoiceStatus.APPROVED:
+        await cb.message.answer("✅ پرداخت کامل از کیف پول انجام شد و محصول فعال شد.\n"
+                                + await credit_service.summary(session, coach.id))
+        await cb.answer()
         return
     await cb.message.answer(invoice_text(inv, _minutes_left(inv)), reply_markup=invoice_keyboard(inv))
     await cb.answer()
@@ -164,9 +186,14 @@ async def _own_pending(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
 async def cancel_invoice(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
     inv = await _own_pending(cb, session, auth)
     if inv:
-        inv.status = InvoiceStatus.CANCELLED
+        try:
+            await pay.cancel(session, inv.id, coach_id=inv.coach_id)
+        except pay.PaymentError as exc:
+            await cb.answer(str(exc), show_alert=True)
+            return
         await state.clear()
-        await show(cb, f"فاکتور #{inv.id} لغو شد.", kb([menu_button()]))
+        await show(cb, f"فاکتور #{inv.id} لغو شد." + (" سهم کیف پول برگشت." if inv.wallet_used else ""),
+                   kb([menu_button()]))
 
 
 @router.callback_query(F.data.startswith("sub:rc:"))

@@ -1,4 +1,10 @@
-"""API مربی. هر درخواست: initData معتبر + مربیِ فعال + مالکیت. منطق کسب‌وکار همان سرویس‌های ربات است."""
+"""API مربی/ادمین/خریدار Mini App.
+
+هر درخواست: initData معتبر تلگرام + بررسی مجوز در سرور از دیتابیس و ADMIN_IDS + مالکیت داده.
+منطق کسب‌وکار همان سرویس‌های ربات است؛ هیچ منطق مالی/اعتباری جداگانه‌ای اینجا نیست.
+"""
+from __future__ import annotations
+
 import asyncio
 from pathlib import Path
 
@@ -6,59 +12,96 @@ from aiogram.types import BufferedInputFile
 from aiohttp import web
 from sqlalchemy import select
 
-from app.database.models import Athlete, Coach, Exercise, Invoice, InvoiceStatus, Plan, Role, User
+from app.database.models import (
+    Athlete, Coach, Exercise, Invoice, InvoiceStatus, Plan, Product, Referral, Role, User, WalletTransaction,
+)
 from app.handlers.coach.subscription import _notify_admins
 from app.security.audit import record_audit
-from app.services import payment_service as pay, settings_service as cfg, user_service
+from app.security.authorization import AuthContext
+from app.services import (
+    cleanup_service, credit_service, exercise_service as es, export_service as ex_svc,
+    gif, html_export, payment_service as pay, plan_links, program_service as ps,
+    referral_service as refs, settings_service as cfg, subscription_service as subs,
+    user_service, wallet_service as wallet,
+)
 from app.services.notification_service import safe_send
-from app.utils.text import format_card
-from app.services import (credit_service, exercise_service as es, export_service as ex_svc, html_export,
-                          plan_links, program_service as ps, subscription_service as subs)
-from app.utils.dates import fmt_date
+from app.services.storage import LocalStorage
+from app.utils.dates import as_utc, fmt_date, utcnow
+from app.utils.text import clean_text, format_card
 from app.webapp.auth import validate
 
 STATIC = Path(__file__).parent
+CSP = ("default-src 'self'; script-src 'self' https://telegram.org; object-src 'none'; "
+       "img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'")
 HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": "default-src 'self'; script-src 'self' https://telegram.org; object-src 'none'"}
+        "Content-Security-Policy": CSP}
+MEDIA_TYPES = {"gif": "image/gif", "mp4": "video/mp4", "jpg": "image/jpeg", "png": "image/png"}
+ALLOWED_ERRORS = (ps.ProgramError, pay.PaymentError, wallet.WalletError, refs.ReferralError,
+                  es.ExerciseError, ValueError, KeyError, TypeError)
 
 
 def fail(status: int, text: str):
     return web.json_response({"error": text}, status=status, headers=HEAD)
 
 
-def add_routes(app: web.Application, session_factory, storage, bot, settings) -> None:
-    creating = asyncio.Lock()
+def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot, settings) -> None:
+    locks: dict[int, asyncio.Lock] = {}
+
+    def lock_for(key: int) -> asyncio.Lock:
+        if key not in locks:
+            locks[key] = asyncio.Lock()
+        return locks[key]
 
     def api(handler, role="coach"):
-        """هویت (initData) و مجوز (نقش از دیتابیس/ادمین‌های تنظیمات) جدا بررسی می‌شوند. role: any | coach | admin."""
+        """هویت (initData) و مجوز (نقش از دیتابیس/ADMIN_IDS) جدا بررسی می‌شوند.
+        role: any | buyer | coach | member | admin.
+        """
         async def run(request):
             raw = request.headers.get("Authorization", "")
             ident = validate(raw[4:], bot.token) if raw.startswith("tma ") else None
             if ident is None:
                 return fail(401, "نشست معتبر نیست؛ Mini App را از داخل ربات دوباره باز کنید.")
             tg_id = ident["id"]
-            async with session_factory() as s:
-                user = await user_service.get_or_create_user(s, telegram_id=tg_id, full_name=ident["name"],
-                                                             username=ident["username"], admin_ids=settings.admin_ids)
-                if not user.is_active:
-                    return fail(403, "دسترسی شما به ربات غیرفعال شده است.")
-                real = Role.ADMIN if tg_id in settings.admin_ids else user.role
-                coach = None
-                if real == Role.COACH:
-                    coach = (await s.execute(select(Coach).where(Coach.user_id == user.id))).scalar_one_or_none()
-                if (role == "admin" and real != Role.ADMIN) or (role == "coach" and coach is None) or \
-                        (role == "buyer" and real in (Role.ADMIN, Role.ATHLETE)):
-                    return fail(403, "این بخش برای حساب شما در دسترس نیست.")
-                try:
-                    out = await handler(request, s, coach or user, tg_id)
-                    await s.commit()
-                except (ps.ProgramError, pay.PaymentError, ValueError, KeyError, TypeError) as exc:
-                    await s.rollback()   # ساخت ناقص: نه برنامه‌ای می‌ماند نه اعتباری مصرف می‌شود
-                    known = isinstance(exc, (ps.ProgramError, pay.PaymentError))
-                    return fail(400, str(exc) if known else "ورودی نامعتبر است.")
-            return web.json_response(out, headers=HEAD)
+            try:
+                async with session_factory() as s:
+                    user = await user_service.get_or_create_user(
+                        s, telegram_id=tg_id, full_name=ident["name"], username=ident["username"],
+                        admin_ids=settings.admin_ids)
+                    if not user.is_active:
+                        return fail(403, "دسترسی شما به ربات غیرفعال شده است.")
+                    real = Role.ADMIN if tg_id in settings.admin_ids else user.role
+                    coach = None
+                    if user.role == Role.COACH:
+                        coach = (await s.execute(select(Coach).where(Coach.user_id == user.id))).scalar_one_or_none()
+                    if role == "admin" and real != Role.ADMIN:
+                        return fail(403, "این بخش فقط برای مدیر سیستم است.")
+                    if role == "coach" and (real != Role.COACH or coach is None):
+                        return fail(403, "حساب شما هنوز به‌عنوان مربی فعال نشده است؛ ابتدا اشتراک تهیه کنید یا با پشتیبانی تماس بگیرید.")
+                    if role == "member" and real not in (Role.ADMIN, Role.COACH):
+                        return fail(403, "این بخش برای حساب شما در دسترس نیست.")
+                    if role == "buyer" and real in (Role.ADMIN, Role.ATHLETE):
+                        return fail(403, "این بخش برای حساب شما در دسترس نیست.")
+                    who = coach if (coach is not None and real == Role.COACH) else user
+                    try:
+                        out = await handler(request, s, who, tg_id)
+                        if isinstance(out, web.StreamResponse):
+                            await s.commit()
+                            return out
+                        await s.commit()
+                    except ALLOWED_ERRORS as exc:
+                        await s.rollback()
+                        known = isinstance(exc, (ps.ProgramError, pay.PaymentError, wallet.WalletError,
+                                                 refs.ReferralError, es.ExerciseError))
+                        return fail(400, str(exc) if known else "ورودی نامعتبر است.")
+                return web.json_response(out, headers=HEAD)
+            except web.HTTPException:
+                raise
         run.role = role
         return run
+
+    async def need_sub(s, coach):
+        if not await subs.is_active(s, coach.id):
+            raise ps.ProgramError("برای این کار اشتراک فعال لازم است.")
 
     async def owned(request, s, coach):
         p = await ps.get_for_coach(s, coach.id, int(request.match_info["id"]), fresh=True)
@@ -66,77 +109,250 @@ def add_routes(app: web.Application, session_factory, storage, bot, settings) ->
             raise ps.ProgramError("برنامه پیدا نشد.")
         return p
 
-    async def plan_detail(request, s, coach, _):
-        p = await owned(request, s, coach)
-        plan_links.touch(p)
-        return {"title": p.title, "notes": p.notes, "until": fmt_date(plan_links.expires_at(p)) if plan_links.alive(p) else None,
-                "sessions": [{"title": ps.session_label(n, d) if d else "حرکات", "notes": d.notes if d else None,
-                              "items": [{"name": i.exercise_name, "sets": i.sets, "reps": i.reps, "rest": i.rest_seconds}
-                                        for i in items]} for n, d, items in ps.sessions(p)]}
+    async def admin_ctx(s, admin, tg_id):
+        return AuthContext(telegram_id=tg_id, user_id=admin.id, role=Role.ADMIN)
 
-    async def need_sub(s, coach):
-        if not await subs.is_active(s, coach.id):
-            raise ps.ProgramError("برای این کار اشتراک فعال لازم است.")
+    # ---------------- serializers ----------------
+    def credit_row(e):
+        return {"id": e.id, "amount": e.amount, "source": e.source, "created": fmt_date(e.created_at, True)}
 
+    def wallet_row(t):
+        return {"id": t.id, "amount": t.amount, "before": t.balance_before, "after": t.balance_after,
+                "kind": t.kind, "status": t.status, "description": t.description,
+                "created": fmt_date(t.created_at, True)}
+
+    def inv_json(i: Invoice):
+        product_title = i.product.title if i.product_id and i.product is not None else None
+        label = product_title or subs.PLAN_LABEL.get(i.plan, i.plan.value)
+        return {"id": i.id, "plan": label, "planKey": i.plan.value, "product_id": i.product_id,
+                "amount": i.amount, "original": i.original_amount if i.original_amount is not None else i.amount,
+                "wallet_used": i.wallet_used or 0, "credits": i.credits or 0,
+                "status": pay.STATUS_LABEL[i.status], "statusKey": i.status.value,
+                "open": i.status == InvoiceStatus.PENDING and not pay.is_expired(i),
+                "reject_reason": i.reject_reason, "created": fmt_date(i.created_at, True),
+                "who": i.coach.user.full_name or str(i.coach.user.telegram_id),
+                "text": i.receipt_text, "has_receipt": bool(i.receipt_path or i.receipt_file_id),
+                "receipt_hash": i.receipt_hash}
+
+    async def plan_summary(s, p: Program):
+        athlete = await ps.athlete_of_program(s, p)
+        retention = plan_links.retention_until(p) if p.temp else None
+        return {"id": p.id, "title": p.title, "athlete": ps.athlete_display(p, athlete) or None,
+                "weight": p.athlete_weight, "height": p.athlete_height,
+                "items": len(p.items), "sessions": max(len(p.days), 1),
+                "status": p.status.value, "confirmed": p.confirmed_at is not None,
+                "created": fmt_date(p.created_at),
+                "until": fmt_date(plan_links.expires_at(p)) if plan_links.alive(p) else None,
+                "retention": fmt_date(retention) if retention else None}
+
+    def ex_summary(e: Exercise, *, admin: bool = False):
+        data = {"id": e.id, "name": e.name, "group": e.muscle_group,
+                "media": [k for k in es.KINDS if es.has_kind(e, k)],
+                "equipment": es.equipment_text(e) or None}
+        if admin:
+            data |= {"video_url": e.video_url, "instructions": e.instructions,
+                     "sizes": {"gif": e.gif_size, "image": e.image_size, "mp4": e.video_size},
+                     "source": e.source, "archived": e.is_archived}
+        elif es.is_persian(e.instructions):
+            data["instructions"] = e.instructions
+        return data
+
+    # ---------------- me / profile ----------------
     async def me(request, s, who, tg_id):
         user = who if isinstance(who, User) else who.user
-        role = "admin" if tg_id in settings.admin_ids else ("coach" if isinstance(who, Coach) else
-                                                           "athlete" if user.role == Role.ATHLETE else "visitor")
-        base = {"role": role, "name": user.full_name or "", "start": request.query.get("s", ""),
-                "bot": "imfitcoach_bot"}
+        coach = who if isinstance(who, Coach) else None
+        role = "admin" if tg_id in settings.admin_ids else (
+            "coach" if isinstance(who, Coach) and user.role == Role.COACH
+            else "athlete" if user.role == Role.ATHLETE else "visitor")
+        base = {"role": role, "name": user.full_name or "", "username": user.username or "",
+                "display_name": coach.display_name if coach else None,
+                "bot": "imfitcoach_bot",
+                "start": request.query.get("s", "")}
         if role == "admin":
-            return base | {"pending": len((await s.execute(select(Invoice.id).where(
-                Invoice.status == InvoiceStatus.RECEIPT_SENT))).all())}
+            pending = await s.scalar(select(Invoice.id).where(Invoice.status == InvoiceStatus.RECEIPT_SENT).limit(1))
+            return base | {"pending": 1 if pending else 0}
         if role != "coach":
-            return base
-        coach = who
+            refer = await refs.get_for_user(s, user.id)
+            return base | {"referral": ({"status": refer.status, "reward": refer.reward_amount} if refer else None)}
         end = await subs.active_until(s, coach.id)
         rows, _total = await ps.list_for_coach(s, coach.id, limit=100)
-        plans = []
-        for p in rows:
-            a = await s.get(Athlete, p.athlete_id) if p.athlete_id else None
-            plans.append({"id": p.id, "title": p.title, "athlete": a.user.full_name if a else None,
-                          "items": len(p.items), "sessions": max(len(p.days), 1),
-                          "until": fmt_date(plan_links.expires_at(p)) if plan_links.alive(p) else None})
-        return base | {"subscription": fmt_date(end) if end else None, "credits": await credit_service.summary(s, coach.id),
-                "rules": credit_service.RULES, "linkRules": plan_links.RULES, "plans": plans}
+        plans = [await plan_summary(s, p) for p in rows]
+        code = await refs.get_or_create_code(s, coach)
+        return base | {
+            "subscription": fmt_date(end) if end else None,
+            "subscriptionActive": bool(end and end > utcnow()),
+            "credits": await credit_service.breakdown(s, coach.id),
+            "creditSummary": await credit_service.summary(s, coach.id),
+            "rules": credit_service.RULES, "linkRules": plan_links.RULES,
+            "retention": cleanup_service.NOTICE,
+            "wallet": await wallet.balance(s, coach.id),
+            "referral_code": code, "referral_link": refs.referral_link(code),
+            "plans": plans,
+        }
 
-    async def exercises(request, s, coach, _):
-        q = request.query.get("q", "")[:60]
-        rows, _total = await es.search(s, query=q or None, limit=20)
-        return [{"id": e.id, "name": e.name, "group": e.muscle_group} for e in rows]
-
-    async def create(request, s, coach, _):
+    async def profile(request, s, who, _):
+        if not isinstance(who, Coach):
+            raise ps.ProgramError("فقط مربی می‌تواند پروفایل را تغییر دهد.")
         body = await request.json()
-        async with creating:   # دو کلیک هم‌زمان دو برنامه نمی‌سازد
-            await need_sub(s, coach)
-            title = " ".join(str(body["title"]).split())
-            recent, _total = await ps.list_for_coach(s, coach.id, limit=1)
-            if recent and recent[0].title == title and recent[0].confirmed_at and \
-                    (ps.utcnow() - ps.as_utc(recent[0].confirmed_at)).total_seconds() < 30:
-                return {"id": recent[0].id}
-            sessions = body["sessions"][:ps.MAX_SESSIONS]
-            p = await ps.create_draft(s, coach.id, None)
-            await ps.set_title(s, p, title)
+        name = clean_text(body.get("display_name") or "", 100)
+        if len(name) < 2:
+            raise ps.ProgramError("نام نمایشی خیلی کوتاه است.")
+        who.display_name = name
+        return {"display_name": name}
+
+    # ---------------- plans ----------------
+    async def plan_list(request, s, coach, _):
+        rows, _total = await ps.list_for_coach(s, coach.id, limit=100)
+        return [await plan_summary(s, p) for p in rows]
+
+    async def plan_detail(request, s, coach, _):
+        p = await owned(request, s, coach)
+        if p.confirmed_at is not None:
+            plan_links.touch(p)
+        return await plan_detail_for(s, p)
+
+    async def _apply_sessions(s, p, sessions, notes_fallback=None):
+        if not isinstance(sessions, list) or not 1 <= len(sessions) <= ps.MAX_SESSIONS:
+            raise ps.ProgramError(f"بین ۱ تا {ps.MAX_SESSIONS} جلسه لازم است.")
+        for it in list(p.items):
+            p.items.remove(it)   # delete-orphan
+        await s.flush()
+        await s.refresh(p, ["items", "days"])
+        if p.days:
+            await ps._drop_days(s, list(p.days))
+        await s.refresh(p, ["items", "days"])
+        if len(sessions) > 1:
             await ps.set_session_count(s, p, len(sessions))
-            for i, data in enumerate(sessions):
-                day = p.days[i].id if p.days else None
-                if day:
-                    await ps.set_session(s, p, day, title=str(data.get("title", "")), notes=str(data.get("notes", "")))
-                elif data.get("notes"):
-                    await ps.set_notes(s, p, str(data["notes"]))
-                for it in data["items"][:ps.MAX_ITEMS]:
-                    ex = await es.get_central(s, int(it["id"]))
-                    if ex is None:
-                        raise ps.ProgramError("یکی از حرکات دیگر در کتابخانه نیست.")
-                    item = await ps.add_exercise(s, p, ex, day)
-                    sets, rest = str(it.get("sets") or ""), str(it.get("rest") or "")
-                    await ps.update_item(s, p, item.id, sets=min(int(sets), 99) if sets else None,
-                                         reps=str(it.get("reps") or "")[:30] or None,
-                                         rest_seconds=min(int(rest), 3600) if rest else None)
+        for idx, data in enumerate(sessions):
+            if not isinstance(data, dict):
+                raise ps.ProgramError("ساختار جلسه نامعتبر است.")
+            day_id = p.days[idx].id if p.days else None
+            if day_id:
+                await ps.set_session(s, p, day_id, title=str(data.get("title") or ""),
+                                     notes=str(data.get("notes") or ""))
+            elif notes_fallback is False and data.get("notes"):
+                await ps.set_notes(s, p, str(data["notes"]))
+            items = data.get("items") or []
+            if not isinstance(items, list) or len(items) > ps.MAX_ITEMS:
+                raise ps.ProgramError(f"تعداد حرکات هر جلسه حداکثر {ps.MAX_ITEMS} است.")
+            for it in items:
+                ex = await es.get_central(s, int(it.get("id") or it.get("exercise_id") or 0))
+                if ex is None:
+                    raise ps.ProgramError("یکی از حرکات دیگر در کتابخانه نیست.")
+                item = await ps.add_exercise(s, p, ex, day_id)
+                sets = str(it.get("sets") or "").strip()
+                rest = str(it.get("rest") or "").strip()
+                reps = str(it.get("reps") or "").strip()[:30] or None
+                note = str(it.get("notes") or "").strip()[:ps.ITEM_NOTES_MAX] or None
+                await ps.update_item(
+                    s, p, item.id,
+                    sets=min(max(int(sets), 1), 99) if sets.isdigit() else None,
+                    reps=reps, rest_seconds=min(int(rest), 3600) if rest.isdigit() else None, notes=note)
+        await s.flush()
+
+    def _athlete_from_body(body):
+        a = body.get("athlete") if isinstance(body.get("athlete"), dict) else {}
+        name = clean_text(a.get("name", body.get("athlete_name", "")), 120)
+        weight = clean_text(a.get("weight", body.get("athlete_weight", "")), 20) or None
+        height = clean_text(a.get("height", body.get("athlete_height", "")), 20) or None
+        notes = str(a.get("notes", body.get("athlete_notes", "")) or "").strip()[:1000] or None
+        return name, weight, height, notes
+
+    async def create_plan(request, s, coach, _):
+        body = await request.json()
+        async with lock_for(coach.id):
+            await need_sub(s, coach)
+            title = " ".join(str(body.get("title") or "").split())[:120]
+            if len(title) < 2:
+                raise ps.ProgramError("نام برنامه خیلی کوتاه است.")
+            if body.get("copy_from"):
+                src = await ps.get_for_coach(s, coach.id, int(body["copy_from"]), fresh=True)
+                if src is None:
+                    raise ps.ProgramError("برنامه‌ی مبدأ پیدا نشد.")
+                p = await ps.copy_plan(s, coach.id, src)
+                await ps.set_title(s, p, title)
+                name, weight, height, notes = _athlete_from_body(body)
+                if not name:
+                    name = ps.athlete_display(src, await ps.athlete_of_program(s, src))
+                if len(name) < 2:
+                    raise ps.ProgramError("نام ورزشکار را وارد کنید (برای کپی برنامه با ورزشکار جدید).")
+                await ps.set_athlete_info(s, p, name=name, weight=weight, height=height, notes=notes)
+                if body.get("sessions"):
+                    await _apply_sessions(s, p, body["sessions"], notes_fallback=False)
+            else:
+                name, weight, height, notes = _athlete_from_body(body)
+                if len(name) < 2:
+                    raise ps.ProgramError("نام ورزشکار را وارد کنید.")
+                # دو کلیک سریع با همان عنوان = همان برنامه (مصرف دوباره‌ی اعتبار نمی‌شود)
+                recent, _ = await ps.list_for_coach(s, coach.id, limit=1)
+                recent_plan = recent[0] if recent else None
+                if (recent_plan and recent_plan.title == title and recent_plan.athlete_name == name
+                        and recent_plan.confirmed_at and recent_plan.temp
+                        and (ps.utcnow() - as_utc(recent_plan.confirmed_at)).total_seconds() < 40):
+                    return await plan_detail_for(s, recent[0])
+                p = await ps.create_draft(s, coach.id, None)
+                await ps.set_title(s, p, title)
+                await ps.set_athlete_info(s, p, name=name, weight=weight, height=height, notes=notes)
+                await _apply_sessions(s, p, body.get("sessions"), notes_fallback=False)
+            if body.get("notes") is not None:
+                await ps.set_notes(s, p, str(body["notes"]))
             await ps.complete(s, p)
+            plan_links.touch(p)
             await s.commit()
-            return {"id": p.id}
+            return await plan_detail_for(s, p)
+
+    async def plan_detail_for(s, p):
+        athlete = await ps.athlete_of_program(s, p)
+        sessions = [{"title": d.title if d else "", "label": ps.session_label(n, d), "notes": d.notes if d else None,
+                     "items": [{"id": it.id, "exercise_id": it.exercise_id, "name": it.exercise_name,
+                                "sets": it.sets, "reps": it.reps, "rest": it.rest_seconds, "notes": it.notes,
+                                "media": ([k for k in es.KINDS if es.has_kind(it.exercise, k)] if it.exercise else [])}
+                               for it in items]}
+                    for n, d, items in ps.sessions(p, with_empty=True)]
+        out = await plan_summary(s, p)
+        return out | {"notes": p.notes, "athlete_name": p.athlete_name or ps.athlete_display(p, athlete),
+                      "athlete_weight": p.athlete_weight, "athlete_height": p.athlete_height,
+                      "athlete_notes": p.athlete_notes, "has_link": bool(p.share_token),
+                      "sessionsData": sessions}
+
+    async def edit_plan(request, s, coach, _):
+        body = await request.json()
+        async with lock_for(coach.id):
+            p = await owned(request, s, coach)
+            await need_sub(s, coach)
+            if p.status.value == "ARCHIVED":
+                raise ps.ProgramError("برنامه‌ی بایگانی‌شده قابل ویرایش نیست.")
+            has_athlete_fields = any(k in body for k in ("athlete", "athlete_name", "athlete_weight",
+                                                         "athlete_height", "athlete_notes"))
+            if "athlete" in body or "athlete_name" in body:
+                n, w, h, no = _athlete_from_body(body)
+                await ps.update_athlete_info(s, p, name=n, weight=w, height=h, notes=no)
+            elif has_athlete_fields:
+                old_athlete = await ps.athlete_of_program(s, p)
+                _, w, h, no = _athlete_from_body(body)
+                await ps.update_athlete_info(s, p, name=ps.athlete_display(p, old_athlete),
+                                             weight=w, height=h, notes=no)
+            if "title" in body:
+                await ps.set_title(s, p, str(body["title"]))
+            if "notes" in body:
+                await ps.set_notes(s, p, str(body["notes"] or ""))
+            if "sessions" in body:
+                await _apply_sessions(s, p, body["sessions"], notes_fallback=False)
+            if p.confirmed_at is None:
+                if p.athlete_id is None and len((p.athlete_name or "").strip()) < 2:
+                    raise ps.ProgramError("نام ورزشکار را وارد کنید.")
+                await ps.complete(s, p)
+            elif not p.items:
+                raise ps.ProgramError("برنامه باید حداقل یک حرکت داشته باشد.")
+            if p.confirmed_at is not None:
+                plan_links.touch(p)
+            await s.commit()
+            return await plan_detail_for(s, p)
+
+    async def delete_plan(request, s, coach, _):
+        p = await owned(request, s, coach)
+        await plan_links.delete_plan(s, p)
+        return {}
 
     async def link(request, s, coach, _):
         p = await owned(request, s, coach)
@@ -144,15 +360,12 @@ def add_routes(app: web.Application, session_factory, storage, bot, settings) ->
             p.share_token = None
             return {}
         await need_sub(s, coach)
-        return {"url": plan_links.create(p)}
+        return {"url": plan_links.create(p), "until": fmt_date(plan_links.expires_at(p), True)}
 
-    async def delete(request, s, coach, _):
-        await plan_links.delete_plan(s, await owned(request, s, coach))
-        return {}
-
-    async def export(request, s, coach, tg_id):   # فایل ساخته و به چت خود مربی فرستاده می‌شود؛ روی سرور نمی‌ماند
+    async def export(request, s, coach, tg_id):
         p, kind = await owned(request, s, coach), request.match_info["kind"]
-        plan_links.touch(p)
+        if p.confirmed_at is not None:
+            plan_links.touch(p)
         if kind == "html":
             data = (await html_export.build_html(s, storage, p, bot)).content
         else:
@@ -165,34 +378,99 @@ def add_routes(app: web.Application, session_factory, storage, bot, settings) ->
         await bot.send_document(tg_id, BufferedInputFile(data, ex_svc.safe_filename(p.title, kind)))
         return {}
 
-    def inv_json(i):
-        return {"id": i.id, "plan": subs.PLAN_LABEL[i.plan], "amount": i.amount, "status": pay.STATUS_LABEL[i.status],
-                "open": i.status == InvoiceStatus.PENDING and not pay.is_expired(i)}
+    # ---------------- exercises ----------------
+    async def exercises(request, s, who, tg_id):
+        q = request.query.get("q", "")[:60]
+        group = request.query.get("group") or None
+        eq = request.query.get("equipment") or None
+        offset = max(int(request.query.get("offset", 0) or 0), 0)
+        limit = min(max(int(request.query.get("limit", 30) or 30), 1), 60)
+        rows, total = await es.search(s, group=group, query=q or None, equipment=eq, offset=offset, limit=limit)
+        return {"items": [ex_summary(e) for e in rows], "total": total}
 
-    async def shop(request, s, user, _):
-        return {"monthly": await cfg.get_value(s, settings, "price_monthly"), "yearly": await cfg.get_value(s, settings, "price_yearly"),
-                "card": format_card(await cfg.get_value(s, settings, "card_number") or ""), "credits": credit_service.PER_SUBSCRIPTION,
-                "rules": credit_service.RULES}
+    async def exercise_detail(request, s, who, tg_id):
+        e = await es.get_central(s, int(request.match_info["id"]))
+        if e is None:
+            raise ps.ProgramError("حرکت پیدا نشد.")
+        return ex_summary(e, admin=(tg_id in settings.admin_ids))
 
-    async def my_invoices(request, s, user, _):
-        user = user if isinstance(user, User) else user.user
+    async def exercise_media(request, s, who, tg_id):
+        e = await es.get_central(s, int(request.match_info["id"]))
+        kind = request.match_info["kind"]
+        if e is None or kind not in ("gif", "mp4", "image"):
+            raise web.HTTPNotFound(text="not found", headers=HEAD)
+        path = {"gif": e.gif_path, "mp4": e.video_path, "image": e.image_path}.get(kind)
+        data = None
+        if path and storage.exists(path):
+            data = storage.read(path)
+        elif kind == "gif" and e.gif_source_url:
+            try:
+                from app.services import library_service
+                raw = await library_service.http_fetch(e.gif_source_url)
+                if raw and es.detect_file_type(raw) == "gif" and gif.inspect(raw) is not None:
+                    data = raw
+            except Exception:  # noqa: BLE001
+                data = None
+        if not data:
+            raise web.HTTPNotFound(text="not found", headers=HEAD)
+        ftype = es.detect_file_type(data)
+        return web.Response(body=data, content_type=MEDIA_TYPES.get(ftype, "application/octet-stream"),
+                            headers=HEAD)
+
+    # ---------------- shop / invoices ----------------
+    async def shop(request, s, who, _):
+        await pay.ensure_default_products(s, settings)
+        products = await pay.list_products(s, kind="credits", active_only=True)
+        coach = who if isinstance(who, Coach) else None
+        return {
+            "monthly": await cfg.get_value(s, settings, "price_monthly"),
+            "yearly": await cfg.get_value(s, settings, "price_yearly"),
+            "card": format_card(await cfg.get_value(s, settings, "card_number") or ""),
+            "card_owner": await cfg.get_value(s, settings, "card_owner") or "",
+            "credits": credit_service.PER_SUBSCRIPTION,
+            "packages": [{"id": p.id, "title": p.title, "credits": p.credits, "price": p.price} for p in products],
+            "wallet": await wallet.balance(s, coach.id) if coach else 0,
+            "rules": credit_service.RULES, "retention": cleanup_service.NOTICE,
+            "referralRules": refs.RULES, "walletRules": (
+                "موجودی کیف پول هنگام خرید فاکتور به‌صورت خودکار (کامل یا بخشی) کسر می‌شود. "
+                "اگر فاکتور لغو، رد یا منقضی شود، سهم کیف پول برمی‌گردد. "
+                "برگشت وجه یک خرید تأییدشده هم مزایا و پاداش معرفی را به‌صورت سازگار پس می‌گیرد."),
+        }
+
+    async def my_invoices(request, s, who, _):
+        user = who if isinstance(who, User) else who.user
         coach = (await s.execute(select(Coach).where(Coach.user_id == user.id))).scalar_one_or_none()
-        rows = [] if coach is None else (await s.execute(select(Invoice).where(Invoice.coach_id == coach.id)
-                                                         .order_by(Invoice.id.desc()).limit(20))).scalars().all()
+        rows = [] if coach is None else (await s.execute(
+            select(Invoice).where(Invoice.coach_id == coach.id).order_by(Invoice.id.desc()).limit(30)
+        )).scalars().all()
         return [inv_json(i) for i in rows]
 
     async def new_invoice(request, s, who, _):
         user = who if isinstance(who, User) else who.user
+        body = await request.json()
         coach = await pay.coach_for_purchase(s, user.id)
-        inv = await pay.create_invoice(s, settings, coach.id, Plan((await request.json())["plan"]))
-        return inv_json(inv) | {"card": format_card(inv.card_number or "")}
+        plan = Plan(body["plan"]) if body.get("plan") else None
+        inv = await pay.create_invoice(s, settings, coach.id, plan,
+                                       product_id=int(body["product_id"]) if body.get("product_id") else None,
+                                       use_wallet=bool(body.get("use_wallet", True)))
+        await s.commit()
+        return inv_json(inv) | {"card": format_card(inv.card_number or ""),
+                                "card_owner": inv.card_owner or ""}
+
+    async def cancel_invoice(request, s, who, _):
+        user = who if isinstance(who, User) else who.user
+        coach = await pay.coach_for_purchase(s, user.id)
+        inv = await pay.cancel(s, int(request.match_info["id"]), coach_id=coach.id)
+        return inv_json(inv)
 
     async def receipt(request, s, who, _):
         user = who if isinstance(who, User) else who.user
         coach = await pay.coach_for_purchase(s, user.id)
         inv = await pay.get_open_invoice(s, coach.id, int(request.match_info["id"]))
-        if inv is None:
+        if inv is None or inv.status != InvoiceStatus.PENDING:
             raise pay.PaymentError("فاکتور باز پیدا نشد یا منقضی شده است.")
+        if pay.is_expired(inv):
+            raise pay.PaymentError("مهلت این فاکتور تمام شده است.")
         form, path, file_id, fhash = await request.post(), None, None, None
         text = str(form.get("text") or "").strip()[:1000] or None
         image = form.get("image")
@@ -202,64 +480,309 @@ def add_routes(app: web.Application, session_factory, storage, bot, settings) ->
                 raise pay.PaymentError("فقط تصویر JPG یا PNG تا ۱۰MB.")
             fhash, path = pay.sha256(raw), storage.new_path("receipts", es.detect_file_type(raw))
             storage.write(path, raw)
-            sent = await bot.send_photo(next(iter(settings.admin_ids)), BufferedInputFile(raw, "receipt.jpg"),
-                                        caption=f"رسید فاکتور #{inv.id} (Mini App)")
-            file_id = sent.photo[-1].file_id
-        if not (file_id or text):
+            try:
+                sent = await bot.send_photo(next(iter(settings.admin_ids)),
+                                            BufferedInputFile(raw, "receipt.jpg"),
+                                            caption=f"رسید فاکتور #{inv.id} (Mini App)")
+                file_id = sent.photo[-1].file_id
+            except Exception:  # noqa: BLE001 (رسید در دیتابیس ذخیره شده و ادمین از Mini App می‌بیند)
+                file_id = None
+        if not (file_id or path or text):
             raise pay.PaymentError("عکس رسید یا متن آن را بفرستید.")
-        await pay.submit_receipt(s, inv, file_id=file_id, path=path, file_hash=fhash, text=text)
+        try:
+            await pay.submit_receipt(s, inv, file_id=file_id, path=path, file_hash=fhash, text=text)
+        except Exception:
+            storage.delete(path)
+            raise
         await s.commit()
         await _notify_admins(bot, s, settings, inv)
         return {}
 
+    # ---------------- wallet / referral ----------------
+    async def wallet_info(request, s, coach, _):
+        return {"balance": await wallet.balance(s, coach.id),
+                "credits": await credit_service.breakdown(s, coach.id),
+                "creditRules": credit_service.RULES,
+                "creditHistory": [credit_row(e) for e in await credit_service.history(s, coach.id)],
+                "transactions": [wallet_row(t) for t in await wallet.history(s, coach.id)]}
+
+    async def referral_info(request, s, coach, _):
+        code = await refs.get_or_create_code(s, coach)
+        rows = await refs.list_for_coach(s, coach.id)
+        names = {u.id: (u.full_name or u.username or str(u.telegram_id)) for u in (await s.execute(
+            select(User).where(User.id.in_([r.referred_user_id for r in rows])))).scalars()} if rows else {}
+        return {"code": code, "link": refs.referral_link(code), "qualified": await refs.qualified_count(s, coach.id),
+                "rules": refs.RULES, "tiers": [{"n": 1, "amount": 100000}, {"n": 2, "amount": 150000},
+                                               {"n": "3+", "amount": 200000}],
+                "referrals": [{"id": r.id, "name": names.get(r.referred_user_id, "—"), "status": r.status,
+                               "reward": r.reward_amount, "created": fmt_date(r.created_at),
+                               "qualified": fmt_date(r.qualified_at) if r.qualified_at else None} for r in rows]}
+
+    async def referral_apply(request, s, who, _):
+        user = who if isinstance(who, User) else who.user
+        body = await request.json()
+        ref = await refs.apply_code(s, user, str(body.get("code") or ""))
+        return {"status": ref.status, "code": ref.code}
+
+    async def referral_status(request, s, who, _):
+        user = who if isinstance(who, User) else who.user
+        ref = await refs.get_for_user(s, user.id)
+        if ref is None:
+            return {"status": None}
+        referrer = await s.get(Coach, ref.referrer_coach_id)
+        return {"status": ref.status, "reward": ref.reward_amount,
+                "referrer": (referrer.display_name or referrer.user.full_name) if referrer else None}
+
+    # ---------------- admin: payments / invoices ----------------
     async def admin_payments(request, s, admin, _):
-        rows = (await s.execute(select(Invoice).where(Invoice.status == InvoiceStatus.RECEIPT_SENT).order_by(Invoice.id))).scalars().all()
-        return [inv_json(i) | {"who": i.coach.user.full_name or str(i.coach.user.telegram_id), "text": i.receipt_text} for i in rows]
+        rows = (await s.execute(select(Invoice).where(Invoice.status == InvoiceStatus.RECEIPT_SENT)
+                                .order_by(Invoice.id))).scalars().all()
+        return [inv_json(i) for i in rows]
+
+    async def admin_invoices(request, s, admin, _):
+        status = request.query.get("status")
+        stmt = select(Invoice).order_by(Invoice.id.desc()).limit(80)
+        if status:
+            try:
+                stmt = select(Invoice).where(Invoice.status == InvoiceStatus(status)).order_by(Invoice.id.desc()).limit(80)
+            except ValueError:
+                raise ValueError("status")
+        return [inv_json(i) for i in (await s.execute(stmt)).scalars().all()]
+
+    async def admin_receipt_media(request, s, admin, _):
+        inv = await s.get(Invoice, int(request.match_info["id"]))
+        if inv is None or not inv.receipt_path or not storage.exists(inv.receipt_path):
+            raise web.HTTPNotFound(text="receipt not found", headers=HEAD)
+        ext = inv.receipt_path.rsplit(".", 1)[-1].lower()
+        return web.Response(body=storage.read(inv.receipt_path),
+                            content_type=MEDIA_TYPES.get(ext, "application/octet-stream"), headers=HEAD)
 
     async def admin_review(request, s, admin, tg_id):
         iid, act = int(request.match_info["id"]), request.match_info["act"]
         if act == "approve":
-            await pay.approve(s, iid, admin.id)
-            msg = "✅ پرداخت شما تأیید شد؛ حساب مربی شما فعال است. Mini App را دوباره باز کنید."
+            sub = await pay.approve(s, iid, admin.id)
+            inv = await s.get(Invoice, iid)
+            await s.commit()
+            msg = ("✅ پرداخت شما تأیید شد و بسته‌ی اعتبار به حساب شما اضافه شد." if inv.credits else
+                   f"✅ پرداخت شما تأیید شد؛ اشتراک مربی شما فعال است."
+                   + (f" تا {fmt_date(sub.ends_at)}." if sub else ""))
         else:
-            await pay.reject(s, iid, admin.id, str((await request.json()).get("reason") or "")[:300] or None)
-            msg = "❌ رسید شما رد شد. می‌توانید فاکتور جدید بسازید."
-        inv = await s.get(Invoice, iid)
-        await s.commit()
+            reason = str((await request.json()).get("reason") or "").strip()[:300] or None
+            await pay.reject(s, iid, admin.id, reason)
+            inv = await s.get(Invoice, iid)
+            await s.commit()
+            msg = "❌ رسید شما رد شد." + (f"\nدلیل: {reason}" if reason else "") + " سهم کیف پول (اگر بود) برگشت."
         await safe_send(bot, inv.coach.user.telegram_id, msg)
         return {}
 
+    async def admin_reverse_invoice(request, s, admin, tg_id):
+        iid = int(request.match_info["id"])
+        body = await request.json()
+        inv = await pay.reverse_invoice(s, iid, admin.id, str(body.get("reason") or "")[:300] or None)
+        await record_audit(s, action="invoice.reversed", actor_user_id=admin.id, actor_telegram_id=tg_id,
+                           target_type="invoice", target_id=iid, details={"reason": body.get("reason")})
+        return inv_json(inv)
+
+    # ---------------- admin: coaches / financial controls ----------------
     async def admin_coaches(request, s, admin, _):
         q = request.query.get("q", "")[:40]
         stmt = select(Coach).join(User, User.id == Coach.user_id).where(User.role == Role.COACH)
         if q:
             stmt = stmt.where(User.full_name.ilike(f"%{q}%") | User.username.ilike(f"%{q}%"))
         out = []
-        for c in (await s.execute(stmt.order_by(Coach.id.desc()).limit(30))).scalars():
+        for c in (await s.execute(stmt.order_by(Coach.id.desc()).limit(50))).scalars():
             end = await subs.active_until(s, c.id)
-            out.append({"id": c.id, "name": c.user.full_name or str(c.user.telegram_id), "active": c.user.is_active,
-                        "until": fmt_date(end) if end else None, "credits": await credit_service.balance(s, c.id)})
+            out.append({"id": c.id, "name": c.user.full_name or str(c.user.telegram_id),
+                        "username": c.user.username or "", "tg": c.user.telegram_id,
+                        "active": c.user.is_active, "until": fmt_date(end) if end else None,
+                        "credits": await credit_service.balance(s, c.id),
+                        "wallet": await wallet.balance(s, c.id),
+                        "referral_code": c.referral_code})
         return out
 
-    async def admin_action(request, s, admin, tg_id):
-        c, body = await s.get(Coach, int(request.match_info["id"])), await request.json()
-        kind, value = body["type"], int(body.get("value") or 0)
+    async def admin_coach_detail(request, s, admin, _):
+        cid = int(request.match_info["id"])
+        c = await s.get(Coach, cid)
         if c is None:
             raise ps.ProgramError("مربی پیدا نشد.")
-        if kind == "days" and value > 0:
-            await subs.grant_days(s, c.id, min(value, 3650), Plan.MANUAL)
-        elif kind == "days":
-            await subs.reduce_time(s, c.id, -value or None)
+        end = await subs.active_until(s, cid)
+        invoices = (await s.execute(select(Invoice).where(Invoice.coach_id == cid)
+                                    .order_by(Invoice.id.desc()).limit(30))).scalars().all()
+        ref_list = await refs.list_for_coach(s, cid)
+        as_referred = await refs.get_for_user(s, c.user_id)
+        code = await refs.get_or_create_code(s, c)
+        return {
+            "id": c.id, "name": c.user.full_name or str(c.user.telegram_id),
+            "username": c.user.username or "", "tg": c.user.telegram_id, "active": c.user.is_active,
+            "display_name": c.display_name, "until": fmt_date(end) if end else None,
+            "subscriptionActive": bool(end and end > utcnow()),
+            "credits": await credit_service.breakdown(s, cid),
+            "creditSummary": await credit_service.summary(s, cid),
+            "creditHistory": [credit_row(e) for e in await credit_service.history(s, cid)],
+            "wallet": await wallet.balance(s, cid),
+            "transactions": [wallet_row(t) for t in await wallet.history(s, cid)],
+            "referral_code": code,
+            "referrals": [{"id": r.id, "name": ((await s.get(User, r.referred_user_id)).full_name or str(r.referred_user_id))
+                           if await s.get(User, r.referred_user_id) else "—", "status": r.status,
+                           "reward": r.reward_amount, "created": fmt_date(r.created_at)} for r in ref_list],
+            "referred_by": ({"status": as_referred.status, "reward": as_referred.reward_amount}
+                            if as_referred else None),
+            "invoices": [inv_json(i) for i in invoices],
+            "rules": credit_service.RULES,
+        }
+
+    async def admin_action(request, s, admin, tg_id):
+        c = await s.get(Coach, int(request.match_info["id"]))
+        if c is None:
+            raise ps.ProgramError("مربی پیدا نشد.")
+        body = await request.json()
+        kind = str(body.get("type") or "")
+        value = int(body.get("value") or 0)
+        reason = clean_text(body.get("reason") or "", 200)
+        if kind == "days":
+            if value > 0:
+                await subs.grant_days(s, c.id, min(value, 3650), Plan.MANUAL)
+            else:
+                await subs.reduce_time(s, c.id, -value or None)
         elif kind == "credits":
-            value = max(-await credit_service.balance(s, c.id), min(value, 1000))   # مانده منفی نمی‌شود
-            await credit_service.add(s, c.id, value, "admin", actor=admin.id)
+            value = max(-await credit_service.balance(s, c.id), min(value, 1000))
+            if value:
+                await credit_service.add(s, c.id, value, "admin", actor=admin.id)
+        elif kind == "wallet":
+            if not reason or len(reason) < 2:
+                raise wallet.WalletError("دلیل تنظیم دستی کیف پول را بنویسید.")
+            if value == 0:
+                raise wallet.WalletError("مبلغ نامعتبر است.")
+            await wallet.apply(s, c.id, value, "admin_adjust", description=reason, actor_user_id=admin.id)
         elif kind == "toggle":
             c.user.is_active = not c.user.is_active
         else:
             raise ValueError
+        details = {"value": value}
+        if reason:
+            details["reason"] = reason
         await record_audit(s, action=f"admin.{kind}", actor_user_id=admin.id, actor_telegram_id=tg_id,
-                           target_type="coach", target_id=c.id, details={"value": value})
+                           target_type="coach", target_id=c.id, details=details)
         return {}
+
+    # ---------------- admin: products ----------------
+    async def admin_products(request, s, admin, tg_id):
+        if request.method == "GET":
+            return [{"id": p.id, "code": p.code, "kind": p.kind, "title": p.title, "credits": p.credits,
+                     "price": p.price, "active": p.active, "sort": p.sort} for p in await pay.list_products(s, active_only=False)]
+        body = await request.json()
+        p = await pay.create_product(s, title=str(body.get("title") or ""), credits=int(body.get("credits") or 0),
+                                     price=int(body.get("price") or 0), sort=int(body.get("sort") or 0))
+        await record_audit(s, action="product.created", actor_user_id=admin.id, actor_telegram_id=tg_id,
+                           target_type="product", target_id=p.id,
+                           details={"title": p.title, "credits": p.credits, "price": p.price})
+        return {"id": p.id, "code": p.code, "title": p.title, "credits": p.credits, "price": p.price, "active": p.active}
+
+    async def admin_product_edit(request, s, admin, tg_id):
+        p = await s.get(Product, int(request.match_info["id"]))
+        if p is None:
+            raise ps.ProgramError("محصول پیدا نشد.")
+        body = await request.json()
+        fields = {k: body[k] for k in ("title", "credits", "price", "active", "sort") if k in body}
+        await pay.update_product(s, p, **fields)
+        await record_audit(s, action="product.updated", actor_user_id=admin.id, actor_telegram_id=tg_id,
+                           target_type="product", target_id=p.id, details=fields)
+        return {"id": p.id, "title": p.title, "credits": p.credits, "price": p.price, "active": p.active}
+
+    # ---------------- admin: finance overview ----------------
+    async def admin_finance(request, s, admin, _):
+        tx = (await s.execute(select(WalletTransaction)
+                              .order_by(WalletTransaction.id.desc()).limit(60))).scalars().all()
+        coaches = {c.id: (c.user.full_name or str(c.user.telegram_id)) for c in (await s.execute(
+            select(Coach).join(User, User.id == Coach.user_id))).scalars()}
+        referrals = (await s.execute(select(Referral).order_by(Referral.id.desc()).limit(60))).scalars().all()
+        users = {u.id: (u.full_name or u.username or str(u.telegram_id)) for u in (await s.execute(
+            select(User).where(User.id.in_([r.referred_user_id for r in referrals])))).scalars()} if referrals else {}
+        return {
+            "total_wallets": await wallet.total_balances(s),
+            "transactions": [wallet_row(t) | {"coach": coaches.get(t.coach_id, "—")} for t in tx],
+            "referrals": [{"id": r.id, "referrer": coaches.get(r.referrer_coach_id, "—"),
+                           "referred": users.get(r.referred_user_id, "—"), "code": r.code,
+                           "status": r.status, "reward": r.reward_amount,
+                           "created": fmt_date(r.created_at),
+                           "qualified": fmt_date(r.qualified_at) if r.qualified_at else None} for r in referrals],
+            "referral_tiers": [{"n": 1, "amount": 100000}, {"n": 2, "amount": 150000},
+                               {"n": "3+", "amount": 200000}],
+        }
+
+    # ---------------- admin: exercise library & media ----------------
+    async def admin_exercises(request, s, admin, tg_id):
+        if request.method == "GET":
+            q = request.query.get("q", "")[:60]
+            group = request.query.get("group") or None
+            offset = max(int(request.query.get("offset", 0) or 0), 0)
+            limit = min(max(int(request.query.get("limit", 30) or 30), 1), 60)
+            rows, total = await es.search(s, group=group, query=q or None, offset=offset, limit=limit)
+            return {"items": [ex_summary(e, admin=True) for e in rows], "total": total,
+                    "stats": await es.stats(s), "groups": es.MUSCLE_GROUPS, "kinds": list(es.KINDS)}
+        body = await request.json()
+        ctx = await admin_ctx(s, admin, tg_id)
+        ex = await es.create(s, ctx, str(body.get("name") or ""), str(body.get("group") or ""))
+        return ex_summary(ex, admin=True)
+
+    async def admin_exercise_edit(request, s, admin, tg_id):
+        ctx = await admin_ctx(s, admin, tg_id)
+        ex = await es.get_central(s, int(request.match_info["id"]))
+        if ex is None:
+            raise ps.ProgramError("حرکت پیدا نشد.")
+        body = await request.json()
+        if body.get("name"):
+            await es.rename(s, ctx, ex, str(body["name"]))
+        if body.get("group"):
+            await es.set_group(s, ctx, ex, str(body["group"]))
+        if body.get("instructions") is not None:
+            await es.set_instructions(s, ctx, ex, str(body["instructions"]) or None)
+        if body.get("clear_url"):
+            await es.clear_kind(s, storage, ctx, ex, "url")
+        elif body.get("url"):
+            await es.set_url(s, ctx, ex, str(body["url"]))
+        return ex_summary(ex, admin=True)
+
+    async def admin_exercise_media(request, s, admin, tg_id):
+        ctx = await admin_ctx(s, admin, tg_id)
+        ex = await es.get_central(s, int(request.match_info["id"]))
+        kind = request.match_info["kind"]
+        if ex is None or kind not in es.KINDS:
+            raise ps.ProgramError("حرکت یا نوع رسانه پیدا نشد.")
+        if request.method == "DELETE":
+            await es.clear_kind(s, storage, ctx, ex, kind)
+            return ex_summary(ex, admin=True)
+        form = await request.post()
+        upload = form.get("file")
+        if upload is None or not getattr(upload, "file", None) or kind not in es.FILE_KINDS:
+            raise ps.ProgramError("فایل رسانه را بفرستید.")
+        limit = min(int(await cfg.get_value(s, settings, "max_upload_mb")) * 1048576, 20 * 1048576)
+        if kind == "image":
+            limit = min(limit, es.MAX_IMAGE_BYTES)
+        raw = upload.file.read(limit + 1)
+        if len(raw) > limit:
+            raise es.ExerciseError(f"حجم فایل بیشتر از {limit // 1048576}MB است.")
+        ftype = es.detect_file_type(raw)
+        if ftype not in es.ACCEPTS[kind]:
+            raise es.ExerciseError("نوع واقعی فایل برای این بخش معتبر نیست.")
+        if ftype == "gif" and gif.inspect(raw) is None:
+            raise es.ExerciseError("فایل GIF ناقص یا خراب است.")
+        rel = storage.new_path(es.FOLDER[kind], ftype)
+        storage.write(rel, raw)
+        try:
+            await es.set_file(s, storage, ctx, ex, kind, path=rel, file_id=None, size=len(raw))
+        except Exception:
+            storage.delete(rel)
+            raise
+        return ex_summary(ex, admin=True)
+
+    async def admin_exercise_delete(request, s, admin, tg_id):
+        ctx = await admin_ctx(s, admin, tg_id)
+        ex = await es.get_central(s, int(request.match_info["id"]))
+        if ex is None:
+            raise ps.ProgramError("حرکت پیدا نشد.")
+        res = await es.delete_exercise(s, storage, ctx, ex)
+        return {"result": res}
 
     def static(name, kind):
         async def serve(_request):
@@ -269,18 +792,47 @@ def add_routes(app: web.Application, session_factory, storage, bot, settings) ->
     r = app.router
     r.add_get("/app", static("index.html", "text/html"))
     r.add_get("/app.js", static("app.js", "application/javascript"))
-    r.add_get("/api/me", api(me, 'any'))
-    r.add_get("/api/exercises", api(exercises))
-    r.add_get("/api/shop", api(shop, "buyer"))
+    # identity/profile
+    r.add_get("/api/me", api(me, "any"))
+    r.add_post("/api/profile", api(profile, "coach"))
+    # plans
+    r.add_get("/api/plans", api(plan_list, "coach"))
+    r.add_post("/api/plans", api(create_plan, "coach"))
+    r.add_get(r"/api/plans/{id:\d+}", api(plan_detail, "coach"))
+    r.add_put(r"/api/plans/{id:\d+}", api(edit_plan, "coach"))
+    r.add_delete(r"/api/plans/{id:\d+}", api(delete_plan, "coach"))
+    r.add_route("*", r"/api/plans/{id:\d+}/link", api(link, "coach"))
+    r.add_post(r"/api/plans/{id:\d+}/{kind:pdf|xlsx|txt|html}", api(export, "coach"))
+    # exercises (coach + admin preview)
+    r.add_get("/api/exercises", api(exercises, "member"))
+    r.add_get(r"/api/exercises/{id:\d+}", api(exercise_detail, "member"))
+    r.add_get(r"/api/exercises/{id:\d+}/media/{kind:gif|mp4|image}", api(exercise_media, "member"))
+    # shop / invoices
+    r.add_get("/api/shop", api(shop, "any"))
     r.add_get("/api/invoices", api(my_invoices, "buyer"))
     r.add_post("/api/invoices", api(new_invoice, "buyer"))
+    r.add_post(r"/api/invoices/{id:\d+}/cancel", api(cancel_invoice, "buyer"))
     r.add_post(r"/api/invoices/{id:\d+}/receipt", api(receipt, "buyer"))
-    r.add_get(r"/api/plans/{id:\d+}", api(plan_detail))
+    # wallet / referral
+    r.add_get("/api/wallet", api(wallet_info, "coach"))
+    r.add_get("/api/referral", api(referral_info, "coach"))
+    r.add_get("/api/referral/status", api(referral_status, "any"))
+    r.add_post("/api/referral/apply", api(referral_apply, "any"))
+    # admin
     r.add_get("/api/admin/payments", api(admin_payments, "admin"))
+    r.add_get("/api/admin/invoices", api(admin_invoices, "admin"))
+    r.add_get(r"/api/admin/invoices/{id:\d+}/receipt", api(admin_receipt_media, "admin"))
     r.add_post(r"/api/admin/payments/{id:\d+}/{act:approve|reject}", api(admin_review, "admin"))
+    r.add_post(r"/api/admin/invoices/{id:\d+}/reverse", api(admin_reverse_invoice, "admin"))
     r.add_get("/api/admin/coaches", api(admin_coaches, "admin"))
+    r.add_get(r"/api/admin/coaches/{id:\d+}", api(admin_coach_detail, "admin"))
     r.add_post(r"/api/admin/coaches/{id:\d+}", api(admin_action, "admin"))
-    r.add_post("/api/plans", api(create))
-    r.add_route("*", r"/api/plans/{id:\d+}/link", api(link))
-    r.add_delete(r"/api/plans/{id:\d+}", api(delete))
-    r.add_post(r"/api/plans/{id:\d+}/{kind:pdf|xlsx|txt|html}", api(export))
+    r.add_get("/api/admin/products", api(admin_products, "admin"))
+    r.add_post("/api/admin/products", api(admin_products, "admin"))
+    r.add_put(r"/api/admin/products/{id:\d+}", api(admin_product_edit, "admin"))
+    r.add_get("/api/admin/finance", api(admin_finance, "admin"))
+    r.add_get("/api/admin/exercises", api(admin_exercises, "admin"))
+    r.add_post("/api/admin/exercises", api(admin_exercises, "admin"))
+    r.add_put(r"/api/admin/exercises/{id:\d+}", api(admin_exercise_edit, "admin"))
+    r.add_delete(r"/api/admin/exercises/{id:\d+}", api(admin_exercise_delete, "admin"))
+    r.add_route("*", r"/api/admin/exercises/{id:\d+}/media/{kind:gif|mp4|image}", api(admin_exercise_media, "admin"))

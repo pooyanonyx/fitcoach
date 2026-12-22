@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy import select
 from aiogram.types import Chat, Message, Update
 from aiogram.types import User as TgUser
 
@@ -68,8 +69,9 @@ async def test_admin_start_gets_admin_menu_and_menu_item_works(dp_and_bot, fake)
 async def test_stranger_cannot_trigger_admin_menu_by_typing_button_text(dp_and_bot, fake):
     dp, bot = dp_and_bot
     await send(dp, bot, STRANGER_TG_ID, A_STATS)
-    # متن دکمه برای کاربر فعال‌نشده فقط یک «کد نامعتبر» است؛ هیچ داده‌ای نمی‌دهد
-    assert "کد نامعتبر" in fake.sent[-1].text and "آمار" not in fake.sent[-1].text
+    # متن دکمه‌ی ادمین برای کاربر فعال‌نشده فقط راهنمای فعال‌سازی است؛ هیچ داده‌ای نمی‌دهد
+    assert fake.sent[-1].text == NOT_ACTIVATED and "آمار" not in fake.sent[-1].text
+    assert fake.sent[-1].reply_markup is not None
 
 
 async def test_coach_cannot_use_admin_menu(dp_and_bot, fake, session_factory):
@@ -106,6 +108,43 @@ async def test_group_messages_are_ignored(dp_and_bot, fake):
     dp, bot = dp_and_bot
     await send(dp, bot, ADMIN_TG_ID, "/start", chat_type="group")
     assert fake.sent == []
+
+
+async def test_stranger_referral_deeplink_and_menu_flow(dp_and_bot, fake, session_factory):
+    from app.database.models import Referral
+    from app.services import referral_service as refs
+    dp, bot = dp_and_bot
+    await seed(session_factory, COACH_TG_ID, Role.COACH)
+    async with session_factory() as s:
+        coach = (await s.execute(select(Coach))).scalar_one()
+        code = await refs.get_or_create_code(s, coach)
+        await s.commit()
+    await send(dp, bot, STRANGER_TG_ID, f"/start ref_{code}")
+    texts = [m.text for m in fake.sent]
+    assert any("کد معرف ثبت شد" in t for t in texts)
+    assert texts[-1] == NOT_ACTIVATED
+    async with session_factory() as s:
+        rows = (await s.execute(select(Referral))).scalars().all()
+        assert len(rows) == 1 and rows[0].code == code and rows[0].status == "PENDING"
+
+    # دکمه‌ی «🎁 کد معرف» در منوی کاربر فعال‌نشده و ثبت کد دیگر
+    from app.bot.keyboards.menus import V_REF
+    await send(dp, bot, 6006, V_REF, update_id=2)
+    assert "کد معرف" in fake.sent[-1].text
+    await send(dp, bot, 6006, code, update_id=3)
+    assert "کد معرف ثبت شد" in fake.sent[-1].text
+    async with session_factory() as s:
+        assert len((await s.execute(select(Referral))).scalars().all()) == 2
+
+
+async def test_coach_wallet_menu_and_admin_finance_menu(dp_and_bot, fake, session_factory):
+    from app.bot.keyboards.menus import A_FINANCE, C_WALLET
+    dp, bot = dp_and_bot
+    await seed(session_factory, COACH_TG_ID, Role.COACH)
+    await send(dp, bot, COACH_TG_ID, C_WALLET)
+    assert "کیف پول و معرفی" in fake.sent[-1].text and "موجودی" in fake.sent[-1].text
+    await send(dp, bot, ADMIN_TG_ID, A_FINANCE, update_id=2)
+    assert "امور مالی" in fake.sent[-1].text and "کیف پول مربیان" in fake.sent[-1].text
 
 
 async def test_user_row_is_persisted_after_start(dp_and_bot, session_factory):

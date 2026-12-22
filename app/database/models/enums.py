@@ -23,6 +23,7 @@ class Plan(str, enum.Enum):
     YEARLY = "YEARLY"
     TRIAL = "TRIAL"
     MANUAL = "MANUAL"  # اعطای دستی توسط ادمین
+    CREDITS = "CREDITS"  # بسته‌ی اعتبار ساخت برنامه
 
 
 class InvoiceStatus(str, enum.Enum):
@@ -32,6 +33,7 @@ class InvoiceStatus(str, enum.Enum):
     REJECTED = "REJECTED"
     EXPIRED = "EXPIRED"
     CANCELLED = "CANCELLED"
+    REFUNDED = "REFUNDED"          # برگشت وجه / ابطال پس از تأیید
 
 
 class MediaType(str, enum.Enum):

@@ -10,7 +10,8 @@ from app.services import credit_service
 from app.utils.dates import as_utc, utcnow
 
 PLAN_DAYS = {Plan.MONTHLY: 30, Plan.YEARLY: 365}
-PLAN_LABEL = {Plan.MONTHLY: "ماهانه", Plan.YEARLY: "سالانه", Plan.TRIAL: "آزمایشی", Plan.MANUAL: "اعطای ادمین"}
+PLAN_LABEL = {Plan.MONTHLY: "ماهانه", Plan.YEARLY: "سالانه", Plan.TRIAL: "آزمایشی",
+              Plan.MANUAL: "اعطای ادمین", Plan.CREDITS: "بسته اعتبار"}
 
 
 class SubscriptionRequired(Exception):

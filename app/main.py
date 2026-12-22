@@ -18,7 +18,7 @@ from app.database.connection import (
     database_is_migrated,
 )
 from app.logging_config import setup_logging
-from app.services import exercise_service, library_service, scheduler
+from app.services import exercise_service, library_service, payment_service, scheduler
 from app.services.storage import LocalStorage
 
 log = logging.getLogger("fitcoach")
@@ -70,6 +70,7 @@ async def run() -> int:
     async with session_factory() as session:
         seeded = await exercise_service.seed_global(session)
         await exercise_service.normalize_groups(session)
+        await payment_service.ensure_default_products(session, settings)
         fixed, broken = await library_service.repair_local_gifs(session, files)
         if fixed or broken:
             log.warning("GIFهای ناقص: %d برای دانلود مجدد، %d آپلود ادمین نیازمند بارگذاری دوباره", fixed, broken)

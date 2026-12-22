@@ -75,24 +75,26 @@ async def test_txt_is_a_message_with_the_right_link_per_exercise(session, tmp_pa
     text = Telegram(chat.texts[0]).text
     blocks = {m.group(1): m.group(0) for m in re.finditer(r"[۱-۴]\. (.+?)\n(?:.+\n?)+", text)}
     assert list(blocks) == ["اسکوات", "پرس سینه دمبل", "پلانک", "کرانچ"]
-    assert f"start=ex_{b.id}" in blocks["اسکوات"] and f"start=ex_{a.id}" in blocks["پرس سینه دمبل"]
+    # لینک تلگرامی GIF (deep link) برای حرکات دارای GIF؛ بدون رابط وب عمومی
+    assert "https://t.me/FitBot?start=g_" in blocks["اسکوات"] and "https://t.me/FitBot?start=g_" in blocks["پرس سینه دمبل"]
+    tok_b = re.search(r"start=g_([A-Za-z0-9_-]{22})", blocks["اسکوات"]).group(1)
+    tok_a = re.search(r"start=g_([A-Za-z0-9_-]{22})", blocks["پرس سینه دمبل"]).group(1)
+    assert tok_a != tok_b and "/g/" not in text
     assert "ست: ۴ | تکرار: ۱۰\nاستراحت: ۱۲۰ ثانیه\nتوضیحات: آرام <x> & y" in blocks["اسکوات"]
     assert "در دسترس نیست" in blocks["پلانک"] and "در دسترس نیست" in blocks["کرانچ"]
     assert "ست:" not in blocks["پلانک"] and "None" not in text
 
 
-async def test_export_link_is_identical_to_share_link(session, tmp_path):
+async def test_export_link_is_telegram_native_and_stable(session, tmp_path):
     a = await mk_ex(session, gif_file_id="A")
     p = await _program(session, [a])
     chat = Chat()
     await exports.deliver(chat, session, LocalStorage(tmp_path), p, "txt")
-
-    async def noop(*args, **kw):
-        pass
-    from app.database.models import Role
-    await common.share(SimpleNamespace(data=f"shr:{a.id}", message=chat, answer=noop), session, Role.COACH, chat.bot)
-    links = [re.search(r"https://t\.me/FitBot\?start=ex_\d+", t).group() for t in chat.texts]
-    assert links[0] == links[1] == f"https://t.me/FitBot?start=ex_{a.id}"
+    from app.services import public_links
+    link = await public_links.link_for(session, a, "FitBot")
+    assert link.startswith("https://t.me/FitBot?start=g_") and "/g/" not in link
+    text = Telegram(chat.texts[0]).text
+    assert link in text and text.count("مشاهده GIF:") == 1
 
 
 @pytest.mark.parametrize("notes", ["کوتاه", "نکته 💪 & <دقت> " * 40, "x&<y " * 1500, "😀" * 5000])
@@ -107,9 +109,10 @@ async def test_long_programs_split_without_losing_or_breaking_anything(session, 
     assert len(messages) > 1
     for m in messages:
         assert m.strip() and units(m) <= 4096
-        assert Telegram(m).text.count("?start=ex_") <= exp.MAX_ITEMS_PER_MESSAGE
+        assert Telegram(m).text.count("?start=g_") <= exp.MAX_ITEMS_PER_MESSAGE
     text = "\n".join(Telegram(m).text for m in messages)
-    assert [int(x) for x in re.findall(r"start=ex_(\d+)", text)] == [e.id for e in exercises]
+    tokens = re.findall(r"start=g_([A-Za-z0-9_-]{22})", text)
+    assert len(tokens) == len(exercises) and len(set(tokens)) == len(exercises)
     squash = lambda s: re.sub(r"\s", "", s)  # noqa: E731
     assert squash(text).count(squash(notes)) == 7
 

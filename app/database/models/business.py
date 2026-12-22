@@ -22,6 +22,79 @@ def _ts(**kw):
     return mapped_column(DateTime(timezone=True), default=utcnow, **kw)
 
 
+class Product(Base):
+    """محصول قابل فروش: اشتراک یا بسته‌ی اعتبار ساخت برنامه. قیمت/فعال‌بودن را ادمین مدیریت می‌کند."""
+
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)  # credits | subscription
+    title: Mapped[str] = mapped_column(String(120))
+    plan: Mapped[Plan | None] = mapped_column(_enum(Plan), nullable=True)
+    credits: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    price: Mapped[int] = mapped_column(BigInteger)  # تومان
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    sort: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = _ts()
+
+
+class Wallet(Base):
+    """موجودی کیف پول هر مربی. تغییر موجودی فقط با تراکنش اتمی و ثبت رکورد انجام می‌شود."""
+
+    __tablename__ = "wallets"
+
+    coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), primary_key=True)
+    balance: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class WalletTransaction(Base):
+    """دفتر کل فقط‌افزودنی کیف پول؛ مانده‌ی قبل/بعد در هر تراکنش ثبت می‌شود."""
+
+    __tablename__ = "wallet_transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), index=True)
+    amount: Mapped[int] = mapped_column(BigInteger)  # مثبت = افزایش، منفی = کاهش
+    balance_before: Mapped[int] = mapped_column(BigInteger)
+    balance_after: Mapped[int] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(24), index=True)  # purchase | refund | referral_reward | admin_adjust | ...
+    status: Mapped[str] = mapped_column(String(16), default="COMPLETED")
+    ref: Mapped[str | None] = mapped_column(String(100), unique=True)  # کلید یکتای جلوگیری از پردازش دوباره
+    description: Mapped[str] = mapped_column(String(300), default="")
+    invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), index=True)
+    referral_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    actor_user_id: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _ts(index=True)
+
+
+class Referral(Base):
+    """معرفی: هر کاربر حداکثر یک بار معرفی می‌شود؛ پاداش پس از اولین خرید تأییدشده."""
+
+    __tablename__ = "referrals"
+    __table_args__ = (UniqueConstraint("referred_user_id", name="uq_referral_referred_user"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    referrer_coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), index=True)
+    referred_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    code: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(16), default="PENDING", index=True)  # PENDING | REWARDED | REVERSED
+    first_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), index=True)
+    reward_amount: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    qualified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _ts()
+from app.utils.dates import utcnow
+
+
+def _enum(e, length=24):
+    return Enum(e, native_enum=False, length=length)
+
+
+def _ts(**kw):
+    return mapped_column(DateTime(timezone=True), default=utcnow, **kw)
+
+
 class ActivationCode(Base):
     """کد فعال‌سازی مربی یا دعوت ورزشکار. فقط هش کد ذخیره می‌شود؛ انقضای خودکار ندارد."""
 
@@ -73,10 +146,15 @@ class Invoice(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reject_reason: Mapped[str | None] = mapped_column(String(300))
     receipt_text: Mapped[str | None] = mapped_column(String(1000))   # رسید متنی
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), index=True)
+    credits: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # اعتبار بسته
+    original_amount: Mapped[int | None] = mapped_column(BigInteger)  # مبلغ پیش از کسر کیف پول
+    wallet_used: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     expiry_reminded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     admin_reminded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
     coach: Mapped["Coach"] = relationship(lazy="joined")  # noqa: F821
+    product: Mapped["Product | None"] = relationship(lazy="joined")
 
 
 class Ticket(Base):
@@ -228,11 +306,17 @@ class Program(Base):
     athlete_id: Mapped[int | None] = mapped_column(ForeignKey("athletes.id"), index=True, nullable=True)
     title: Mapped[str] = mapped_column(String(120))
     notes: Mapped[str | None] = mapped_column(Text)  # توضیحات برنامه (اختیاری)
+    # اطلاعات ورزشکار (برای برنامه‌های جدید بدون نیاز به حساب کاربری ورزشکار)
+    athlete_name: Mapped[str | None] = mapped_column(String(120))
+    athlete_weight: Mapped[str | None] = mapped_column(String(20))
+    athlete_height: Mapped[str | None] = mapped_column(String(20))
+    athlete_notes: Mapped[str | None] = mapped_column(Text)
     status: Mapped[ProgramStatus] = mapped_column(
         _enum(ProgramStatus), default=ProgramStatus.DRAFT, index=True
     )
     created_at: Mapped[datetime] = _ts()
     share_token: Mapped[str | None] = mapped_column(String(32), unique=True)
+    temp: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # موقت: ۳۰ روز / ۷ روز بی‌استفاده
     share_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # زمان «تأیید و ذخیره»؛ خالی = هنوز در مرحله‌ی ساخت (پیش‌نویس تأییدنشده)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

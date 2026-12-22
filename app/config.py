@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     # قیمت‌ها به تومان. مقدار زیر فقط جایگزین موقت است؛ قیمت واقعی را تنظیم کنید.
     price_monthly: int = Field(default=300000, alias="PRICE_MONTHLY")
     price_yearly: int = Field(default=3000000, alias="PRICE_YEARLY")
+    price_credits_20: int = Field(default=500000, alias="PRICE_CREDITS_20")
     card_number: str = Field(default="", alias="CARD_NUMBER")
     card_owner: str = Field(default="", alias="CARD_OWNER")
     payment_simulation: bool = Field(default=False, alias="PAYMENT_SIMULATION")

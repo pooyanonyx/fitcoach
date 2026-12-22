@@ -1,6 +1,7 @@
 from app.database.models.business import (
     ActivationCode, CodeAttempt, Exercise, Invoice, Program, ProgramDay, ProgramItem,
-    CreditEntry, Subscription, Ticket, TicketMessage, WorkoutLog,
+    CreditEntry, Product, Referral, Subscription, Ticket, TicketMessage, Wallet,
+    WalletTransaction, WorkoutLog,
 )
 from app.database.models.enums import (
     CodeKind, CodeStatus, InvoiceStatus, MediaType, Plan, ProgramStatus, Role,
@@ -11,6 +12,6 @@ from app.database.models.user import Athlete, Coach, CoachAthlete, User
 __all__ = [
     "Role", "CodeKind", "CodeStatus", "InvoiceStatus", "MediaType", "Plan", "ProgramStatus",
     "User", "Coach", "Athlete", "CoachAthlete", "AuditLog", "AppSetting",
-    "ActivationCode", "CodeAttempt", "Invoice", "CreditEntry", "Subscription", "Ticket", "TicketMessage", "Exercise",
-    "Program", "ProgramDay", "ProgramItem", "WorkoutLog",
+    "ActivationCode", "CodeAttempt", "Invoice", "CreditEntry", "Product", "Referral", "Subscription", "Ticket",
+    "TicketMessage", "Wallet", "WalletTransaction", "Exercise", "Program", "ProgramDay", "ProgramItem", "WorkoutLog",
 ]

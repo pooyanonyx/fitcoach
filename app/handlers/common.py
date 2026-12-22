@@ -10,12 +10,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot.keyboards.menus import BACK, V_CODE, back_keyboard, menu_for_role
+from app.bot.keyboards.menus import BACK, V_CODE, V_REF, back_keyboard, menu_for_role
 from app.bot.states import UserStates
 from app.config import Settings
 from app.database.models import Coach, Role, User
 from app.security.authorization import INACTIVE, AuthContext
-from app.services import code_service, exercise_service as es, public_links, settings_service as cfg
+from app.services import code_service, exercise_service as es, public_links, referral_service as refs, settings_service as cfg
 from app.services.notification_service import safe_send, send_exercise_media
 from app.services.storage import LocalStorage
 from app.utils.text import esc
@@ -102,6 +102,18 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
                     current_user: User, role: Role | None, auth: AuthContext, settings: Settings,
                     bot: Bot, files: LocalStorage) -> None:
     await state.clear()
+    ref_match = re.fullmatch(r"ref_([A-Za-z0-9]{4,24})", command.args or "")
+    if ref_match:   # لینک کد معرف: برای کاربر جدید ثبت می‌شود؛ کد فعال‌سازی نیست
+        if role is not None or not auth.is_active:
+            await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None, auth.is_active))
+            return
+        try:
+            await refs.apply_code(session, current_user, ref_match.group(1))
+            await message.answer("✅ کد معرف ثبت شد. پس از اولین خرید تأییدشده، پاداش به کیف پول هر دو طرف اضافه می‌شود.")
+        except refs.ReferralError as exc:
+            await message.answer(f"⚠️ {esc(str(exc))}")
+        await message.answer(NOT_ACTIVATED, reply_markup=menu_for_role(None))
+        return
     public = re.fullmatch(r"g_([A-Za-z0-9_-]{22})", command.args or "")
     if public:   # لینک عمومی: بدون ثبت‌نام و کد؛ فقط GIF و نام همان حرکت، بدون هیچ دکمه‌ای
         ex = await public_links.find(session, public.group(1))
@@ -127,10 +139,6 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
     await message.answer(WELCOME[role], reply_markup=menu_for_role(role))
 
 
-def _share_button(ex_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔗 اشتراک‌گذاری", callback_data=f"shr:{ex_id}")]])
-
-
 async def show_shared(message: Message, session: AsyncSession, bot: Bot, files: LocalStorage,
                       ex_id: int, role: Role) -> None:
     """همیشه وضعیت فعلی: GIF جایگزین‌شده نمایش داده می‌شود و حرکت غیرفعال نه."""
@@ -143,7 +151,7 @@ async def show_shared(message: Message, session: AsyncSession, bot: Bot, files: 
         lines.append(f"🧰 تجهیزات: {esc(es.equipment_text(ex))}")
     if es.is_persian(ex.instructions):
         lines.append("\n" + esc(ex.instructions))
-    await message.answer("\n".join(lines)[:4000], reply_markup=_share_button(ex.id))
+    await message.answer("\n".join(lines)[:4000])
     if ex.has_media:
         await send_exercise_media(bot, files, message.chat.id, ex)
 
@@ -170,11 +178,29 @@ def build_router() -> Router:
     return router
 
 
+async def referral_ask(message: Message, state: FSMContext) -> None:
+    await state.set_state(UserStates.referral)
+    await message.answer("🎁 کد معرف را بفرستید (پیش از اولین خرید):", reply_markup=back_keyboard())
+
+
+async def referral_submit(message: Message, state: FSMContext, session: AsyncSession, current_user: User) -> None:
+    try:
+        await refs.apply_code(session, current_user, message.text or "")
+    except refs.ReferralError as exc:
+        await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید یا «🔙 منوی اصلی» را بزنید.")
+        return
+    await state.clear()
+    await message.answer("✅ کد معرف ثبت شد. پس از اولین خرید تأییدشده، پاداش به کیف پول هر دو طرف اضافه می‌شود.",
+                         reply_markup=menu_for_role(None))
+
+
 def build_code_router() -> Router:
     """بعد از روترهای منو ثبت می‌شود تا دکمه‌ها و رسید متنی به‌عنوان کد خوانده نشوند."""
     router = Router(name="codes")
     router.message.register(code_ask, NoRoleFilter(), F.text == V_CODE)
     router.message.register(code_submit, NoRoleFilter(), UserStates.code, F.text)
+    router.message.register(referral_ask, NoRoleFilter(), F.text == V_REF)
+    router.message.register(referral_submit, NoRoleFilter(), UserStates.referral, F.text)
     router.message.register(code_entry, NoRoleFilter(), StateFilter(None), F.text, ~F.text.startswith("/"))
     return router
 
