@@ -688,6 +688,10 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             reason = str((await request.json()).get("reason") or "").strip()[:300] or None
             await pay.reject(s, iid, admin.id, reason)
             inv = await s.get(Invoice, iid)
+            await activity_service.record(s, actor_user_id=admin.id, target_coach_id=inv.coach_id,
+                                         event_type="payment.rejected", entity_type="invoice",
+                                         entity_id=str(iid), summary=f"پرداخت فاکتور #{iid} رد شد",
+                                         new_value={"reason": reason})
             await s.commit()
             msg = "❌ رسید شما رد شد." + (f"\nدلیل: {reason}" if reason else "") + " سهم کیف پول (اگر بود) برگشت."
         await safe_send(bot, inv.coach.user.telegram_id, msg)
@@ -697,6 +701,10 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         iid = int(request.match_info["id"])
         body = await request.json()
         inv = await pay.reverse_invoice(s, iid, admin.id, str(body.get("reason") or "")[:300] or None)
+        await activity_service.record(s, actor_user_id=admin.id, target_coach_id=inv.coach_id,
+                                     event_type="payment.reversed", entity_type="invoice", entity_id=str(iid),
+                                     summary=f"پرداخت فاکتور #{iid} برگشت داده شد",
+                                     new_value={"reason": body.get("reason")})
         await record_audit(s, action="invoice.reversed", actor_user_id=admin.id, actor_telegram_id=tg_id,
                            target_type="invoice", target_id=iid, details={"reason": body.get("reason")})
         return inv_json(inv)
@@ -779,6 +787,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         details = {"value": value}
         if reason:
             details["reason"] = reason
+        await activity_service.record(s, actor_user_id=admin.id, target_coach_id=c.id,
+                                     event_type=f"admin.{kind}", entity_type="coach", entity_id=str(c.id),
+                                     summary=f"تنظیم ادمین {kind} روی مربی {c.id}", new_value=details)
         await record_audit(s, action=f"admin.{kind}", actor_user_id=admin.id, actor_telegram_id=tg_id,
                            target_type="coach", target_id=c.id, details=details)
         return {}
@@ -801,6 +812,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         p = await pay.create_product(s, title=str(body.get("title") or ""), credits=int(body.get("credits") or 0),
                                      price=int(body.get("price") or 0), sort=int(body.get("sort") or 0),
                                      kind=kind, plan=plan)
+        await activity_service.record(s, actor_user_id=admin.id, target_coach_id=None,
+                                     event_type="product.created", entity_type="product", entity_id=str(p.id),
+                                     summary=f"محصول {p.title} ایجاد شد", new_value={"title": p.title, "credits": p.credits, "price": p.price})
         await record_audit(s, action="product.created", actor_user_id=admin.id, actor_telegram_id=tg_id,
                            target_type="product", target_id=p.id,
                            details={"title": p.title, "credits": p.credits, "price": p.price, "kind": p.kind})
@@ -814,6 +828,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         body = await request.json()
         fields = {k: body[k] for k in ("title", "credits", "price", "active", "sort") if k in body}
         await pay.update_product(s, p, **fields)
+        await activity_service.record(s, actor_user_id=admin.id, target_coach_id=None,
+                                     event_type="product.updated", entity_type="product", entity_id=str(p.id),
+                                     summary=f"محصول {p.title} به‌روزرسانی شد", new_value=fields)
         await record_audit(s, action="product.updated", actor_user_id=admin.id, actor_telegram_id=tg_id,
                            target_type="product", target_id=p.id, details=fields)
         return {"id": p.id, "code": p.code, "kind": p.kind, "plan": p.plan.value if p.plan else None,
@@ -899,9 +916,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         approved_invoices = [i for i in invoices if i.status == InvoiceStatus.APPROVED]
         rejected_invoices = [i for i in invoices if i.status == InvoiceStatus.REJECTED]
         revenue_all = sum(i.amount for i in approved_invoices)
-        revenue_today = sum(i.amount for i in approved_invoices if i.reviewed_at and i.reviewed_at >= since_today)
-        revenue_week = sum(i.amount for i in approved_invoices if i.reviewed_at and i.reviewed_at >= since_week)
-        revenue_month = sum(i.amount for i in approved_invoices if i.reviewed_at and i.reviewed_at >= since_month)
+        revenue_today = sum(i.amount for i in approved_invoices if i.reviewed_at and as_utc(i.reviewed_at) >= since_today)
+        revenue_week = sum(i.amount for i in approved_invoices if i.reviewed_at and as_utc(i.reviewed_at) >= since_week)
+        revenue_month = sum(i.amount for i in approved_invoices if i.reviewed_at and as_utc(i.reviewed_at) >= since_month)
         sub_sales = sum(1 for i in approved_invoices if i.plan in (Plan.MONTHLY, Plan.YEARLY))
         credit_sales = sum(1 for i in approved_invoices if i.plan == Plan.CREDITS)
         wallet_total = await wallet.total_balances(s)
@@ -995,6 +1012,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             value=int(body.get("value") or 0), max_uses=int(body.get("max_uses") or 0),
             expires_at=expires_at, applies_to=body.get("applies_to"),
             active=bool(body.get("active", True)), created_by_user_id=admin.id)
+        await activity_service.record(s, actor_user_id=admin.id, target_coach_id=None,
+                                     event_type="discount.created", entity_type="discount", entity_id=str(dc.id),
+                                     summary=f"کد تخفیف {dc.code} ایجاد شد")
         await record_audit(s, action="discount.created", actor_user_id=admin.id, actor_telegram_id=tg_id,
                            target_type="discount", target_id=dc.id, details={"code": dc.code})
         return discount_json(dc, [])
@@ -1018,6 +1038,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             max_uses=int(body["max_uses"]) if body.get("max_uses") is not None else None,
             expires_at=expires_at, applies_to=body.get("applies_to", "keep"),
             active=body.get("active") if "active" in body else None, actor_user_id=admin.id)
+        await activity_service.record(s, actor_user_id=admin.id, target_coach_id=None,
+                                     event_type="discount.updated", entity_type="discount", entity_id=str(dc.id),
+                                     summary=f"کد تخفیف {dc.code} به‌روزرسانی شد")
         await record_audit(s, action="discount.updated", actor_user_id=admin.id, actor_telegram_id=tg_id,
                            target_type="discount", target_id=dc.id, details={"active": dc.active})
         return discount_json(dc, await disc.redemptions(s, dc.id, limit=100))

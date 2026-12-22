@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Coach, Invoice, Plan, Role, Subscription, User
 from app.security.audit import record_audit
-from app.services import credit_service, payment_service as pay, subscription_service as subs
+from app.services import activity_service, credit_service, payment_service as pay, subscription_service as subs
 from app.services import user_service, wallet_service as wallet
 from app.utils.dates import as_utc, fmt_date, utcnow
 
@@ -36,6 +36,7 @@ async def overview(session: AsyncSession, user: User) -> dict:
         "subscription_days_left": 0, "demo_active": False, "demo_expires_at": None, "demo_days_left": 0,
         "demo_expired": False, "credits": {"remaining": 0, "included": 0, "purchased": 0, "admin": 0, "used": 0},
         "wallet": 0, "invoices": [], "wallet_transactions": [], "credit_history": [], "subscriptions": [],
+        "activity": [],
     }
     if coach is None:
         return data
@@ -80,6 +81,10 @@ async def overview(session: AsyncSession, user: User) -> dict:
         } for i in (await session.execute(
             select(Invoice).where(Invoice.coach_id == coach.id).order_by(Invoice.id.desc()).limit(30)
         )).scalars()],
+        "activity": [{
+            "id": e.id, "type": e.event_type, "entity_type": e.entity_type, "entity_id": e.entity_id,
+            "summary": e.summary, "old": e.old_value, "new": e.new_value, "created": fmt_date(e.created_at, True),
+        } for e in await activity_service.list_for_coach(session, coach.id, limit=30)],
     }
     return data
 
@@ -180,6 +185,10 @@ async def apply_action(session: AsyncSession, user: User, body: dict, *, actor_u
         raise AdminUserError("عملیات نامعتبر است.")
     if reason and kind != "wallet":
         details["reason"] = reason
+    await activity_service.record(session, actor_user_id=actor_user_id,
+                                 target_coach_id=(target_coach.id if target_coach is not None else None),
+                                 event_type=f"admin_user.{kind}", entity_type="user", entity_id=str(user.id),
+                                 summary=f"عملیات {kind} روی کاربر {user.id}", new_value=details)
     await record_audit(session, action=f"admin_user.{kind}", actor_user_id=actor_user_id,
                        actor_telegram_id=actor_telegram_id, target_type="user", target_id=user.id,
                        details=details)

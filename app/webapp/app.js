@@ -1499,7 +1499,8 @@ const PAGES = {
     (u.invoices || []).forEach(i => hist.append(T('p', `فاکتور #${i.id} · ${i.plan} · ${money(i.amount)} · ${i.status} · ${i.created}`, 'small')));
     (u.wallet_transactions || []).forEach(t => hist.append(T('p', `کیف پول: ${t.amount > 0 ? '+' : ''}${money(t.amount)} · ${KIND_LABEL[t.kind] || t.kind}${t.description ? ' · ' + t.description : ''} · ${t.created}`, 'small')));
     (u.credit_history || []).forEach(e => hist.append(T('p', `اعتبار: ${e.amount > 0 ? '+' : ''}${fa(e.amount)} · ${SOURCE_LABEL[e.source] || e.source} · ${e.created}`, 'small')));
-    if (!(u.subscriptions || []).length && !(u.invoices || []).length && !(u.wallet_transactions || []).length) hist.append(T('p', 'تاریخچه‌ای ثبت نشده است.', 'muted center'));
+    (u.activity || []).forEach(e => hist.append(T('p', `فعالیت: ${e.type} · ${e.summary || ''} · ${e.created}`, 'small')));
+    if (!(u.subscriptions || []).length && !(u.invoices || []).length && !(u.wallet_transactions || []).length && !(u.activity || []).length) hist.append(T('p', 'تاریخچه‌ای ثبت نشده است.', 'muted center'));
     m.append(hist);
     m.append(el('div', {className: 'btnrow'}, btn('بازگشت به جستجوی کاربر', () => route('users'), 'alt', 'search')));
   }}),

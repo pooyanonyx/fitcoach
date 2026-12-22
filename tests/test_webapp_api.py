@@ -261,3 +261,50 @@ async def test_api_admin_permissions_and_financial_audit(client, session_factory
         assert "admin.wallet" in actions and "admin.credits" in actions and "product.created" in actions
         txs = (await s.execute(select(WalletTransaction))).scalars().all()
         assert len(txs) == 1 and txs[-1].balance_after == 500000   # کسر ناموفق تراکنشی ثبت نکرد
+
+
+async def test_api_admin_dashboard_access_and_filters(client, session_factory):
+    """داشبورد ادمین: دسترسی معتبر، رد مربی، احراز هویت نامعتبر، فیلتر روز و دیتابیس خالی."""
+    from app.database.models import User, Coach, Role
+    from app.services import credit_service, subscription_service as subs
+    from app.database.models import Plan
+
+    # دیتابیس خالی هم باید کار کند
+    admin = auth(ADMIN_TG_ID, first_name="Admin")
+    r = await client.get("/api/admin/dashboard", headers=admin)
+    assert r.status == 200, await r.text()
+    d = await r.json()
+    assert d["users"]["total_coaches"] == 0
+    assert "finance" in d and "activity" in d
+
+    # فیلتر روز: مقدار خارج از محدوده clamp می‌شود
+    r = await client.get("/api/admin/dashboard?days=400", headers=admin)
+    assert r.status == 200
+    assert (await r.json())["range_days"] == 365
+
+    # فیلتر نامعتبر -> 400
+    r = await client.get("/api/admin/dashboard?days=abc", headers=admin)
+    assert r.status == 400
+
+    # مربی دسترسی ندارد
+    r = await client.get("/api/admin/dashboard", headers=auth(COACH_TG_ID, first_name="Coach"))
+    assert r.status == 403
+
+    # بدون احراز هویت
+    r = await client.get("/api/admin/dashboard")
+    assert r.status == 401
+
+    # با داده‌ی مربی و فاکتور تأییدشده
+    async with session_factory() as s:
+        u = User(telegram_id=COACH_TG_ID, role=Role.COACH, full_name="Coach")
+        s.add(u); await s.flush()
+        c = Coach(user_id=u.id); s.add(c); await s.flush()
+        await subs.grant_days(s, c.id, 30, Plan.MANUAL)
+        await credit_service.add(s, c.id, 3, "admin")
+        await s.commit()
+
+    r = await client.get("/api/admin/dashboard?days=7", headers=admin)
+    assert r.status == 200, await r.text()
+    d = await r.json()
+    assert d["users"]["total_coaches"] == 1
+    assert d["users"]["paid_active"] == 1
