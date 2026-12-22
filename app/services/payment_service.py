@@ -28,10 +28,10 @@ from app.services.subscription_service import PLAN_DAYS, PLAN_LABEL, grant_days
 from app.utils.dates import as_utc, fmt_date, utcnow
 
 STATUS_LABEL = {
-    InvoiceStatus.PENDING: "⏳ در انتظار پرداخت", InvoiceStatus.RECEIPT_SENT: "🧾 در انتظار تأیید",
-    InvoiceStatus.APPROVED: "✅ تأیید شده", InvoiceStatus.REJECTED: "❌ رد شده",
-    InvoiceStatus.EXPIRED: "⌛ منقضی شده", InvoiceStatus.CANCELLED: "🚫 لغو شده",
-    InvoiceStatus.REFUNDED: "↩️ برگشت وجه",
+    InvoiceStatus.PENDING: "در انتظار پرداخت", InvoiceStatus.RECEIPT_SENT: "در انتظار تأیید",
+    InvoiceStatus.APPROVED: "تأیید شده", InvoiceStatus.REJECTED: "رد شده",
+    InvoiceStatus.EXPIRED: "منقضی شده", InvoiceStatus.CANCELLED: "لغو شده",
+    InvoiceStatus.REFUNDED: "برگشت وجه",
 }
 # بسته‌های اعتبار رسمی: نام، تعداد اعتبار، ویژگی قیمت در تنظیمات، قیمت پیش‌فرض
 DEFAULT_PACKAGES = (
