@@ -24,9 +24,7 @@ from app.utils.dates import utcnow
 from tests.conftest import ADMIN_TG_ID, FakeTelegramSession, make_settings
 
 BOT_TOKEN = "123456789:AAExampleTokenForTestsOnly_abcdefghijklmnop"
-SETTINGS = make_settings(CARD_NUMBER="6037997000000000", CARD_OWNER="Test", PRICE_MONTHLY=1_000_000,
-                         PRICE_YEARLY=2_000_000, PRICE_CREDITS_20=500_000,
-                         PRICE_CREDITS_5=100_000, PRICE_CREDITS_10=150_000, PRICE_CREDITS_15=180_000)
+SETTINGS = make_settings()
 COACH_TG = 2002
 ADMIN_TG = ADMIN_TG_ID
 
@@ -131,7 +129,7 @@ async def test_combined_discount_wallet_referral_full_lifecycle(session):
     buyer = await pay.coach_for_purchase(session, buyer_user.id)
     await wallet.apply(session, buyer.id, 40_000, "admin_adjust", ref="seed-wallet")
     dc = await disc.create_code(session, code="COMBO10", kind="percent", value=10, max_uses=5)
-    await pay.ensure_default_products(session, SETTINGS)
+    await pay.ensure_default_products(session)
     pkg = next(p for p in await pay.list_products(session, kind="credits") if p.code == "credits_10")
 
     q = await pay.quote(session, SETTINGS, buyer.id, product_id=pkg.id, use_wallet=True,
@@ -329,8 +327,7 @@ async def test_bot_coach_checkout_applies_discount_and_creates_invoice(session_f
     from app.database.models import Product
 
     fake = FakeTelegramSession()
-    settings = make_settings(CARD_NUMBER="6037997000000000", CARD_OWNER="Test",
-                             PRICE_MONTHLY=1_000_000, PRICE_YEARLY=2_000_000)
+    settings = make_settings()
     dp = create_dispatcher(settings, session_factory)
     bot = create_bot(settings, session=fake)
     tg_id = 2200
@@ -341,7 +338,7 @@ async def test_bot_coach_checkout_applies_discount_and_creates_invoice(session_f
         await s.flush()
         await subs.grant_days(s, c.id, 30, Plan.MANUAL)
         await disc.create_code(s, code="BOT25", kind="fixed", value=25_000, max_uses=1)
-        await pay.ensure_default_products(s, settings)
+        await pay.ensure_default_products(s)
         pkg = (await s.execute(select(Product).where(Product.code == "credits_5"))).scalar_one()
         coach_id, pkg_id = c.id, pkg.id
         await s.commit()

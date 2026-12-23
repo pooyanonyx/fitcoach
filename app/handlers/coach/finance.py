@@ -95,7 +95,7 @@ async def _referral_screen(target, session, auth):
 
 async def _packages_screen(target, session, settings, auth):
     from app.services import payment_service as pay
-    await pay.ensure_default_products(session, settings)
+    await pay.ensure_default_products(session)
     products = await pay.list_products(session, kind="credits", active_only=True)
     coach = await current_coach(session, auth)
     bal = await wallet.balance(session, coach.id) if coach else 0

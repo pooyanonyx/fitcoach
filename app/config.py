@@ -1,7 +1,8 @@
-"""تنظیمات برنامه.
+"""Environment configuration.
 
-همه‌ی مقادیر از متغیرهای محیطی (یا فایل .env) خوانده می‌شوند.
-هیچ رمز یا توکنی نباید داخل کد نوشته شود.
+This file contains only environment-specific values, secrets and credentials.
+Business settings (prices, card details, invoice window, demo credits, upload
+limits) live in the database. See docs/CONFIGURATION.md.
 """
 from __future__ import annotations
 
@@ -40,25 +41,8 @@ class Settings(BaseSettings):
     storage_root: Path = Field(default=Path("storage"), alias="STORAGE_ROOT")
     auto_migrate: bool = Field(default=False, alias="AUTO_MIGRATE")
 
-    # --- پیش‌فرض تنظیمات قابل‌ویرایش (ادمین می‌تواند داخل ربات تغییر دهد) ---
-    # قیمت‌ها به تومان. مقدار زیر فقط جایگزین موقت است؛ قیمت واقعی را تنظیم کنید.
-    price_monthly: int = Field(default=300000, alias="PRICE_MONTHLY")
-    price_yearly: int = Field(default=3000000, alias="PRICE_YEARLY")
-    price_credits_5: int = Field(default=100000, alias="PRICE_CREDITS_5")
-    price_credits_10: int = Field(default=150000, alias="PRICE_CREDITS_10")
-    price_credits_15: int = Field(default=180000, alias="PRICE_CREDITS_15")
-    price_credits_20: int = Field(default=500000, alias="PRICE_CREDITS_20")  # قدیمی؛ فقط سازگاری
-    card_number: str = Field(default="", alias="CARD_NUMBER")
-    card_owner: str = Field(default="", alias="CARD_OWNER")
+    # Development-only payment simulation flag. Business payment settings live in DB.
     payment_simulation: bool = Field(default=False, alias="PAYMENT_SIMULATION")
-    invoice_minutes: int = Field(default=60, alias="INVOICE_MINUTES")
-    trial_days: int = Field(default=0, alias="TRIAL_DAYS")
-    demo_credits: int = Field(default=5, alias="DEMO_CREDITS")
-    # محدودیت‌های استفاده‌ی منصفانه (تعداد ورزشکار نامحدود است)
-    storage_quota_mb: int = Field(default=500, alias="STORAGE_QUOTA_MB")
-    max_upload_mb: int = Field(default=20, alias="MAX_UPLOAD_MB")
-    max_exercises_per_coach: int = Field(default=2000, alias="MAX_EXERCISES_PER_COACH")
-    receipt_retention_days: int = Field(default=90, alias="RECEIPT_RETENTION_DAYS")
     # کتابخانه‌ی پیش‌فرض حرکات (snapshot داخل پروژه). false = فقط حرکات دستیِ ادمین.
     default_library_enabled: bool = Field(default=True, alias="DEFAULT_LIBRARY_ENABLED")
     # ذخیره‌ی محلیِ GIFهای پیش‌فرض در پس‌زمینه (false = همیشه از آدرس ثابتِ GitHub ارسال می‌شود)
@@ -112,7 +96,7 @@ class Settings(BaseSettings):
         if self.is_production and self.database_url.startswith("sqlite"):
             found.append("در حالت production باید از PostgreSQL استفاده شود، نه SQLite.")
         if self.is_production and self.payment_simulation:
-            found.append("PAYMENT_SIMULATION باید در production خاموش باشد.")
+            found.append("PAYMENT_SIMULATION in production must be disabled.")
         return found
 
     def ensure_valid(self) -> None:

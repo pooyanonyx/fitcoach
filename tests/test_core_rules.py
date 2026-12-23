@@ -57,7 +57,7 @@ async def test_athlete_invite_links_to_coach_and_bad_codes_lock_out(session):
 
 
 async def test_payment_double_approval_blocked_and_subscription_extends(session):
-    settings = make_settings(CARD_NUMBER="6037997000000000", CARD_OWNER="Test")
+    settings = make_settings()
     admin = await mk_user(session, 1001, Role.ADMIN)
     _, coach = await mk_coach(session)
     assert not await subs.is_active(session, coach.id)
@@ -77,10 +77,13 @@ async def test_payment_double_approval_blocked_and_subscription_extends(session)
 async def test_expired_invoice_rejects_receipt_and_missing_card_blocks_invoice(session):
     from datetime import timedelta
     from app.utils.dates import utcnow
+    from app.services import settings_service as cfg
     _, coach = await mk_coach(session)
+    await cfg.set_value(session, "card_number", "")
     with pytest.raises(pay.PaymentError):
         await pay.create_invoice(session, make_settings(), coach.id, Plan.MONTHLY)  # کارت تنظیم نشده
-    inv = await pay.create_invoice(session, make_settings(CARD_NUMBER="6037997000000000"), coach.id, Plan.MONTHLY)
+    await cfg.set_value(session, "card_number", "6037997000000000")
+    inv = await pay.create_invoice(session, make_settings(), coach.id, Plan.MONTHLY)
     inv.expires_at = utcnow() - timedelta(minutes=1)
     await session.flush()
     with pytest.raises(pay.PaymentError):

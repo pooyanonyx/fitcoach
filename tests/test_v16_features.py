@@ -16,9 +16,7 @@ from datetime import timedelta
 from app.utils.dates import utcnow
 from tests.conftest import make_settings
 
-SETTINGS = make_settings(CARD_NUMBER="6037997000000000", CARD_OWNER="Test",
-                         PRICE_MONTHLY=1_000_000, PRICE_YEARLY=2_000_000, PRICE_CREDITS_20=500_000,
-                         PRICE_CREDITS_5=100_000, PRICE_CREDITS_10=150_000, PRICE_CREDITS_15=180_000)
+SETTINGS = make_settings()
 
 
 async def mk_user(s, tg, role=None, name=None):
@@ -76,8 +74,8 @@ async def test_default_credit_package_full_wallet_payment_grants_credits(session
     session.add(pay.Product(code="credits_20", kind="credits", title="بسته ۲۰ اعتبار قدیمی",
                             credits=20, price=500_000, active=True, sort=1))
     await session.flush()
-    await pay.ensure_default_products(session, SETTINGS)
-    await pay.ensure_default_products(session, SETTINGS)   # idempotent
+    await pay.ensure_default_products(session)
+    await pay.ensure_default_products(session)   # idempotent
     products = await pay.list_products(session, kind="credits", active_only=True)
     assert [(p.code, p.credits, p.price) for p in products] == [
         ("credits_5", 5, 100_000), ("credits_10", 10, 150_000), ("credits_15", 15, 180_000)]
@@ -396,7 +394,7 @@ def test_migration_preserves_existing_invoice_and_program_rows(tmp_path, monkeyp
     c.close()
     command.upgrade(cfg, "head")
     c = sqlite3.connect(db)
-    assert c.execute("select version_num from alembic_version").fetchone()[0] == "s3f4a5b6c7d8"
+    assert c.execute("select version_num from alembic_version").fetchone()[0] == "t4a5b6c7d8e9"
     assert c.execute("select title, athlete_name, athlete_weight from programs where id=?", (pid,)).fetchone() == ("Old Plan", None, None)
     inv = c.execute("select amount, status, credits, wallet_used, original_amount from invoices where id=?", (iid,)).fetchone()
     assert inv == (90000, "APPROVED", 0, 0, None)

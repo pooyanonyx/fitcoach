@@ -161,7 +161,7 @@ def _product_lines(products) -> list[str]:
 
 
 async def _products_screen(target, session: AsyncSession, settings: Settings):
-    await pay.ensure_default_products(session, settings)
+    await pay.ensure_default_products(session)
     products = await pay.list_products(session, active_only=False)
     rows = []
     for p in products:

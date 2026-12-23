@@ -46,7 +46,7 @@ class ActivityEvent(Base):
 
 
 class AppSetting(Base):
-    """تنظیمات قابل‌ویرایش توسط ادمین (قیمت‌ها، اطلاعات کارت و ...) در فازهای بعد."""
+    """Mutable non-price business settings edited by the admin (card details, limits). Prices live in products."""
 
     __tablename__ = "app_settings"
 

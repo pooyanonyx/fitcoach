@@ -40,3 +40,10 @@ def test_production_requires_non_sqlite():
 def test_token_not_leaked_in_repr():
     assert FAKE_TOKEN not in repr(make_settings())
     assert FAKE_TOKEN not in str(make_settings())
+
+
+def test_business_prices_and_card_are_not_environment_fields():
+    s = make_settings(PRICE_MONTHLY=123, CARD_NUMBER="6037997000000000")
+    assert not hasattr(s, "price_monthly")
+    assert not hasattr(s, "card_number")
+    assert not hasattr(s, "price_credits_20")

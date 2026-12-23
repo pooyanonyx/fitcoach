@@ -18,8 +18,7 @@ from app.utils.dates import utcnow
 from tests.conftest import ADMIN_TG_ID, COACH_TG_ID, FakeTelegramSession, make_settings
 
 BOT_TOKEN = "123456789:AAExampleTokenForTestsOnly_abcdefghijklmnop"
-SETTINGS = make_settings(CARD_NUMBER="6037997000000000", CARD_OWNER="Test", PRICE_MONTHLY=1_000_000,
-                         PRICE_CREDITS_20=500_000)
+SETTINGS = make_settings()
 ATHLETE_TG_ID = 7007
 
 

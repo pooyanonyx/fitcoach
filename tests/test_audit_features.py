@@ -19,9 +19,7 @@ from app.services.storage import LocalStorage
 from app.utils.dates import as_utc, utcnow
 from tests.conftest import make_settings
 
-SETTINGS = make_settings(CARD_NUMBER="6037997000000000", CARD_OWNER="Test", PRICE_MONTHLY=1_000_000,
-                         PRICE_YEARLY=2_000_000, PRICE_CREDITS_5=100_000, PRICE_CREDITS_10=150_000,
-                         PRICE_CREDITS_15=180_000)
+SETTINGS = make_settings()
 
 
 async def _user(s, tg, role=None, name=None):
@@ -202,10 +200,10 @@ async def test_demo_converts_on_subscription_and_cleanup_cannot_delete_paid_data
 async def test_product_source_of_truth_and_no_deactivation_of_new_products(session):
     admin = await _user(session, 1001, Role.ADMIN)
     _, coach = await _coach(session, 2002)
-    await pay.ensure_default_products(session, SETTINGS)
+    await pay.ensure_default_products(session)
     # product created from Mini App (service layer is shared)
     p = await pay.create_product(session, title="بسته ویژه ۷ اعتبار", credits=7, price=123_000)
-    await pay.ensure_default_products(session, SETTINGS)   # must not disable admin-created product
+    await pay.ensure_default_products(session)   # must not disable admin-created product
     all_products = await pay.list_products(session, active_only=False)
     assert any(x.id == p.id and x.active for x in all_products)
     assert any(x.code == "sub_monthly" and x.kind == "subscription" for x in all_products)
@@ -220,11 +218,12 @@ async def test_product_source_of_truth_and_no_deactivation_of_new_products(sessi
     await pay.update_product(session, sub_p, price=1_234_000)
     q2 = await pay.quote(session, SETTINGS, coach.id, Plan.MONTHLY)
     assert q2["price"] == 1_234_000
+    # prices are not duplicated in app_settings; only products hold them
     from app.services import settings_service as cfg
-    assert await cfg.get_value(session, SETTINGS, "price_monthly") == 1_234_000
-    # editing the old setting also updates the product
-    await cfg.set_value(session, "price_yearly", 2_500_000)
-    assert (await pay.subscription_product(session, Plan.YEARLY)).price == 2_500_000
+    assert "price_monthly" not in cfg.DEFS and "price_yearly" not in cfg.DEFS
+    yearly = await pay.subscription_product(session, Plan.YEARLY)
+    await pay.update_product(session, yearly, price=2_500_000)
+    assert (await pay.quote(session, SETTINGS, coach.id, Plan.YEARLY))["price"] == 2_500_000
     # product created via Mini App shop route? ensure price/active filter works
     await pay.update_product(session, p, active=False)
     assert p.id not in [x.id for x in await pay.list_products(session, kind="credits", active_only=True)]

@@ -433,7 +433,7 @@ async def media_save(message: Message, session: AsyncSession, auth: AuthContext,
         hint = {"gif": "GIF (یا MP4 کوتاه)", "mp4": "MP4", "image": "تصویر JPG یا PNG"}[kind]
         await message.answer(f"❌ فرمت پذیرفته نمی‌شود؛ {hint} بفرستید.")
         return
-    limit = min(await cfg.get_value(session, settings, "max_upload_mb") * 1048576, TG_DOWNLOAD_LIMIT)
+    limit = min(await cfg.get_value(session, "max_upload_mb") * 1048576, TG_DOWNLOAD_LIMIT)
     if kind == "image":
         limit = min(limit, es.MAX_IMAGE_BYTES)
     if (obj.file_size or 0) > limit:

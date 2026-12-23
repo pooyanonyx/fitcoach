@@ -38,6 +38,22 @@ async def session_factory(engine):
     return create_session_factory(engine)
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def seed_payment_defaults(session_factory):
+    """Seed mutable payment settings and products that used to come from .env in tests."""
+    from sqlalchemy import select
+    from app.database.models import Product
+    from app.services import payment_service as pay, settings_service as cfg
+    async with session_factory() as s:
+        await cfg.set_value(s, "card_number", "6037997000000000")
+        await cfg.set_value(s, "card_owner", "Test")
+        await pay.ensure_default_products(s)
+        for code, price in (("sub_monthly", 1_000_000), ("sub_yearly", 2_000_000)):
+            p = (await s.execute(select(Product).where(Product.code == code))).scalar_one()
+            p.price = price
+        await s.commit()
+
+
 @pytest_asyncio.fixture
 async def session(session_factory):
     async with session_factory() as s:

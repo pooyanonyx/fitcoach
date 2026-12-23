@@ -320,13 +320,14 @@ async def _render_settings(target, session, settings: Settings, group: str):
     for d in cfg.DEFS.values():
         if d.group != group:
             continue
-        v = await cfg.get_value(session, settings, d.key)
+        v = await cfg.get_value(session, d.key)
         shown = ("روشن" if v else "خاموش") if d.kind == "bool" else (money(v) if d.kind == "int" else (v or "—"))
         lines.append(f"• {d.label}: <b>{esc(shown)}</b>")
         rows.append([btn(f"✏️ {d.label}", f"adm:se:{d.key}")])
     if group == "payment":
-        await payment_service.ensure_default_products(session, settings)
+        await payment_service.ensure_default_products(session)
         products = await payment_service.list_products(session, active_only=False)
+        lines.append("\n<i>قیمت همه‌ی اشتراک‌ها و بسته‌های اعتبار فقط از محصولات زیر خوانده می‌شود.</i>")
         lines.append("\n<b>📦 محصولات (مشترک بین ربات و Mini App)</b>")
         for p in products:
             kind = "اشتراک" if p.kind == "subscription" else f"{p.credits} اعتبار"
@@ -373,10 +374,7 @@ async def setting_edit(cb: CallbackQuery, session: AsyncSession, settings: Setti
         await cb.answer("نامعتبر", show_alert=True)
         return
     if d.kind == "bool":
-        new = not await cfg.get_value(session, settings, key)
-        if key == "payment_simulation" and new and settings.is_production:
-            await cb.answer("در حالت production شبیه‌سازی پرداخت مجاز نیست.", show_alert=True)
-            return
+        new = not await cfg.get_value(session, key)
         await cfg.set_value(session, key, new)
         await record_audit(session, action="setting.changed", actor_user_id=auth.user_id,
                            actor_telegram_id=auth.telegram_id, target_type="setting", target_id=key,

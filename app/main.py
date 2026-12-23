@@ -70,7 +70,7 @@ async def run() -> int:
     async with session_factory() as session:
         seeded = await exercise_service.seed_global(session)
         await exercise_service.normalize_groups(session)
-        await payment_service.ensure_default_products(session, settings)
+        await payment_service.ensure_default_products(session)
         fixed, broken = await library_service.repair_local_gifs(session, files)
         if fixed or broken:
             log.warning("GIFهای ناقص: %d برای دانلود مجدد، %d آپلود ادمین نیازمند بارگذاری دوباره", fixed, broken)

@@ -2,6 +2,13 @@
 
 ربات تلگرام مربیگری تناسب اندام (ادمین / مربی / ورزشکار) — Python + aiogram 3 + SQLAlchemy 2 (async) + Alembic.
 
+## Configuration sources
+
+- `.env` is only for environment values, secrets and credentials. See `.env.example`.
+- All product prices (monthly/yearly subscriptions and credit packages) live in the `products` table and are managed from Admin -> Products or the Mini App.
+- Other mutable business settings (card number/owner, invoice window, demo credits, upload limit) live in the `app_settings` table and are managed from Admin -> Payment settings.
+- Full rules: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
 ## قابلیت‌ها
 - **کدها:** کد فعال‌سازی مربی (ادمین) و کد دعوت ورزشکار (مربی)؛ دائمی، تک‌مصرف، قابل ابطال. فقط هش کد ذخیره می‌شود و کد خام یک‌بار نمایش داده می‌شود. لینک مستقیم `t.me/<bot>?start=<code>`. قفل پس از ۵ تلاش ناموفق در ۱۵ دقیقه.
 - **اشتراک و پرداخت دستی:** فاکتور ماهانه/سالانه با اعتبار قابل‌تنظیم (پیش‌فرض ۱ ساعت) ← عکس رسید ← تأیید/رد ادمین ← فعال‌سازی. تأیید دوباره غیرممکن است (UPDATE شرطی + قید یکتای دیتابیس). تشخیص رسید تکراری با هش. تمدید زودهنگام از پایان اشتراک فعلی ادامه می‌یابد. حالت شبیه‌سازی برای توسعه. با اشتراک منقضی: مشاهده و خروجی آزاد، ساخت/ویرایش برنامه قفل.
@@ -69,7 +76,7 @@ python run.py
 برای آزمایش پرداخت بدون کارت واقعی: `PAYMENT_SIMULATION=true` (فقط توسعه).
 
 ## استقرار (production)
-**Docker:** `.env` را پر کنید (BOT_TOKEN، ADMIN_IDS، CARD_NUMBER، CARD_OWNER، قیمت‌ها) و `POSTGRES_PASSWORD` را در محیط بگذارید:
+**Docker:** `.env` را پر کنید (BOT_TOKEN، ADMIN_IDS، DATABASE_URL و بقیه‌ی مقادیر محیطی) و `POSTGRES_PASSWORD` را در محیط بگذارید. قیمت‌ها و تنظیمات تجاری در دیتابیس مدیریت می‌شوند:
 `POSTGRES_PASSWORD=... docker compose up -d --build` (مهاجرت خودکار؛ `./storage` ماندگار است).
 **systemd:** `deploy/fitcoach.service` را کپی و مسیرها را تنظیم کنید؛ `APP_ENV=production` و `DATABASE_URL` پستگرس.
 - در production فقط PostgreSQL پذیرفته می‌شود و `PAYMENT_SIMULATION` باید خاموش باشد.
@@ -110,7 +117,7 @@ python run.py
 `/p/<token>` روی همان وب‌سرور و `PUBLIC_BASE_URL` (آدرس HTTPS). ۳۰ روز از ساخت، ۷ روز بی‌استفاده؛ قابل لغو و حذف فوری.
 
 ## اعتبار ساخت برنامه و بسته‌ها (v16)
-۱۵ اعتبار با هر اشتراک ماهانه/سالانه و انتقال به دوره‌ی بعد. هر ساخت/تأیید برنامه‌ی تازه ۱ اعتبار مصرف می‌کند. ویرایش برنامه‌ی موجود (نام، توضیحات، جلسه‌ها، حرکات، وزن/قد) رایگان است. عوض‌کردن ورزشکارِ یک برنامه‌ی ذخیره‌شده یا کپی‌کردن برنامه ۱ اعتبار می‌خواهد. حذف یا انقضای برنامه اعتبار را برنمی‌گرداند. بسته‌ی پیش‌فرض ۲۰ اعتباری (قیمت از `PRICE_CREDITS_20`) و بسته‌های دیگر را ادمین از «امور مالی ← بسته‌های اعتبار» یا Mini App مدیریت می‌کند.
+۱۵ اعتبار با هر اشتراک ماهانه/سالانه و انتقال به دوره‌ی بعد. هر ساخت/تأیید برنامه‌ی تازه ۱ اعتبار مصرف می‌کند. ویرایش برنامه‌ی موجود (نام، توضیحات، جلسه‌ها، حرکات، وزن/قد) رایگان است. عوض‌کردن ورزشکارِ یک برنامه‌ی ذخیره‌شده یا کپی‌کردن برنامه ۱ اعتبار می‌خواهد. حذف یا انقضای برنامه اعتبار را برنمی‌گرداند. قیمت همه‌ی اشتراک‌ها و بسته‌های اعتباری فقط در جدول `products` ذخیره می‌شود. ادمین آن‌ها را از «محصولات» یا Mini App مدیریت می‌کند؛ قیمت در `.env` یا `app_settings` ذخیره نمی‌شود.
 
 ## Mini App مربی
 آدرس: `<PUBLIC_BASE_URL>/app` (HTTPS). در BotFather: /mybots → @imfitcoach_bot → Bot Settings → Menu Button → همین آدرس.
@@ -133,7 +140,7 @@ python run.py
 - **اطلاعات ورزشکار روی برنامه:** نام، وزن، قد و توضیح روی خود برنامه ذخیره می‌شود؛ جریان جداگانه‌ی «افزودن ورزشکار» حذف شد. برنامه‌ی مستقل بدون حساب ورزشکار هم لینک عمومی `/p/<token>` دارد (بدون ورود).
 
 ### به‌روزرسانی از v15 به v16
-مهاجرت `o7e2f3b40d57` (افزایشی: جدول‌های `products`، `wallets`، `wallet_transactions`، `referrals` و ستون‌های جدید `invoices` و `programs`) با `alembic upgrade head` یا `AUTO_MIGRATE=true` اجرا می‌شود. اول بکاپ بگیرید. متغیر جدید `.env`: `PRICE_CREDITS_20` (پیش‌فرض ۵۰۰٬۰۰۰ تومان).
+مهاجرت `o7e2f3b40d57` (افزایشی: جدول‌های `products`، `wallets`، `wallet_transactions`، `referrals` و ستون‌های جدید `invoices` و `programs`) و مهاجرت `t4a5b6c7d8e9` (حذف تنظیمات قیمت و پرداخت قدیمی از `app_settings`) با `alembic upgrade head` یا `AUTO_MIGRATE=true` اجرا می‌شوند. اول بکاپ بگیرید. قیمت‌ها فقط در جدول `products` هستند و در `.env` قرار نمی‌گیرند.
 
 ### آزمون‌ها
 `pytest` شامل آزمون‌های واحد/سرویس (کیف پول، کسر/برگشت، بسته‌ها، معرفی، اعتبار/کپی/واگذاری، پاک‌سازی رسید و برنامه)، آزمون API با initData امضاشده و آزمون جریان ربات با تلگرام جعلی است. **با تلگرام واقعی و هاست واقعی اجرا نشده‌اند؛ پیش از production باید Menu Button/Main Mini App در BotFather، HTTPS و پرداخت واقعی تست شود.**

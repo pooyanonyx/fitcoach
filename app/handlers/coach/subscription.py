@@ -86,7 +86,7 @@ def _minutes_left(inv: Invoice) -> int:
 
 
 async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: Settings):
-    await pay.ensure_default_products(session, settings)
+    await pay.ensure_default_products(session)
     coach = await current_coach(session, auth)
     end = await subs.active_until(session, coach.id) if coach else None
     if end and end > utcnow():
@@ -107,10 +107,9 @@ async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: 
             else:
                 status += "\n⌛ دوره‌ی آزمایشی ۳ روزه به پایان رسیده است."
     status += f"\n<i>{credit_service.RULES}</i>"
-    pm = next((p.price for p in await pay.list_products(session, kind="subscription", active_only=False)
-               if p.plan == Plan.MONTHLY and p.active), await cfg.get_value(session, settings, "price_monthly"))
-    py = next((p.price for p in await pay.list_products(session, kind="subscription", active_only=False)
-               if p.plan == Plan.YEARLY and p.active), await cfg.get_value(session, settings, "price_yearly"))
+    products = await pay.list_products(session, kind="subscription", active_only=True)
+    pm = next((p.price for p in products if p.plan == Plan.MONTHLY), 0)
+    py = next((p.price for p in products if p.plan == Plan.YEARLY), 0)
     text = (
         f"<b>اشتراک مربی</b>\n{status}\n\nتعداد ورزشکار نامحدود است.\n"
         "💡 هنگام خرید می‌توانید کد تخفیف، کد معرف و موجودی کیف پول را با هم استفاده کنید.")
@@ -505,7 +504,7 @@ async def receipt_other(message: Message):
 
 @router.callback_query(F.data.startswith("sub:sim:"))
 async def simulate(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, bot: Bot, settings: Settings):
-    if not await cfg.get_value(session, settings, "payment_simulation"):
+    if not settings.payment_simulation:
         await cb.answer("حالت شبیه‌سازی خاموش است.", show_alert=True)
         return
     inv = await _own_pending(cb, session, auth)

@@ -94,8 +94,8 @@ async def _recent_failures(session: AsyncSession, telegram_id: int) -> int:
     )).scalar_one()
 
 
-async def redeem(session: AsyncSession, user: User, raw_code: str, *, admin_ids: frozenset[int],
-                 trial_days: int = 0) -> tuple[Role, int | None]:
+async def redeem(session: AsyncSession, user: User, raw_code: str, *,
+                 admin_ids: frozenset[int]) -> tuple[Role, int | None]:
     """کد را مصرف می‌کند. خروجی: (نقش جدید، coach_id مربی برای دعوت).
 
     مصرف اتمی است: UPDATE شرطی روی status=ACTIVE؛ دو درخواست هم‌زمان نمی‌توانند هر دو موفق شوند.
@@ -158,7 +158,6 @@ async def redeem(session: AsyncSession, user: User, raw_code: str, *, admin_ids:
         if own is None:
             session.add(coach)
             await session.flush()
-        from app.config import Settings
         from app.services import credit_service, settings_service, user_service
         from app.services.subscription_service import grant_days
         await user_service.ensure_personal_code(session, user)
@@ -169,7 +168,7 @@ async def redeem(session: AsyncSession, user: User, raw_code: str, *, admin_ids:
         coach.demo_expires_at = now + timedelta(days=DEMO_DAYS)
         # دوره‌ی آزمایشی دقیقاً از لحظه‌ی مصرف دعوت شروع می‌شود: سه روز کامل.
         await grant_days(session, coach.id, DEMO_DAYS, Plan.TRIAL)
-        demo_credits = int(await settings_service.get_value(session, Settings(), "demo_credits"))
+        demo_credits = int(await settings_service.get_value(session, "demo_credits"))
         if demo_credits > 0:
             await credit_service.add(session, coach.id, demo_credits, "demo", f"demo:{coach.id}")
         await record_audit(session, action="coach.activated", actor_user_id=user.id,
