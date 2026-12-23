@@ -34,6 +34,27 @@ def pager(prefix: str, page: int, total: int, per: int = PER_PAGE) -> list[Inlin
     return row
 
 
+def is_stale_callback_error(exc: BaseException) -> bool:
+    """خطای تلگرام وقتی کاربر روی دکمه‌ی قدیمی یا منقضی‌شده می‌زند."""
+    if not isinstance(exc, TelegramBadRequest):
+        return False
+    text = str(exc).lower()
+    return "query is too old" in text or "query id is invalid" in text
+
+
+async def answer_cb(cb: CallbackQuery, text: str | None = None, show_alert: bool = False) -> bool:
+    """پاسخ به دکمه‌ی شیشه‌ای؛ اگر دکمه منقضی شده باشد خطا نمی‌دهد و فقط ثبت می‌کند."""
+    try:
+        await cb.answer(text, show_alert=show_alert)
+        return True
+    except TelegramBadRequest as exc:
+        if is_stale_callback_error(exc):
+            user_id = cb.from_user.id if cb.from_user else "?"
+            log.info("کلیک روی دکمه‌ی قدیمی ربات نادیده گرفته شد | user=%s | %s", user_id, exc)
+            return False
+        raise
+
+
 async def show(target: Message | CallbackQuery, text: str, markup: InlineKeyboardMarkup | None = None,
                toast: str | None = None) -> None:
     """برای callback پیام فعلی را ویرایش می‌کند، وگرنه پیام جدید می‌فرستد."""
@@ -44,7 +65,7 @@ async def show(target: Message | CallbackQuery, text: str, markup: InlineKeyboar
             if "not modified" not in str(exc):
                 # مثلاً پیام عکس‌دار: پیام جدید بفرست
                 await target.message.answer(text, reply_markup=markup)
-        await target.answer(toast)  # toast: پیام کوتاه بالای صفحه (بدون پیام جدید در گفتگو)
+        await answer_cb(target, toast)  # toast: پیام کوتاه بالای صفحه (بدون پیام جدید در گفتگو)
     else:
         await target.answer(text, reply_markup=markup)
 

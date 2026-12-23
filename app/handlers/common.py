@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot.keyboards.menus import BACK, V_CODE, V_REF, back_keyboard, menu_for_role
 from app.bot.states import UserStates
 from app.config import Settings
+from app.handlers.helpers import answer_cb
 from app.database.models import Coach, Role, User
 from app.security.authorization import INACTIVE, AuthContext
 from app.services import code_service, exercise_service as es, public_links, referral_service as refs, settings_service as cfg
@@ -111,7 +112,7 @@ async def go_home_cb(cb: CallbackQuery, state: FSMContext, role: Role | None, au
     from app.handlers.navigation import main_menu_kb
     if auth.is_active:
         await cb.message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(role, auth.is_active))
-    await cb.answer()
+    await answer_cb(cb)
 
 
 async def cmd_start(message: Message, command: CommandObject, state: FSMContext, session: AsyncSession,
@@ -185,7 +186,7 @@ async def unknown_message(message: Message, role: Role | None, auth: AuthContext
 
 async def unknown_callback(callback: CallbackQuery) -> None:
     # دکمه‌ی قدیمی یا داده‌ی دست‌کاری‌شده: بدون خطا و بدون اجرای هیچ عملیاتی.
-    await callback.answer("این دکمه دیگر معتبر نیست.", show_alert=True)
+    await answer_cb(callback, "این دکمه دیگر معتبر نیست.", show_alert=True)
 
 
 def build_router() -> Router:

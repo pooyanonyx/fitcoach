@@ -14,6 +14,7 @@ from app.bot.middlewares.menu_reset import MenuResetMiddleware
 from app.bot.middlewares.throttle import ThrottleMiddleware
 from app.config import Settings
 from app.handlers import common, library, navigation, support
+from app.handlers.helpers import is_stale_callback_error
 from app.handlers.admin import users as admin_users
 from app.handlers.coach import finance as coach_finance, links, subscription
 from app.handlers.admin import finance as admin_finance
@@ -70,6 +71,13 @@ def create_dispatcher(
 
     @dp.error()
     async def on_error(event: ErrorEvent) -> bool:
+        # کلیک روی دکمه‌ی منقضی‌شده خطای برنامه نیست؛ تلگرام پاسخ به آن را نمی‌پذیرد.
+        if is_stale_callback_error(event.exception):
+            cb = event.update.callback_query
+            user_id = cb.from_user.id if cb and cb.from_user else "?"
+            log.info("کلیک روی دکمه‌ی قدیمی ربات نادیده گرفته شد | update=%s | user=%s",
+                     event.update.update_id, user_id)
+            return True
         # جزئیات خطا فقط در لاگ؛ به کاربر پیام عمومی و بی‌خطر می‌رسد.
         log.error("خطا در پردازش آپدیت", exc_info=event.exception)
         message = event.update.message
