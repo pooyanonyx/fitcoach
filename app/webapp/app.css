@@ -31,7 +31,8 @@
 html{-webkit-text-size-adjust:100%}
 html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);overflow-x:clip}
 body{font-family:Vazirmatn,system-ui,sans-serif;font-size:var(--fs-md);line-height:1.7;font-variant-numeric:tabular-nums}
-body.modal-open{overflow:hidden}
+html.modal-open,body.modal-open{overflow:hidden;overscroll-behavior:none}
+body.modal-open{position:fixed;inset-inline:0;width:100%}
 h1,h2,h3,h4,p{margin:0;overflow-wrap:anywhere}
 h2{font-size:var(--fs-lg)}h3{font-size:var(--fs-md);font-weight:800}h4{font-size:var(--fs-sm);font-weight:700}
 #root{max-width:720px;margin:0 auto;min-height:100vh}
@@ -240,9 +241,14 @@ body.typing .savebar{position:fixed;bottom:calc(var(--safe-bottom) + var(--s2))}
 .send-progress.failed .send-progress-pct,.send-progress.failed .send-progress-label,.send-progress.failed .send-progress-note{color:var(--bad)}
 
 /* ---------- sheets (bottom sheet on phones) ---------- */
-.overlay{position:fixed;inset:0;z-index:80;display:flex;align-items:flex-end;justify-content:center;background:rgba(2,6,23,.55);animation:fade .16s ease}
+/* Size overlays to the visible viewport (--app-vh/--app-top are set by JS from visualViewport),
+   so the sheet stays fully on screen when browser bars, Telegram header or the keyboard change it. */
+.overlay{position:fixed;left:0;right:0;top:var(--app-top,0px);height:var(--app-vh,100dvh);z-index:80;
+  display:flex;align-items:flex-end;justify-content:center;overflow:hidden;overscroll-behavior:contain;
+  background:rgba(2,6,23,.55);animation:fade .16s ease}
 @keyframes fade{from{opacity:0}to{opacity:1}}
-.sheet{width:100%;max-width:560px;max-height:calc(var(--tg-viewport-stable-height,100dvh) - var(--safe-top) - 24px);overflow:auto;overscroll-behavior:contain;
+.sheet{width:100%;max-width:560px;max-height:calc(100% - var(--safe-top) - var(--s4));min-height:0;overflow-y:auto;overflow-x:hidden;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
   display:flex;flex-direction:column;gap:var(--s2);background:var(--card);border-radius:20px 20px 0 0;box-shadow:var(--shadowLg);
   padding:var(--s3) var(--s3) calc(var(--s3) + var(--safe-bottom));animation:up .22s var(--ease)}
 @keyframes up{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
@@ -252,7 +258,7 @@ body.typing .savebar{position:fixed;bottom:calc(var(--safe-bottom) + var(--s2))}
 .sheet-body>:first-child{padding-inline-end:44px}
 .sheet-body>div:not([class]){display:flex;flex-direction:column;gap:var(--s2)}
 .sheet-body>.row,.sheet-body>.btnrow{flex-direction:row}
-.sheet.picker-sheet{overflow:hidden;height:100%}
+.sheet.picker-sheet{overflow:hidden;height:100%;max-height:calc(100% - var(--safe-top) - var(--s4))}
 .picker-sheet .sheet-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:block}
 .picker-sheet .sheet-body>*{margin-bottom:var(--s2)}
 .picker-footer{padding-top:var(--s2);border-top:1px solid var(--line)}

@@ -14,6 +14,25 @@ try {
   tg.disableVerticalSwipes && tg.disableVerticalSwipes();
 } catch (_) {}
 
+/* Track the visible viewport (browser bars, Telegram header, on-screen keyboard).
+   Overlays use these variables so bottom sheets stay fully on screen. */
+function updateViewportVars() {
+  const vv = window.visualViewport;
+  const h = vv ? vv.height : window.innerHeight;
+  const top = vv ? vv.offsetTop : 0;
+  const s = document.documentElement.style;
+  s.setProperty('--app-vh', Math.max(0, Math.round(h)) + 'px');
+  s.setProperty('--app-top', Math.max(0, Math.round(top)) + 'px');
+}
+updateViewportVars();
+window.addEventListener('resize', updateViewportVars);
+window.addEventListener('orientationchange', updateViewportVars);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', updateViewportVars);
+  window.visualViewport.addEventListener('scroll', updateViewportVars);
+}
+try { tg.onEvent && tg.onEvent('viewportChanged', updateViewportVars); } catch (_) {}
+
 /* Hide the bottom bar while the on-screen keyboard is open. */
 const isTextField = n => n && n.matches && n.matches('textarea, input:not([type=checkbox]):not([type=file])');
 if (matchMedia('(pointer: coarse)').matches) {
@@ -149,6 +168,21 @@ function syncBack() {
   const show = overlays.length || stack.length > 1;
   try { show ? tg.BackButton.show() : tg.BackButton.hide(); } catch (_) {}
 }
+let lockedScrollY = 0;
+function lockPageScroll() {
+  if (overlays.length === 1) {
+    lockedScrollY = window.scrollY || window.pageYOffset || 0;
+    document.body.style.top = `-${lockedScrollY}px`;
+  }
+  document.documentElement.classList.add('modal-open');
+  document.body.classList.add('modal-open');
+}
+function unlockPageScroll() {
+  document.documentElement.classList.remove('modal-open');
+  document.body.classList.remove('modal-open');
+  document.body.style.top = '';
+  window.scrollTo(0, lockedScrollY);
+}
 function mountOverlay(overlay, onClose) {
   const close = () => {
     const i = overlays.indexOf(close);
@@ -156,13 +190,16 @@ function mountOverlay(overlay, onClose) {
     overlays.splice(i, 1);
     overlay.querySelectorAll('[src^="blob:"]').forEach(n => URL.revokeObjectURL(n.src));
     overlay.remove();
-    document.body.classList.toggle('modal-open', overlays.length > 0);
+    if (!overlays.length) unlockPageScroll();
+    updateViewportVars();
     syncBack();
     onClose && onClose();
   };
   overlays.push(close);
   overlay.onclick = ev => { if (ev.target === overlay) close(); };
-  document.body.append(overlay); document.body.classList.add('modal-open');
+  updateViewportVars();
+  document.body.append(overlay);
+  lockPageScroll();
   syncBack();
   return close;
 }
