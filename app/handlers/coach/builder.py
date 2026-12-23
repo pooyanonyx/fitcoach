@@ -36,7 +36,8 @@ GROUP_ALL, GROUP_SEARCH = 90, 91          # شناسه‌های ویژه‌ی ن
 ITEMS_PER_PAGE = 8
 PRESETS = [(3, "12"), (4, "10"), (5, "5"), (3, "15"), (4, "8-12"), (3, "تا ناتوانی")]
 RESTS = [30, 60, 90, 120]
-RENEW = ("⛔ اشتراک شما منقضی است؛ برای ساخت یا ویرایش برنامه ابتدا از «اشتراک من» تمدید کنید.\n"
+RENEW = ("⛔ اشتراک شما منقضی است. لینک‌های عمومی برنامه‌ها غیرفعال شده‌اند و تا ۷ روز برای تمدید فرصت دارید؛\n"
+         "با تمدید، برنامه‌ها و لینک‌ها دوباره فعال می‌شوند. برای ساخت یا ویرایش برنامه ابتدا از «اشتراک من» تمدید کنید.\n"
          "مشاهده و خروجی گرفتن از برنامه‌های قبلی همچنان آزاد است.")
 
 
@@ -45,9 +46,15 @@ def _back_row(pid: int):
 
 
 # ======================= ابزارهای مشترک =======================
+def _renew_rows() -> list[list]:
+    return [[btn("💳 اشتراک من", "sub:menu")], [btn(M.BACK, "nav:home")]]
+
+
 async def _deny(target, text: str) -> None:
     if isinstance(target, CallbackQuery):
         await target.answer(text, show_alert=True)
+    elif text == RENEW:
+        await target.answer(text, reply_markup=kb(_renew_rows()))
     else:
         await target.answer(text)
 
@@ -179,9 +186,20 @@ async def build_standalone(message: Message, session: AsyncSession, auth: AuthCo
     await state.clear()
     coach = await current_coach(session, auth)
     if not (await ents.for_coach(session, coach)).can_create_plan:
-        await message.answer(RENEW)
+        await message.answer(RENEW, reply_markup=kb(_renew_rows()))
         return
     await _start(message, session, state, coach, None)
+
+
+@router.callback_query(F.data == "bld:standalone")
+async def build_standalone_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, state: FSMContext):
+    """دکمه‌ی «ساخت برنامه‌ی جدید» در زیرمنوی برنامه‌ها."""
+    await state.clear()
+    coach = await current_coach(session, auth)
+    if not (await ents.for_coach(session, coach)).can_create_plan:
+        await _deny(cb, RENEW)
+        return
+    await _start(cb, session, state, coach, None)
 
 
 async def _picker(target, session, p: Program, g: int, page: int, *, q: str | None = None,
@@ -560,7 +578,8 @@ async def session_text_save(message: Message, session: AsyncSession, auth: AuthC
     p, sid = r[1], data.get("sid", 0)
     limit = ps.SESSION_TITLE_MAX if title else ps.NOTES_MAX
     if len(message.text.strip()) > limit:
-        await message.answer(f"متن بلند است؛ حداکثر {limit} نویسه.")
+        await message.answer(f"متن بلند است؛ حداکثر {limit} نویسه.",
+                             reply_markup=kb([[btn("⬅️ انصراف", f"bld:s:{r[1].id}:{sid}:0")]]))
         return
     await state.clear()
     try:
@@ -726,7 +745,8 @@ async def item_notes_save(message: Message, session: AsyncSession, auth: AuthCon
         return
     text = message.text.strip()
     if len(text) > ps.ITEM_NOTES_MAX:
-        await message.answer(f"متن بلند است ({len(text)} نویسه)؛ حداکثر {ps.ITEM_NOTES_MAX} نویسه. کوتاه‌تر بفرستید.")
+        await message.answer(f"متن بلند است ({len(text)} نویسه)؛ حداکثر {ps.ITEM_NOTES_MAX} نویسه. کوتاه‌تر بفرستید.",
+                             reply_markup=kb([[btn("⬅️ انصراف", f"bld:i:{r[1].id}:{data['item_id']}")]]))
         return
     try:
         await ps.update_item(session, r[1], data["item_id"], notes=text)
@@ -838,13 +858,15 @@ async def athlete_info_save(message: Message, session: AsyncSession, auth: AuthC
     name, weight, height = parts[0], parts[1], parts[2]
     notes = "\n".join(parts[3:]).strip()
     if len(name) < 2:
-        await message.answer("نام ورزشکار را در خط اول بنویسید (حداقل ۲ نویسه).")
+        await message.answer("نام ورزشکار را در خط اول بنویسید (حداقل ۲ نویسه).",
+                             reply_markup=kb([[btn("⬅️ انصراف", f"bld:o:{p.id}:0")]]))
         return
     try:
         await ps.update_athlete_info(session, p, name=name, weight=weight, height=height, notes=notes,
                                      charge=False)
     except ps.ProgramError as exc:
-        await message.answer(f"⚠️ {esc(str(exc))}")
+        await message.answer(f"⚠️ {esc(str(exc))}",
+                             reply_markup=kb([[btn("⬅️ انصراف", f"bld:o:{p.id}:0")]]))
         return
     await state.clear()
     saved = await _save_edit(session, p, message)
@@ -895,7 +917,7 @@ async def _export_screen(target, session, p: Program):
     if p.athlete_id is not None and p.status == ProgramStatus.DRAFT:
         rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{p.id}")])
     rows.append([btn("⏭ فعلاً خروجی نمی‌خواهم", f"bld:o:{p.id}:0")])
-    await show(target, f"✅ برنامه‌ی <b>{esc(p.title)}</b> ذخیره شد ({f'{len(p.days)} جلسه، ' if p.days else ''}{len(p.items)} حرکت).\n⏳ برنامه موقتی است: حداکثر ۳۰ روز، یا ۷ روز بدون استفاده؛ سپس برای همیشه حذف می‌شود.\n\n"
+    await show(target, f"✅ برنامه‌ی <b>{esc(p.title)}</b> ذخیره شد ({f'{len(p.days)} جلسه، ' if p.days else ''}{len(p.items)} حرکت).\n⏳ برنامه تا پایان اشتراک فعال است؛ اگر ۱۰ روز بازدید نشود یا اشتراک بدون تمدید تمام شود (۷ روز مهلت تمدید)، برای همیشه حذف می‌شود.\n\n"
                        "خروجی را در چه قالبی می‌خواهید؟\n"
                        "<i>هر زمان خواستید از «برنامه‌های من» هم می‌توانید خروجی بگیرید.</i>", kb(rows))
 
@@ -932,7 +954,8 @@ async def title_save(message: Message, session: AsyncSession, auth: AuthContext,
     try:
         await ps.set_title(session, r[1], message.text)
     except ps.ProgramError as exc:
-        await message.answer(f"{exc} دوباره بفرستید.")
+        rows = [[btn("✖️ انصراف", f"bld:cx:{r[1].id}")]] if _building(r[1]) else [_back_row(r[1].id)]
+        await message.answer(f"{exc} دوباره بفرستید.", reply_markup=kb(rows))
         return
     if not await _save_edit(session, r[1], message):
         await state.clear()
@@ -991,7 +1014,8 @@ async def notes_save(message: Message, session: AsyncSession, auth: AuthContext,
         await state.clear()
         return
     if len(message.text.strip()) > ps.NOTES_MAX:
-        await message.answer(f"متن بلند است؛ حداکثر {ps.NOTES_MAX} نویسه.")
+        await message.answer(f"متن بلند است؛ حداکثر {ps.NOTES_MAX} نویسه.",
+                             reply_markup=kb([_back_row(r[1].id)]))
         return
     await ps.set_notes(session, r[1], message.text)
     if not await _save_edit(session, r[1], message):
@@ -1034,7 +1058,8 @@ async def cancel_do(cb: CallbackQuery, session: AsyncSession, auth: AuthContext)
         await cb.answer("فقط پیش‌نویس حذف می‌شود.", show_alert=True)
         return
     await ps.delete_draft(session, p)
-    await show(cb, "پیش‌نویس حذف شد. هر زمان خواستید از منو برنامه‌ی جدید بسازید.")
+    await show(cb, "پیش‌نویس حذف شد. هر زمان خواستید برنامه‌ی جدید بسازید.",
+               kb([[btn("➕ ساخت برنامه‌ی جدید", "bld:standalone")], [btn(M.BACK, "nav:home")]]))
 
 
 @router.callback_query(F.data.startswith("bld:ar:"))
@@ -1062,8 +1087,8 @@ async def _render_programs(target, session, coach_id, athlete_id, mode, page):
                                           offset=page * PER_PAGE, limit=PER_PAGE)
     chips = []
     if not total:
-        await show(target, "برنامه‌ای در این بخش نیست.\nبرای شروع از منو «" + M.C_BUILD_STANDALONE + "» را بزنید.",
-                   kb(chips) if chips else None)
+        await show(target, "برنامه‌ای در این بخش نیست.\nبرای شروع «➕ ساخت برنامه‌ی جدید» را بزنید.",
+                   kb([[btn("➕ ساخت برنامه‌ی جدید", "bld:standalone")], [btn(M.BACK, "nav:home")]]))
         return
     head = f"{'برنامه':<16} {'تاریخ':<10} {'جلسه':<4} وضعیت"
     lines = [head, "─" * 40]

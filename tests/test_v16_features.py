@@ -317,6 +317,8 @@ async def test_plan_cleanup_and_touch_retention_does_not_restore_credit(session)
     _, coach = await mk_coach(session)
     ex = await mk_ex(session)
     now = utcnow()
+    await subs.grant_days(session, coach.id, 30, Plan.MANUAL)
+    sub_end = await subs.active_until(session, coach.id)
 
     async def confirmed(name, created_ago_days, active_ago_days):
         await credit_service.add(session, coach.id, 1, "admin")
@@ -330,24 +332,90 @@ async def test_plan_cleanup_and_touch_retention_does_not_restore_credit(session)
         await session.flush()
         return p
 
-    p_old = await confirmed("قدیمی", 31, 1)          # سقف مطلق ۳۰ روز
-    p_idle = await confirmed("بی‌استفاده", 10, 8)    # ۷ روز بی‌استفاده
+    p_old = await confirmed("قدیمی", 45, 1)           # سقف ۳۰ روزه حذف شد؛ بازدید تازه کافی است
+    p_idle = await confirmed("بی‌استفاده", 11, 10)   # ۱۰ روز بی‌استفاده
     p_live = await confirmed("زنده", 10, 8)
-    plan_links.touch(p_old)                           # بعد از ۳۰ روز زنده نمی‌شود
-    assert cleanup_service.expired(p_old, now)
+    p_old.share_token, p_live.share_token = "o" * 32, "l" * 32
+    await session.flush()
+    assert not cleanup_service.expired(p_old, sub_end, now)
+    assert plan_links.alive(p_old, sub_end, now)
     p_idle.share_token = "x" * 32
     await session.flush()
     plan_links.touch(p_idle)                          # لینک منقضی با بازدید دوباره زنده نمی‌شود
-    assert cleanup_service.expired(p_idle, now)
+    assert cleanup_service.expired(p_idle, sub_end, now)
+    assert not plan_links.alive(p_idle, sub_end, now)
     plan_links.touch(p_live)
-    assert not cleanup_service.expired(p_live, now)
+    assert not cleanup_service.expired(p_live, sub_end, now)
+    assert plan_links.alive(p_live, sub_end, now)
     assert await credit_service.balance(session, coach.id) == 0   # همه اعتبارها مصرف شده
     n = await cleanup_service.purge_plans(session, now)
-    assert n == 2
-    assert await session.get(Program, p_old.id) is None
+    assert n == 1
+    assert await session.get(Program, p_old.id) is not None
     assert await session.get(Program, p_idle.id) is None
     assert await session.get(Program, p_live.id) is not None
     assert await credit_service.balance(session, coach.id) == 0   # حذف/انقضا اعتبار برنمی‌گرداند
+
+
+async def test_plan_expiration_follows_subscription_grace_and_renewal(session):
+    admin = await mk_user(session, 1001, Role.ADMIN)
+    _, coach = await mk_coach(session)
+    ex = await mk_ex(session)
+    now = utcnow()
+    await buy_and_approve(session, coach, admin, Plan.MONTHLY)
+    end1 = await subs.active_until(session, coach.id)
+    await credit_service.add(session, coach.id, 2, "admin")
+    p = await ps.create_draft(session, coach.id, None)
+    await ps.set_title(session, p, "چرخه") 
+    await ps.add_exercise(session, p, ex)
+    await ps.complete(session, p)
+    p.share_token = "a" * 32
+    p.share_active_at = end1 - timedelta(days=1)   # نزدیک پایان اشتراک فعال
+    await session.flush()
+    assert plan_links.alive(p, end1, now)
+    assert plan_links.expires_at(p, end1) == end1
+    assert plan_links.retention_until(p, end1, now) == end1 + timedelta(days=7)
+
+    # تمدید زودهنگام: پایان اشتراک جلو می‌رود و عمر برنامه هم با آن جلو می‌رود
+    await subs.grant_days(session, coach.id, 30, Plan.MONTHLY)
+    end2 = await subs.active_until(session, coach.id)
+    assert end2 > end1
+    p.share_active_at = end2 - timedelta(days=1)   # بازدید تازه در دوره‌ی تمدیدشده
+    await session.flush()
+    assert plan_links.alive(p, end2, end1 + timedelta(days=1))
+    assert plan_links.retention_until(p, end2, now) == end2 + timedelta(days=7)
+
+    # پایان اشتراک: لینک فوراً غیرفعال، ولی برنامه در مهلت ۷ روزه حذف نمی‌شود
+    after_end = end2 + timedelta(seconds=1)
+    assert not plan_links.alive(p, end2, after_end)
+    assert not cleanup_service.expired(p, end2, after_end)
+    assert not cleanup_service.expired(p, end2, end2 + timedelta(days=6, hours=23))
+    assert cleanup_service.expired(p, end2, end2 + timedelta(days=7, seconds=1))
+    assert await cleanup_service.purge_plans(session, after_end) == 0
+
+    # مربی دومی که اشتراکش ۳ روز پیش تمام شده: لینک مرده، برنامه در مهلت مانده
+    _, coach2 = await mk_coach(session, 2003)
+    await credit_service.add(session, coach2.id, 1, "admin")
+    p2 = await ps.create_draft(session, coach2.id, None)
+    await ps.set_title(session, p2, "مهلت")
+    await ps.add_exercise(session, p2, ex)
+    await ps.complete(session, p2)
+    p2.share_token = "b" * 32
+    p2.share_active_at = now - timedelta(days=20)
+    old_end = now - timedelta(days=3)
+    session.add(Subscription(coach_id=coach2.id, plan=Plan.MONTHLY, starts_at=now - timedelta(days=33), ends_at=old_end))
+    await session.flush()
+    assert not plan_links.alive(p2, old_end, now)
+    assert not cleanup_service.expired(p2, old_end, now)
+    # تمدید در مهلت: همان لینک و برنامه دوباره فعال و از حذف مصون می‌شوند
+    await subs.grant_days(session, coach2.id, 30, Plan.MONTHLY)
+    await session.refresh(p2)
+    new_end = await subs.active_until(session, coach2.id)
+    assert plan_links.alive(p2, new_end, now)
+    p2.share_active_at = new_end - timedelta(days=1)
+    await session.flush()
+    assert plan_links.expires_at(p2, new_end) == new_end
+    assert await cleanup_service.purge_plans(session, now) == 0
+    assert await session.get(Program, p2.id) is not None
 
 
 def test_migration_preserves_existing_invoice_and_program_rows(tmp_path, monkeypatch):
@@ -359,7 +427,7 @@ def test_migration_preserves_existing_invoice_and_program_rows(tmp_path, monkeyp
     root = __import__("pathlib").Path(__file__).resolve().parents[1]
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "app" / "database" / "migrations"))
-    command.upgrade(cfg, "n6d1f2a39c46")
+    command.upgrade(cfg, "m5c0e1f28b35")
     c = sqlite3.connect(db)
 
     def insert_min(table, values):

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from aiogram.types import BufferedInputFile
 from aiohttp import web
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 
 from app.database.models import (
     ActivityEvent, Coach, CreditEntry, DiscountCode, Exercise, ExportQuota, Invoice, InvoiceStatus, Plan, Product, Program,
@@ -42,6 +42,7 @@ CSP = ("default-src 'self'; script-src 'self' https://telegram.org; object-src '
 HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": CSP}
 MEDIA_TYPES = {"gif": "image/gif", "mp4": "video/mp4", "jpg": "image/jpeg", "png": "image/png"}
+_UNSET = object()
 ALLOWED_ERRORS = (ps.ProgramError, pay.PaymentError, wallet.WalletError, refs.ReferralError,
                   disc.DiscountError, es.ExerciseError, admin_user_service.AdminUserError,
                   ValueError, KeyError, TypeError)
@@ -169,16 +170,19 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 "text": i.receipt_text, "has_receipt": bool(i.receipt_path or i.receipt_file_id),
                 "receipt_hash": i.receipt_hash}
 
-    async def plan_summary(s, p: Program):
-        athlete = await ps.athlete_of_program(s, p)
-        retention = plan_links.retention_until(p) if p.temp else None
+    async def plan_summary(s, p: Program, sub_ends_at=_UNSET):
+        athlete = await ps.athlete_of_program(s, p) if p.athlete_id is not None else None
+        if sub_ends_at is _UNSET:
+            sub_ends_at = await subs.active_until(s, p.coach_id)
+        retention = plan_links.retention_until(p, sub_ends_at)
         return {"id": p.id, "title": p.title, "athlete": ps.athlete_display(p, athlete) or None,
                 "weight": p.athlete_weight, "height": p.athlete_height,
                 "items": len(p.items), "sessions": max(len(p.days), 1),
                 "status": p.status.value, "confirmed": p.confirmed_at is not None,
                 "created": fmt_date(p.created_at), "updated": fmt_date(p.updated_at),
-                "until": fmt_date(plan_links.expires_at(p)) if plan_links.alive(p) else None,
-                "retention": fmt_date(retention) if retention else None}
+                "until": (fmt_date(plan_links.expires_at(p, sub_ends_at), True)
+                          if plan_links.alive(p, sub_ends_at) else None),
+                "retention": fmt_date(retention, True) if retention else None}
 
     def ex_summary(e: Exercise, *, admin: bool = False):
         data = {"id": e.id, "name": e.name, "group": e.muscle_group,
@@ -214,7 +218,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             return base | {"referral": ({"status": refer.status, "reward": refer.reward_amount} if refer else None)}
         end = await subs.active_until(s, coach.id)
         rows, _total = await ps.list_for_coach(s, coach.id, limit=100)
-        plans = [await plan_summary(s, p) for p in rows]
+        plans = [await plan_summary(s, p, end) for p in rows]
         code = await refs.get_or_create_code(s, coach)
         now = utcnow()
         demo_active = bool(coach.demo_expires_at and coach.demo_converted_at is None
@@ -256,7 +260,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     # ---------------- plans ----------------
     async def plan_list(request, s, coach, _):
         rows, _total = await ps.list_for_coach(s, coach.id, limit=100)
-        return [await plan_summary(s, p) for p in rows]
+        end = await subs.active_until(s, coach.id)
+        return [await plan_summary(s, p, end) for p in rows]
 
     async def plan_detail(request, s, coach, _):
         p = await owned(request, s, coach)
@@ -317,21 +322,34 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
 
     async def create_plan(request, s, coach, _):
         body = await request.json()
+        if not isinstance(body, dict):
+            raise ps.ProgramError("ساختار درخواست نامعتبر است.")
         async with lock_for(coach.id):
             await need_sub(s, coach)
             title = " ".join(str(body.get("title") or "").split())[:120]
             if len(title) < 2:
                 raise ps.ProgramError("نام برنامه خیلی کوتاه است.")
-            # A repeated identical request (double tap, network retry) returns the plan already made.
-            request_hash = digest({k: v for k, v in body.items() if k != "edit_id"})
-            last = (await s.execute(select(ActivityEvent).where(
-                ActivityEvent.target_coach_id == coach.id, ActivityEvent.event_type == "plan.created")
-                .order_by(ActivityEvent.id.desc()).limit(1))).scalar_one_or_none()
-            if (last is not None and (last.new_value or {}).get("request") == request_hash
-                    and (utcnow() - as_utc(last.created_at)).total_seconds() < 40):
-                done = await ps.get_for_coach(s, coach.id, int(last.entity_id), fresh=True)
-                if done is not None:
-                    return await plan_detail_for(s, done)
+            # The client sends a unique request_id per editor session. A retry or
+            # double tap with the same request_id returns the plan already made.
+            # A new editor session has a new request_id, so an intentionally
+            # identical plan is created normally.
+            request_id = str(body.get("request_id") or "").strip()[:64] or None
+            request_hash = digest({k: v for k, v in body.items() if k not in ("edit_id", "request_id")})
+            if request_id:
+                recent = (await s.execute(select(ActivityEvent).where(
+                    ActivityEvent.target_coach_id == coach.id, ActivityEvent.event_type == "plan.created")
+                    .order_by(ActivityEvent.id.desc()).limit(20))).scalars().all()
+                now = utcnow()
+                for ev in recent:
+                    nv = ev.new_value or {}
+                    if nv.get("request_id") != request_id or nv.get("request") != request_hash:
+                        continue
+                    if (now - as_utc(ev.created_at)).total_seconds() >= 40:
+                        break
+                    done = await ps.get_for_coach(s, coach.id, int(ev.entity_id), fresh=True)
+                    if done is not None:
+                        return await plan_detail_for(s, done)
+                    break
             if body.get("copy_from"):
                 src = await ps.get_for_coach(s, coach.id, int(body["copy_from"]), fresh=True)
                 if src is None:
@@ -359,7 +377,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
                                          event_type="plan.created", entity_type="program", entity_id=str(p.id),
                                          summary=f"برنامه {title} ساخته شد",
-                                         new_value={"request": request_hash})
+                                         new_value={"request": request_hash, "request_id": request_id})
             await s.commit()
             return await plan_detail_for(s, p)
 
@@ -443,7 +461,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             p.share_token = None
             return {}
         await need_sub(s, coach)
-        return {"url": plan_links.create(p), "until": fmt_date(plan_links.expires_at(p), True)}
+        sub_ends_at = await subs.active_until(s, coach.id)
+        return {"url": plan_links.create(p, sub_ends_at),
+                "until": fmt_date(plan_links.expires_at(p, sub_ends_at), True)}
 
     async def export(request, s, coach, tg_id):
         p, kind = await owned(request, s, coach), request.match_info["kind"]
@@ -554,8 +574,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         ref_status = None
         if user is not None:
             existing_ref = await refs.get_for_user(s, user.id)
-            if existing_ref is not None and existing_ref.status == "REWARDED":
-                ref_status = "REWARDED"
+            if existing_ref is not None and existing_ref.status in ("REWARDED", "REVERSED"):
+                ref_status = existing_ref.status
         monthly_p = next((p for p in sub_products if p.plan == Plan.MONTHLY), None)
         yearly_p = next((p for p in sub_products if p.plan == Plan.YEARLY), None)
         return {
@@ -569,7 +589,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             "packages": [{"id": p.id, "code": p.code, "title": p.title, "credits": p.credits,
                           "price": p.price} for p in products],
             "wallet": await wallet.balance(s, coach.id) if coach else 0,
-            "referral_used": ref_status == "REWARDED",
+            "referral_used": ref_status in ("REWARDED", "REVERSED"),
             "buyer_referral_reward": refs.BUYER_REWARD,
             "rules": credit_service.RULES, "retention": cleanup_service.NOTICE,
             "referralRules": refs.RULES, "walletRules": (
@@ -632,29 +652,36 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             raise pay.PaymentError("فاکتور باز پیدا نشد یا منقضی شده است.")
         if pay.is_expired(inv):
             raise pay.PaymentError("مهلت این فاکتور تمام شده است.")
-        form, path, file_id, fhash = await request.post(), None, None, None
+        form, path, fhash = await request.post(), None, None
         text = str(form.get("text") or "").strip()[:1000] or None
         image = form.get("image")
+        raw = None
         if image is not None and getattr(image, "file", None):
             raw = image.file.read(10 * 1024 * 1024 + 1)
             if len(raw) > 10 * 1024 * 1024 or es.detect_file_type(raw) not in ("jpg", "png"):
                 raise pay.PaymentError("فقط تصویر JPG یا PNG تا ۱۰MB.")
             fhash, path = pay.sha256(raw), storage.new_path("receipts", es.detect_file_type(raw))
             storage.write(path, raw)
-            try:
-                sent = await bot.send_photo(next(iter(settings.admin_ids)),
-                                            BufferedInputFile(raw, "receipt.jpg"),
-                                            caption=f"رسید فاکتور #{inv.id} (Mini App)")
-                file_id = sent.photo[-1].file_id
-            except Exception:  # noqa: BLE001 (رسید در دیتابیس ذخیره شده و ادمین از Mini App می‌بیند)
-                file_id = None
-        if not (file_id or path or text):
+        if not (path or text):
             raise pay.PaymentError("عکس رسید یا متن آن را بفرستید.")
         try:
-            await pay.submit_receipt(s, inv, file_id=file_id, path=path, file_hash=fhash, text=text)
+            await pay.submit_receipt(s, inv, file_id=None, path=path, file_hash=fhash, text=text)
         except Exception:
-            storage.delete(path)
+            if path:
+                storage.delete(path)
             raise
+        # Only after the receipt is accepted by the database, send it to one admin
+        # for a Telegram file_id. A Telegram failure must not undo the receipt.
+        if raw is not None:
+            try:
+                admin_id = next(iter(settings.admin_ids), None)
+                if admin_id is not None:
+                    sent = await bot.send_photo(admin_id, BufferedInputFile(raw, "receipt.jpg"),
+                                                caption=f"رسید فاکتور #{inv.id} (Mini App)")
+                    inv.receipt_file_id = sent.photo[-1].file_id
+                    await s.flush()
+            except Exception:  # noqa: BLE001 (رسید در دیتابیس ذخیره شده و ادمین از Mini App می‌بیند)
+                inv.receipt_file_id = None
         await s.commit()
         await _notify_admins(bot, s, settings, inv)
         return {}
@@ -701,11 +728,18 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     # ---------------- admin: payments / invoices ----------------
     async def admin_payments(request, s, admin, _):
         rows = (await s.execute(select(Invoice).where(Invoice.status == InvoiceStatus.RECEIPT_SENT)
-                                .order_by(Invoice.id))).scalars().all()
+                                .order_by(Invoice.id).limit(200))).scalars().all()
+        hashes = {i.receipt_hash for i in rows if i.receipt_hash}
+        seen: dict[str, list[int]] = defaultdict(list)
+        if hashes:
+            for iid, rhash in (await s.execute(select(Invoice.id, Invoice.receipt_hash).where(
+                    Invoice.receipt_hash.in_(hashes),
+                    Invoice.status.in_([InvoiceStatus.RECEIPT_SENT, InvoiceStatus.APPROVED])))).all():
+                seen[rhash].append(iid)
         out = []
         for i in rows:
-            dup = await pay.find_duplicate(s, i.receipt_hash, i.id) if i.receipt_hash else None
-            out.append(inv_json(i) | {"duplicate_of": dup.id if dup else None})
+            others = sorted(x for x in seen.get(i.receipt_hash, []) if x != i.id) if i.receipt_hash else []
+            out.append(inv_json(i) | {"duplicate_of": others[0] if others else None})
         return out
 
     async def admin_invoices(request, s, admin, _):
@@ -766,14 +800,19 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         stmt = select(Coach).join(User, User.id == Coach.user_id).where(User.role == Role.COACH)
         if q:
             stmt = stmt.where(User.full_name.ilike(f"%{q}%") | User.username.ilike(f"%{q}%"))
+        rows = (await s.execute(stmt.order_by(Coach.id.desc()).limit(50))).scalars().all()
+        ids = [c.id for c in rows]
+        ends = await subs.active_until_for(s, ids)
+        credits = await credit_service.balances(s, ids)
+        wallets = await wallet.balances(s, ids)
         out = []
-        for c in (await s.execute(stmt.order_by(Coach.id.desc()).limit(50))).scalars():
-            end = await subs.active_until(s, c.id)
+        for c in rows:
+            end = ends.get(c.id)
             out.append({"id": c.id, "name": c.user.full_name or str(c.user.telegram_id),
                         "username": c.user.username or "", "tg": c.user.telegram_id,
                         "active": c.user.is_active, "until": fmt_date(end) if end else None,
-                        "credits": await credit_service.balance(s, c.id),
-                        "wallet": await wallet.balance(s, c.id),
+                        "credits": credits.get(c.id, 0),
+                        "wallet": wallets.get(c.id, 0),
                         "referral_code": c.referral_code})
         return out
 
@@ -786,6 +825,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         invoices = (await s.execute(select(Invoice).where(Invoice.coach_id == cid)
                                     .order_by(Invoice.id.desc()).limit(30))).scalars().all()
         ref_list = await refs.list_for_coach(s, cid)
+        ref_names = {u.id: (u.full_name or str(u.telegram_id)) for u in (await s.execute(
+            select(User).where(User.id.in_([r.referred_user_id for r in ref_list])))).scalars()} if ref_list else {}
         as_referred = await refs.get_for_user(s, c.user_id)
         code = await refs.get_or_create_code(s, c)
         return {
@@ -799,8 +840,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             "wallet": await wallet.balance(s, cid),
             "transactions": [wallet_row(t) for t in await wallet.history(s, cid)],
             "referral_code": code,
-            "referrals": [{"id": r.id, "name": ((await s.get(User, r.referred_user_id)).full_name or str(r.referred_user_id))
-                           if await s.get(User, r.referred_user_id) else "—", "status": r.status,
+            "referrals": [{"id": r.id, "name": ref_names.get(r.referred_user_id, "—"), "status": r.status,
                            "reward": r.reward_amount, "created": fmt_date(r.created_at)} for r in ref_list],
             "referred_by": ({"status": as_referred.status, "reward": as_referred.reward_amount}
                             if as_referred else None),
@@ -965,16 +1005,25 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                       .where(Referral.status == "REWARDED"))).scalar_one()
         referrals_since = (await s.execute(select(func.count()).select_from(Referral)
                             .where(Referral.status == "REWARDED", Referral.qualified_at >= since))).scalar_one()
-        invoices = (await s.execute(select(Invoice))).scalars().all()
-        pending_invoices = [i for i in invoices if i.status == InvoiceStatus.RECEIPT_SENT]
-        approved_invoices = [i for i in invoices if i.status == InvoiceStatus.APPROVED]
-        rejected_invoices = [i for i in invoices if i.status == InvoiceStatus.REJECTED]
-        revenue_all = sum(i.amount for i in approved_invoices)
-        revenue_today = sum(i.amount for i in approved_invoices if i.reviewed_at and as_utc(i.reviewed_at) >= since_today)
-        revenue_week = sum(i.amount for i in approved_invoices if i.reviewed_at and as_utc(i.reviewed_at) >= since_week)
-        revenue_month = sum(i.amount for i in approved_invoices if i.reviewed_at and as_utc(i.reviewed_at) >= since_month)
-        sub_sales = sum(1 for i in approved_invoices if i.plan in (Plan.MONTHLY, Plan.YEARLY))
-        credit_sales = sum(1 for i in approved_invoices if i.plan == Plan.CREDITS)
+        # Aggregate in the database: invoice history grows without limit.
+        paid = and_(Invoice.status == InvoiceStatus.APPROVED, Invoice.is_simulated.is_(False))
+
+        def _sum_if(cond, value):
+            return func.coalesce(func.sum(case((cond, value), else_=0)), 0)
+
+        agg = (await s.execute(select(
+            _sum_if(Invoice.status == InvoiceStatus.RECEIPT_SENT, 1),
+            _sum_if(Invoice.status == InvoiceStatus.APPROVED, 1),
+            _sum_if(Invoice.status == InvoiceStatus.REJECTED, 1),
+            _sum_if(paid, Invoice.amount),
+            _sum_if(and_(paid, Invoice.reviewed_at >= since_today), Invoice.amount),
+            _sum_if(and_(paid, Invoice.reviewed_at >= since_week), Invoice.amount),
+            _sum_if(and_(paid, Invoice.reviewed_at >= since_month), Invoice.amount),
+            _sum_if(and_(paid, Invoice.plan.in_((Plan.MONTHLY, Plan.YEARLY))), 1),
+            _sum_if(and_(paid, Invoice.plan == Plan.CREDITS), 1),
+        ))).one()
+        (pending_count, approved_count, rejected_count, revenue_all, revenue_today,
+         revenue_week, revenue_month, sub_sales, credit_sales) = [int(v or 0) for v in agg]
         wallet_total = await wallet.total_balances(s)
         wallet_topups = (await s.execute(select(func.count()).select_from(WalletTransaction)
                          .where(WalletTransaction.kind == "admin_adjust"))).scalar_one()
@@ -994,9 +1043,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 "revenue_today": revenue_today,
                 "revenue_week": revenue_week,
                 "revenue_month": revenue_month,
-                "pending_payments": len(pending_invoices),
-                "confirmed_payments": len(approved_invoices),
-                "rejected_payments": len(rejected_invoices),
+                "pending_payments": pending_count,
+                "confirmed_payments": approved_count,
+                "rejected_payments": rejected_count,
                 "wallet_total_balance": wallet_total,
                 "wallet_topup_events": wallet_topups,
                 "subscription_sales": sub_sales,
@@ -1017,9 +1066,10 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def admin_finance(request, s, admin, _):
         tx = (await s.execute(select(WalletTransaction)
                               .order_by(WalletTransaction.id.desc()).limit(60))).scalars().all()
-        coaches = {c.id: (c.user.full_name or str(c.user.telegram_id)) for c in (await s.execute(
-            select(Coach).join(User, User.id == Coach.user_id))).scalars()}
         referrals = (await s.execute(select(Referral).order_by(Referral.id.desc()).limit(60))).scalars().all()
+        coach_ids = {t.coach_id for t in tx} | {r.referrer_coach_id for r in referrals}
+        coaches = ({c.id: (c.user.full_name or str(c.user.telegram_id)) for c in (await s.execute(
+            select(Coach).where(Coach.id.in_(coach_ids)))).scalars()} if coach_ids else {})
         users = {u.id: (u.full_name or u.username or str(u.telegram_id)) for u in (await s.execute(
             select(User).where(User.id.in_([r.referred_user_id for r in referrals])))).scalars()} if referrals else {}
         return {

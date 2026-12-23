@@ -51,15 +51,16 @@ async def create_code(
     """کد خام فقط همین یک‌بار برگردانده می‌شود؛ در DB فقط هش آن می‌ماند."""
     for _ in range(5):
         code = PREFIX[kind] + "".join(secrets.choice(_ALPHABET) for _ in range(16))
-        session.add(ActivationCode(
-            code_hash=_hash(code), hint=code[-4:], kind=kind,
-            created_by_user_id=created_by_user_id, coach_id=coach_id,
-        ))
         try:
-            await session.flush()
+            async with session.begin_nested():
+                session.add(ActivationCode(
+                    code_hash=_hash(code), hint=code[-4:], kind=kind,
+                    created_by_user_id=created_by_user_id, coach_id=coach_id,
+                ))
+                await session.flush()
             break
         except IntegrityError:
-            await session.rollback()
+            continue
     else:  # pragma: no cover
         raise RuntimeError("code generation failed")
     await record_audit(

@@ -98,7 +98,7 @@ async def support_send(message: Message, session: AsyncSession, auth: AuthContex
 
 @router.message(USER, UserStates.ticket)
 async def support_other(message: Message):
-    await message.answer("فقط متن یا عکس بفرستید.")
+    await message.answer("فقط متن یا عکس بفرستید.", reply_markup=M.back_keyboard())
 
 
 # ---------- ادمین ----------
@@ -110,8 +110,9 @@ async def ticket_list(message: Message, session: AsyncSession, state: FSMContext
     for t in rows[:30]:
         user = await session.get(User, t.user_id)
         buttons.append([btn(f"#{t.id} | {user.full_name or user.telegram_id}", f"tk:v:{t.id}")])
+    buttons.append([btn("🏠 منوی اصلی", "nv:home")])
     await message.answer(f"<b>تیکت‌های باز</b> ({len(rows)})" if rows else "✅ تیکت بازی وجود ندارد.",
-                         reply_markup=kb(buttons) if buttons else None)
+                         reply_markup=kb(buttons))
 
 
 @router.callback_query(ADMIN, F.data == "tk:list")

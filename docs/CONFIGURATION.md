@@ -8,7 +8,7 @@ Use `.env` only for deployment-specific values, secrets, and credentials:
 
 - Bot token and admin IDs
 - Database URL
-- App environment, log level, storage root, auto-migrate
+- App environment, log level, storage root, auto-migrate, destructive-migration approval
 - Public web server URL and port
 - Payment simulation flag (development only)
 - Default exercise library switches

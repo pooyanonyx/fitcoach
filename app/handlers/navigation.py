@@ -19,7 +19,7 @@ from app.handlers.helpers import btn, current_coach, kb, reusable, show
 from app.security.authorization import AuthContext
 from app.services import credit_service, referral_service as refs, subscription_service as subs
 from app.services import settings_service as cfg, ticket_service as tickets, wallet_service as wallet
-from app.utils.dates import fmt_date, utcnow
+from app.utils.dates import as_utc, fmt_date, utcnow
 from app.utils.text import esc
 
 router = Router(name="navigation")
@@ -28,6 +28,18 @@ COACH_KEYS = {"plans": M.CAT_PLANS, "library": M.CAT_LIBRARY,
               "finance": M.CAT_FINANCE, "account": M.CAT_ACCOUNT, "support": M.SUPPORT}
 ADMIN_KEYS = {"users": M.ADM_USERS, "pay": M.ADM_PAY, "products": M.ADM_PRODUCTS,
               "exercises": M.ADM_EXERCISES, "reports": M.ADM_REPORTS, "settings": M.ADM_SETTINGS}
+BUYER_KEYS = {"buy", "invoices", "code"}
+
+
+def _allowed_category(role: Role | None, key: str) -> bool:
+    """Only categories of the caller's role can be opened from the main menu."""
+    if key in ADMIN_KEYS:
+        return role == Role.ADMIN
+    if key in COACH_KEYS:
+        return role == Role.COACH or key == "support"
+    if key in BUYER_KEYS:
+        return role is None
+    return False
 
 def main_menu_kb(role: Role | None, active: bool = True) -> InlineKeyboardMarkup | None:
     """Inline main menu for the role. Only categories of that role are shown."""
@@ -115,6 +127,9 @@ def _submenu_rows(key: str) -> tuple[str, list] | None:
 
 async def _render_category(target, key: str, session: AsyncSession, auth: AuthContext,
                            state: FSMContext, settings: Settings, role: Role | None) -> None:
+    if not _allowed_category(role, key) or (role is None and not auth.is_active):
+        await show(target, "این بخش برای نقش شما در دسترس نیست.", main_menu_kb(role, auth.is_active))
+        return
     if key == "support":
         from app.handlers import support
         if role == Role.ADMIN:
@@ -190,7 +205,7 @@ async def admin_message(message: Message, session: AsyncSession, auth: AuthConte
 @router.message(F.text == M.V_BUY)
 async def visitor_buy(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext, settings: Settings):
     await state.clear()
-    await _render_category(message, "buy", session, auth, state, settings, None)
+    await _render_category(message, "buy", session, auth, state, settings, auth.role)
 
 
 @router.callback_query(F.data.startswith("nv:c:"))
@@ -230,7 +245,7 @@ async def account_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext
     end = await subs.active_until(session, coach.id)
     demo = ""
     if coach.demo_expires_at is not None and coach.demo_converted_at is None and coach.demo_started_at is not None:
-        if end and end > utcnow():
+        if as_utc(coach.demo_expires_at) > utcnow():
             demo = f"\n🎁 دوره‌ی آزمایشی فعال تا <b>{fmt_date(coach.demo_expires_at, True)}</b>"
         else:
             demo = "\n⌛ دوره‌ی آزمایشی به پایان رسیده است."

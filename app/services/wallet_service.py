@@ -41,6 +41,16 @@ async def balance(session: AsyncSession, coach_id: int) -> int:
     return int(wallet.balance) if wallet else 0
 
 
+async def balances(session: AsyncSession, coach_ids: list[int]) -> dict[int, int]:
+    """Bulk wallet balances for a list of coaches (one query)."""
+    if not coach_ids:
+        return {}
+    rows = await session.execute(
+        select(Wallet.coach_id, Wallet.balance).where(Wallet.coach_id.in_(coach_ids))
+    )
+    return {cid: int(bal) for cid, bal in rows.all()}
+
+
 async def get_tx_by_ref(session: AsyncSession, ref: str) -> WalletTransaction | None:
     return (await session.execute(
         select(WalletTransaction).where(WalletTransaction.ref == ref)

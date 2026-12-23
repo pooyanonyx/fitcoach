@@ -1,10 +1,12 @@
 """پنل ادمین: مربیان، کدها، پرداخت‌ها، اشتراک‌ها، تنظیمات، آمار، گزارش عملیات."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.filters.role import RoleFilter
@@ -13,7 +15,8 @@ from app.bot.keyboards.menus import back_keyboard, menu_for_role
 from app.bot.states import AdminStates
 from app.config import Settings
 from app.database.models import (
-    Athlete, AuditLog, Coach, CoachAthlete, CodeKind, CodeStatus, Exercise, Invoice, InvoiceStatus, Plan, Program, Role, User,
+    Athlete, AuditLog, Coach, CoachAthlete, CodeKind, CodeStatus, Exercise, Invoice, InvoiceStatus, Plan, Program, Role,
+    Subscription, User,
 )
 from app.handlers.helpers import PER_PAGE, arg, bot_username, btn, kb, pager, reusable, show
 from app.security.authorization import AuthContext
@@ -22,7 +25,7 @@ from app.services import code_service, payment_service, settings_service as cfg,
 from app.services.exercise_service import storage_used, total_media_bytes
 from app.services.notification_service import safe_send
 from app.services.payment_notify import review_caption, review_keyboard
-from app.utils.dates import fmt_date, utcnow
+from app.utils.dates import as_utc, fmt_date, utcnow
 from app.services import credit_service
 from app.utils.text import esc, money, parse_int
 
@@ -33,24 +36,28 @@ router.callback_query.filter(RoleFilter(Role.ADMIN))
 
 # ---------- مربیان ----------
 async def _coach_list(session: AsyncSession, page: int, only_sub_issue: bool = False):
-    stmt = select(Coach).join(User, User.id == Coach.user_id).where(User.role == Role.COACH)
-    rows = (await session.execute(stmt.order_by(Coach.id.desc()))).scalars().all()
+    """Paginated coach list. Filtering and paging happen in the database."""
+    end_subq = (select(func.max(Subscription.ends_at))
+                .where(Subscription.coach_id == Coach.id).correlate(Coach).scalar_subquery())
+    base = (select(Coach, end_subq.label("ends_at"))
+            .join(User, User.id == Coach.user_id).where(User.role == Role.COACH))
+    now = utcnow()
+    if only_sub_issue:
+        base = base.where(or_(end_subq.is_(None), end_subq <= now + timedelta(days=7)))
+    total = int((await session.execute(select(func.count()).select_from(base.subquery()))).scalar_one())
+    rows = (await session.execute(base.order_by(Coach.id.desc())
+                                  .offset(page * PER_PAGE).limit(PER_PAGE))).all()
     items = []
-    for c in rows:
-        end = await subs.active_until(session, c.id)
-        active = end is not None and end > utcnow()
-        soon = end is not None and (end - utcnow()).days < 7
-        if only_sub_issue and active and not soon:
-            continue
-        items.append((c, end, active))
-    total = len(items)
-    return items[page * PER_PAGE:(page + 1) * PER_PAGE], total
+    for c, end in rows:
+        end = as_utc(end) if end is not None else None
+        items.append((c, end, end is not None and end > now))
+    return items, total
 
 
 async def _render_coaches(target, session, page=0, sub_mode=False):
     items, total = await _coach_list(session, page, sub_mode)
     if not total:
-        await show(target, "موردی وجود ندارد.")
+        await show(target, "موردی وجود ندارد.", kb([[btn(M.BACK, "nv:home")]]))
         return
     rows = []
     for c, end, active in items:
@@ -58,6 +65,7 @@ async def _render_coaches(target, session, page=0, sub_mode=False):
         flag = "" if c.user.is_active else " ⛔"
         rows.append([btn(f"{icon} {c.user.full_name or c.user.telegram_id}{flag}", f"adm:cd:{c.id}:{page}")])
     rows.append(pager("adm:cs" if sub_mode else "adm:cl", page, total))
+    rows.append([btn(M.BACK, "nv:home")])
     title = "اشتراک‌های نزدیک به پایان/منقضی" if sub_mode else "مربیان"
     await show(target, f"<b>{title}</b> ({total})\n🟢 فعال  🔴 منقضی  ⚪️ بدون اشتراک", kb([r for r in rows if r]))
 
@@ -176,7 +184,7 @@ async def _render_codes(target, session, page=0):
     rows, total = await code_service.list_codes(session, kind=CodeKind.COACH_ACTIVATION,
                                                 offset=page * PER_PAGE, limit=PER_PAGE)
     if not total:
-        await show(target, "هنوز کدی ساخته نشده است.")
+        await show(target, "هنوز کدی ساخته نشده است.", kb([[btn(M.BACK, "nv:home")]]))
         return
     lines, buttons = [], []
     label = {CodeStatus.ACTIVE: "🟢 فعال", CodeStatus.USED: "✔️ استفاده‌شده", CodeStatus.REVOKED: "🚫 باطل"}
@@ -186,6 +194,7 @@ async def _render_codes(target, session, page=0):
         if r.status == CodeStatus.ACTIVE:
             buttons.append([btn(f"🚫 ابطال #{r.id}", f"adm:kr:{r.id}:{page}")])
     buttons.append(pager("adm:kl", page, total))
+    buttons.append([btn(M.BACK, "nv:home")])
     await show(target, "<b>کدهای فعال‌سازی مربی</b>\n" + "\n".join(lines), kb([b for b in buttons if b]))
 
 
@@ -212,12 +221,13 @@ async def _render_pending(target, session, page=0):
     stmt = select(Invoice).where(Invoice.status == InvoiceStatus.RECEIPT_SENT)
     total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     export = [btn("📤 خروجی فاکتورها (CSV)", "adm:csv")]
+    home = [btn(M.BACK, "nv:home")]
     if not total:
-        await show(target, "✅ رسید در انتظار بررسی وجود ندارد.", kb([export]))
+        await show(target, "✅ رسید در انتظار بررسی وجود ندارد.", kb([export, home]))
         return
     rows = (await session.execute(stmt.order_by(Invoice.id).offset(page * PER_PAGE).limit(PER_PAGE))).scalars().all()
     buttons = [[btn(f"#{i.id} | {i.coach.user.full_name} | {money(i.amount)}", f"adm:pd:{i.id}")] for i in rows]
-    buttons += [pager("adm:pl", page, total), export]
+    buttons += [pager("adm:pl", page, total), export, home]
     await show(target, f"<b>رسیدهای در انتظار بررسی</b> ({total})", kb([b for b in buttons if b]))
 
 
@@ -394,7 +404,7 @@ async def setting_save(message: Message, session: AsyncSession, settings: Settin
     try:
         value = cfg.parse_value(d, message.text)
     except ValueError as exc:
-        await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید.")
+        await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید.", reply_markup=back_keyboard())
         return
     await state.clear()
     await cfg.set_value(session, d.key, value)
@@ -500,7 +510,7 @@ async def reduce_custom(cb: CallbackQuery, state: FSMContext):
 async def reduce_custom_apply(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext, bot: Bot):
     days = parse_int(message.text, 1, 3650)
     if days is None:
-        await message.answer("یک عدد بین ۱ تا ۳۶۵۰ بفرستید.")
+        await message.answer("یک عدد بین ۱ تا ۳۶۵۰ بفرستید.", reply_markup=back_keyboard())
         return
     coach_id = (await state.get_data()).get("coach_id", 0)
     await state.clear()

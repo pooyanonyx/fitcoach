@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import Coach, Plan, Subscription
+from app.database.models import Coach, Plan, Program, Subscription
 from app.security.audit import record_audit
 from app.services import credit_service
 from app.utils.dates import as_utc, utcnow
@@ -26,6 +26,17 @@ async def active_until(session: AsyncSession, coach_id: int):
     )).scalar_one())
 
 
+async def active_until_for(session: AsyncSession, coach_ids: list[int]) -> dict[int, datetime | None]:
+    """Bulk version of active_until for coach lists (one query)."""
+    if not coach_ids:
+        return {}
+    rows = await session.execute(
+        select(Subscription.coach_id, func.max(Subscription.ends_at))
+        .where(Subscription.coach_id.in_(coach_ids)).group_by(Subscription.coach_id)
+    )
+    return {cid: as_utc(end) for cid, end in rows.all()}
+
+
 async def is_active(session: AsyncSession, coach_id: int) -> bool:
     end = await active_until(session, coach_id)
     return end is not None and end > utcnow()
@@ -44,10 +55,15 @@ async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan
     now = utcnow()
     end = await active_until(session, coach_id)
     start = end if end and end > now else now
+    was_expired = end is None or end <= now
     sub = Subscription(coach_id=coach_id, plan=plan, invoice_id=invoice_id,
                        starts_at=start, ends_at=start + timedelta(days=days))
     session.add(sub)
     await session.flush()
+    if was_expired and plan != Plan.TRIAL:
+        # تمدید پس از پایان اشتراک: برنامه‌ها و لینک‌های موجود دوباره فعال می‌شوند.
+        await session.execute(update(Program).where(Program.coach_id == coach_id)
+                              .values(share_active_at=now))
     if plan in (Plan.MONTHLY, Plan.YEARLY):   # تمدید: به مانده‌ی قبلی اضافه می‌شود
         await credit_service.add(session, coach_id, credit_service.PER_SUBSCRIPTION, "sub", f"sub:{sub.id}")
     return sub

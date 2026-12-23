@@ -92,15 +92,16 @@ async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: 
     if end and end > utcnow():
         status = f"✅ فعال تا <b>{fmt_date(end)}</b> ({(end - utcnow()).days} روز مانده)"
     elif end:
-        status = (f"⛔ منقضی‌شده در {fmt_date(end)}\nبرنامه‌های قبلی را می‌توانید ببینید و خروجی بگیرید؛ "
-                  "برای ساخت برنامه‌ی جدید تمدید کنید.")
+        status = (f"⛔ منقضی‌شده در {fmt_date(end)}\nلینک‌های عمومی برنامه‌ها غیرفعال شده‌اند. "
+                  "تا ۷ روز برای تمدید فرصت دارید؛ با تمدید، برنامه‌ها و لینک‌ها دوباره فعال می‌شوند. "
+                  "در غیر این صورت پس از این مهلت حذف می‌شوند. برنامه‌های قبلی را می‌توانید ببینید و خروجی بگیرید.")
     else:
         status = "طرح را انتخاب کنید؛ پس از تأیید پرداخت حساب مربی خودکار فعال می‌شود."
     if coach:
         status += f"\n{await credit_service.summary(session, coach.id)}"
         status += f"\n👛 موجودی کیف پول: <b>{money(await wallet_service.balance(session, coach.id))}</b> تومان"
         if coach.demo_expires_at is not None and coach.demo_converted_at is None and coach.demo_started_at is not None:
-            if end and end > utcnow():
+            if as_utc(coach.demo_expires_at) > utcnow():
                 left = max(0, (as_utc(coach.demo_expires_at) - utcnow()).days)
                 status += (f"\n🎁 <b>دوره‌ی آزمایشی ۳ روزه فعال است</b> — تا {fmt_date(coach.demo_expires_at, True)}"
                            f" ({left} روز مانده). با خرید اشتراک، حساب شما دائمی می‌شود و داده‌هایتان حفظ می‌شود.")
@@ -113,11 +114,15 @@ async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: 
     text = (
         f"<b>اشتراک مربی</b>\n{status}\n\nتعداد ورزشکار نامحدود است.\n"
         "💡 هنگام خرید می‌توانید کد تخفیف، کد معرف و موجودی کیف پول را با هم استفاده کنید.")
-    markup = kb([[btn(f"ماهانه — {money(pm)} تومان", "sub:buy:MONTHLY")],
-                 [btn(f"سالانه — {money(py)} تومان", "sub:buy:YEARLY")],
-                 [btn("📦 بسته‌های اعتبار", "fin:p"), btn("👛 کیف پول", "fin:w")],
-                 [btn("🎁 کد معرف و پاداش", "fin:r")],
-                 [btn("🧾 فاکتورهای من", "sub:list")], menu_button()])
+    rows = [[btn(f"ماهانه — {money(pm)} تومان", "sub:buy:MONTHLY")],
+            [btn(f"سالانه — {money(py)} تومان", "sub:buy:YEARLY")]]
+    if coach:
+        rows += [[btn("📦 بسته‌های اعتبار", "fin:p"), btn("👛 کیف پول", "fin:w")],
+                 [btn("🎁 کد معرف و پاداش", "fin:r")]]
+    else:
+        rows.append([btn("📦 بسته‌های اعتبار", "fin:p")])
+    rows += [[btn("🧾 فاکتورهای من", "sub:list")], menu_button()]
+    markup = kb(rows)
     return text, markup
 
 
@@ -160,7 +165,7 @@ async def sub_menu_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
 
 @router.message(F.text == M.V_HELP)
 async def buy_help(message: Message, role: Role | None):
-    await message.answer("<b>راهنمای خرید</b>\n۱) «خرید اشتراک مربی» و طرح را انتخاب کنید.\n"
+    await message.answer("<b>راهنمای خرید</b>\n۱) «🛒 خرید اشتراک» و طرح را انتخاب کنید.\n"
                          "۲) مبلغ را کارت‌به‌کارت کنید.\n۳) «پرداخت کردم» را بزنید و رسید را بفرستید.\n"
                          "۴) پس از تأیید ادمین، منوی مربی خودکار باز می‌شود.", reply_markup=M.menu_for_role(role))
 
@@ -272,7 +277,8 @@ async def checkout_discount_set(message: Message, session: AsyncSession, setting
                                 product_id=co.get("product_id"), use_wallet=False, discount_code=raw)
             co["discount"] = q["discount_code"]
         except pay.PaymentError as exc:
-            await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید یا «⬅️ بازگشت» را بزنید.")
+            await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید یا «⬅️ بازگشت» را بزنید.",
+                                 reply_markup=kb([[btn("⬅️ بازگشت", "chk:back")]]))
             return
     await state.update_data(co=co)
     await state.set_state(CoachStates.checkout)
@@ -297,7 +303,8 @@ async def checkout_referral_set(message: Message, session: AsyncSession, setting
                                 product_id=co.get("product_id"), use_wallet=False, referral_code=raw)
             co["referral"] = q["referral_code"]
         except pay.PaymentError as exc:
-            await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید یا «⬅️ بازگشت» را بزنید.")
+            await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید یا «⬅️ بازگشت» را بزنید.",
+                                 reply_markup=kb([[btn("⬅️ بازگشت", "chk:back")]]))
             return
     await state.update_data(co=co)
     await state.set_state(CoachStates.checkout)
@@ -499,7 +506,8 @@ async def receipt_text(message: Message, session: AsyncSession, auth: AuthContex
 
 @router.message(CoachStates.receipt)
 async def receipt_other(message: Message):
-    await message.answer("عکس یا متن رسید را بفرستید، یا «🔙 منوی اصلی» را بزنید.")
+    await message.answer("عکس یا متن رسید را بفرستید، یا «🏠 منوی اصلی» را بزنید.",
+                         reply_markup=M.back_keyboard())
 
 
 @router.callback_query(F.data.startswith("sub:sim:"))

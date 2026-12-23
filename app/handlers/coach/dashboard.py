@@ -45,7 +45,7 @@ async def account(message: Message, session: AsyncSession, auth: AuthContext, st
 async def account_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
     name = clean_text(message.text, 100)
     if len(name) < 2:
-        await message.answer("نام خیلی کوتاه است.")
+        await message.answer("نام خیلی کوتاه است.", reply_markup=back_keyboard())
         return
     (await current_coach(session, auth)).display_name = name
     await state.clear()

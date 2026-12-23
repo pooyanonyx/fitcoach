@@ -42,6 +42,7 @@ async def _home(target, eq: str | None = None):
         rows.append([btn(G[j], f"lib:g:{j}:0") for j in (i, i + 1) if j < len(G)])
     rows.append([btn("🧰 فیلتر تجهیزات" if not eq else "🧰 تغییر تجهیزات", "lib:e")]
                 + ([btn("✖️ حذف فیلتر", "lib:ec")] if eq else []))
+    rows.append([btn(M.BACK, "nav:home")])
     await show(target, "<b>کتابخانه‌ی حرکات</b>\nگروه عضلانی را انتخاب کنید، جستجو کنید یا با تجهیزات فیلتر کنید."
                        f"{eq_line(eq)}\n🎞 GIF   🖼 تصویر   🎬 MP4   👁 لینک ویدئو\n"
                        "<i>حرکات را هنگام ساخت برنامه انتخاب می‌کنید؛ این بخش برای مشاهده‌ی آموزش است.</i>", kb(rows))

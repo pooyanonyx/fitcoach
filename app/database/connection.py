@@ -37,8 +37,28 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
+async def database_is_empty(engine: AsyncEngine) -> bool:
+    """دیتابیس کاملاً خالی است (هنوز هیچ جدولی ساخته نشده)."""
+    async with engine.connect() as conn:
+        return await conn.run_sync(lambda sync_conn: not inspect(sync_conn).get_table_names())
+
+
+async def database_revision(engine: AsyncEngine) -> str | None:
+    """Return the current Alembic revision recorded in alembic_version, if any."""
+    async with engine.connect() as conn:
+        def read(sync_conn) -> str | None:
+            db = inspect(sync_conn)
+            if not db.has_table("alembic_version"):
+                return None
+            from sqlalchemy import text
+            row = sync_conn.execute(text("SELECT version_num FROM alembic_version")).first()
+            return row[0] if row else None
+
+        return await conn.run_sync(read)
+
+
 async def database_is_migrated(engine: AsyncEngine) -> bool:
-    """بررسی می‌کند جدول‌های اصلی ساخته شده‌اند (یعنی alembic upgrade head اجرا شده)."""
+    """بررسی می‌کند جدول‌ها و ستون‌های اصلی ساختار نهایی ساخته شده‌اند."""
     async with engine.connect() as conn:
         def ready(sync_conn) -> bool:
             db = inspect(sync_conn)
@@ -50,7 +70,7 @@ async def database_is_migrated(engine: AsyncEngine) -> bool:
                     and db.has_table("activity_events") and any(
                         c["name"] == "public_token" for c in db.get_columns("exercises")) and any(
                         c["name"] == "notes" for c in db.get_columns("program_days")) and any(
-                        c["name"] == "temp" for c in db.get_columns("programs")) and any(
+                        c["name"] == "share_active_at" for c in db.get_columns("programs")) and any(
                         c["name"] == "athlete_name" for c in db.get_columns("programs")) and any(
                         c["name"] == "wallet_used" for c in db.get_columns("invoices")) and any(
                         c["name"] == "referral_code" for c in db.get_columns("coaches")) and any(

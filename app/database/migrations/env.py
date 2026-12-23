@@ -3,7 +3,7 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -16,10 +16,13 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
+# Session-level PostgreSQL advisory lock key shared by all app hosts.
+ADVISORY_LOCK_KEY = int.from_bytes(b"fitcoach", "big")
 
 
 def _url() -> str:
-    return Settings().database_url
+    # main.py passes the validated DATABASE_URL through config.attributes.
+    return config.attributes.get("database_url") or Settings().database_url
 
 
 def run_migrations_offline() -> None:
@@ -43,9 +46,25 @@ def _do_run(connection: Connection) -> None:
 
 async def run_migrations_online() -> None:
     engine = create_async_engine(_url(), poolclass=pool.NullPool)
-    async with engine.connect() as connection:
-        await connection.run_sync(_do_run)
-    await engine.dispose()
+    try:
+        async with engine.connect() as connection:
+            is_postgres = connection.dialect.name == "postgresql"
+            if is_postgres:
+                # Several hosts can start at the same time; only one may migrate.
+                await connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": ADVISORY_LOCK_KEY})
+                await connection.commit()
+            try:
+                await connection.run_sync(_do_run)
+            finally:
+                if is_postgres:
+                    try:
+                        await connection.rollback()
+                        await connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": ADVISORY_LOCK_KEY})
+                        await connection.commit()
+                    except Exception:  # noqa: BLE001 (closing the connection also releases the lock)
+                        pass
+    finally:
+        await engine.dispose()
 
 
 if context.is_offline_mode():

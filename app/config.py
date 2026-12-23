@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     storage_root: Path = Field(default=Path("storage"), alias="STORAGE_ROOT")
     auto_migrate: bool = Field(default=False, alias="AUTO_MIGRATE")
+    # Destructive migrations (drop table/column or delete user data) run
+    # automatically only when this is true. Keep false in production.
+    allow_destructive_migrations: bool = Field(
+        default=False, alias="ALLOW_DESTRUCTIVE_MIGRATIONS"
+    )
 
     # Development-only payment simulation flag. Business payment settings live in DB.
     payment_simulation: bool = Field(default=False, alias="PAYMENT_SIMULATION")

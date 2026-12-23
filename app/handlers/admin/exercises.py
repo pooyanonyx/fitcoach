@@ -79,6 +79,7 @@ async def _home(target, session: AsyncSession, toast: str | None = None, auth: A
     bank = (await es.list_bank(session, auth, limit=1))[1] if auth else 0
     if bank:
         rows.append([btn(f"📦 بانک کامل حرکات ({bank})", "ax:bk:0")])
+    rows.append([btn(M.BACK, "nav:home")])
     text = (f"<b>مدیریت کتابخانه‌ی حرکات</b>\nکل حرکات: <b>{st['total']}</b>\n"
             f"🎞 بدون GIF: {st['no_gif']}  |  🎬 بدون MP4: {st['no_mp4']}\n"
             f"👁 بدون لینک: {st['no_url']}  |  🖼 بدون عکس: {st['no_image']}\n\n"
@@ -389,10 +390,18 @@ async def url_save(message: Message, session: AsyncSession, auth: AuthContext, s
     try:
         await es.set_url(session, auth, ex, message.text)
     except es.ExerciseError as exc:
-        await message.answer(f"❌ {exc}\nدوباره بفرستید.")
+        await message.answer(f"❌ {exc}\nدوباره بفرستید.", reply_markup=_media_nav(data, ex.id, "url"))
         return
     await message.answer(f"✅ لینک «{esc(ex.name)}» ذخیره شد.")
     await _after_save(message, session, auth, state, ex, "url", data)
+
+
+def _media_nav(data: dict, ex_id: int, kind: str):
+    """دکمه‌های ناوبری جریان افزودن رسانه (صف یا افزودن تک)."""
+    if data.get("ax_queue"):
+        return kb([[btn("⏭ رد شدن", "ax:skip"), btn("⏹ پایان", "ax:home")]])
+    g, page = data.get("ax_g", ALL), data.get("ax_page", 0)
+    return kb([[btn("⬅️ انصراف", f"ax:x:{ex_id}:{g}:{page}")]])
 
 
 def _pick_upload(message: Message, kind: str):
@@ -431,32 +440,37 @@ async def media_save(message: Message, session: AsyncSession, auth: AuthContext,
     obj, file_id = _pick_upload(message, kind)
     if obj is None:
         hint = {"gif": "GIF (یا MP4 کوتاه)", "mp4": "MP4", "image": "تصویر JPG یا PNG"}[kind]
-        await message.answer(f"❌ فرمت پذیرفته نمی‌شود؛ {hint} بفرستید.")
+        await message.answer(f"❌ فرمت پذیرفته نمی‌شود؛ {hint} بفرستید.",
+                             reply_markup=_media_nav(data, ex.id, kind))
         return
     limit = min(await cfg.get_value(session, "max_upload_mb") * 1048576, TG_DOWNLOAD_LIMIT)
     if kind == "image":
         limit = min(limit, es.MAX_IMAGE_BYTES)
     if (obj.file_size or 0) > limit:
-        await message.answer(f"❌ حجم فایل بیشتر از {limit // 1048576}MB است؛ فایل کوچک‌تری بفرستید.")
+        await message.answer(f"❌ حجم فایل بیشتر از {limit // 1048576}MB است؛ فایل کوچک‌تری بفرستید.",
+                             reply_markup=_media_nav(data, ex.id, kind))
         return
     try:
         buf = io.BytesIO()
         await bot.download(obj.file_id, destination=buf)
     except TelegramAPIError as exc:
         log.warning("دانلود رسانه ناموفق: %s", exc)
-        await message.answer("❌ دریافت فایل از تلگرام ناموفق بود؛ دوباره بفرستید.")
+        await message.answer("❌ دریافت فایل از تلگرام ناموفق بود؛ دوباره بفرستید.",
+                             reply_markup=_media_nav(data, ex.id, kind))
         return
     raw = buf.getvalue()
     ftype = es.detect_file_type(raw)  # نوع واقعی از محتوا؛ نه پسوند یا MIME ادعایی
     if ftype not in es.ACCEPTS[kind]:
         await message.answer(f"❌ محتوای فایل برای «{NAME[kind]}» معتبر نیست"
-                             f"{' (فایل خراب یا نوع دیگر)' if ftype is None else f' (نوع تشخیص‌داده‌شده: {ftype})'}.")
+                             f"{' (فایل خراب یا نوع دیگر)' if ftype is None else f' (نوع تشخیص‌داده‌شده: {ftype})'}.",
+                             reply_markup=_media_nav(data, ex.id, kind))
         return
     note = ""
     if ftype == "gif":
         info = gif.inspect(raw)
         if info is None:
-            await message.answer("❌ فایل GIF ناقص یا خراب است؛ نسخه‌ی سالم را به‌صورت File بفرستید.")
+            await message.answer("❌ فایل GIF ناقص یا خراب است؛ نسخه‌ی سالم را به‌صورت File بفرستید.",
+                                 reply_markup=_media_nav(data, ex.id, kind))
             return
         if info.frames == 1:
             note = "\n⚠️ این GIF فقط یک فریم دارد و مثل عکس ثابت دیده می‌شود."
@@ -531,7 +545,9 @@ async def rename_save(message: Message, session: AsyncSession, auth: AuthContext
     try:
         await es.rename(session, auth, ex, message.text)
     except es.ExerciseError as exc:
-        await message.answer(f"❌ {exc}\nدوباره بفرستید.")
+        g, page = data.get("ax_g", ALL), data.get("ax_page", 0)
+        await message.answer(f"❌ {exc}\nدوباره بفرستید.",
+                             reply_markup=kb([[btn("⬅️ انصراف", f"ax:x:{ex.id}:{g}:{page}")]]))
         return
     await state.clear()
     await _detail(message, session, auth, ex.id, data.get("ax_g", ALL), data.get("ax_page", 0))

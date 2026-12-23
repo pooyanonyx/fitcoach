@@ -4,7 +4,7 @@ from __future__ import annotations
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.filters.role import RoleFilter
@@ -58,15 +58,14 @@ async def finance_home(cb: CallbackQuery, session: AsyncSession):
 
 
 async def _wallets(target, session, page: int):
-    rows = (await session.execute(
-        select(Coach).join(User, User.id == Coach.user_id).where(User.role == Role.COACH)
-        .order_by(Coach.id.desc())
-    )).scalars().all()
-    total = len(rows)
-    chunk = rows[page * PER_PAGE:(page + 1) * PER_PAGE]
+    base = select(Coach).join(User, User.id == Coach.user_id).where(User.role == Role.COACH)
+    total = int((await session.execute(select(func.count()).select_from(base.subquery()))).scalar_one())
+    chunk = (await session.execute(base.order_by(Coach.id.desc())
+                                   .offset(page * PER_PAGE).limit(PER_PAGE))).scalars().all()
+    balances = await wallet.balances(session, [c.id for c in chunk])
     buttons = []
     for c in chunk:
-        bal = await wallet.balance(session, c.id)
+        bal = balances.get(c.id, 0)
         buttons.append([btn(f"👤 {c.user.full_name or c.user.telegram_id} — {money(bal)}", f"af:c:{c.id}:{page}")])
     buttons.append(pager("af:w", page, total))
     buttons.append(_back_home())
@@ -114,7 +113,8 @@ async def wallet_adjust_ask(cb: CallbackQuery, state: FSMContext):
 async def wallet_adjust_amount(message: Message, state: FSMContext):
     amount = parse_int(message.text, 1, 10**11)
     if amount is None:
-        await message.answer("یک عدد مثبت بفرستید.")
+        await message.answer("یک عدد مثبت بفرستید.",
+                             reply_markup=kb([[btn("⬅️ انصراف", "af:h")]]))
         return
     data = await state.get_data()
     await state.set_state(AdminStates.wallet_reason)
@@ -240,7 +240,8 @@ async def product_credits_ask(cb: CallbackQuery, state: FSMContext):
 async def product_credits_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
     credits = parse_int(message.text, 1, 1000)
     if credits is None:
-        await message.answer("عدد ۱ تا ۱۰۰۰ بفرستید.")
+        await message.answer("عدد ۱ تا ۱۰۰۰ بفرستید.",
+                             reply_markup=kb([[btn("❌ انصراف", "af:p")]]))
         return
     pid = (await state.get_data()).get("product_id")
     await state.clear()
@@ -268,7 +269,8 @@ async def product_price_ask(cb: CallbackQuery, state: FSMContext):
 async def product_price_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
     price = parse_int(message.text, 1, 10**11)
     if price is None:
-        await message.answer("یک عدد مثبت بفرستید.")
+        await message.answer("یک عدد مثبت بفرستید.",
+                             reply_markup=kb([[btn("⬅️ انصراف", "af:p")]]))
         return
     pid = (await state.get_data()).get("product_id")
     await state.clear()
@@ -309,7 +311,8 @@ async def product_new_kind(cb: CallbackQuery, state: FSMContext):
 async def product_new_title(message: Message, state: FSMContext):
     title = " ".join((message.text or "").split())[:120]
     if len(title) < 2:
-        await message.answer("نام کوتاه است؛ دوباره بفرستید.")
+        await message.answer("نام کوتاه است؛ دوباره بفرستید.",
+                             reply_markup=kb([[btn("❌ انصراف", "af:p")]]))
         return
     await state.update_data(title=title)
     if (await state.get_data()).get("kind") == "subscription":
@@ -324,7 +327,7 @@ async def product_new_title(message: Message, state: FSMContext):
 async def product_new_credits(message: Message, state: FSMContext):
     credits = parse_int(message.text, 1, 1000)
     if credits is None:
-        await message.answer("عدد ۱ تا ۱۰۰۰ بفرستید.")
+        await message.answer("عدد ۱ تا ۱۰۰۰ بفرستید.", reply_markup=M.back_keyboard())
         return
     await state.set_state(AdminStates.product_price)
     await state.update_data(credits=credits)
@@ -335,7 +338,7 @@ async def product_new_credits(message: Message, state: FSMContext):
 async def product_new_price(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext, settings: Settings):
     price = parse_int(message.text, 1, 10**11)
     if price is None:
-        await message.answer("یک عدد مثبت بفرستید.")
+        await message.answer("یک عدد مثبت بفرستید.", reply_markup=M.back_keyboard())
         return
     data = await state.get_data()
     await state.clear()
@@ -358,14 +361,20 @@ async def product_new_price(message: Message, session: AsyncSession, auth: AuthC
 
 
 async def _refs_screen(target, session, page: int = 0):
-    all_rows = (await session.execute(select(Referral).order_by(Referral.id.desc()))).scalars().all()
-    total = len(all_rows)
-    rows = all_rows[page * PER_PAGE:(page + 1) * PER_PAGE]
+    total = int((await session.execute(select(func.count()).select_from(Referral))).scalar_one())
+    rows = (await session.execute(select(Referral).order_by(Referral.id.desc())
+                                  .offset(page * PER_PAGE).limit(PER_PAGE))).scalars().all()
+    coach_ids = {r.referrer_coach_id for r in rows}
+    user_ids = {r.referred_user_id for r in rows}
+    coaches = ({c.id: c for c in (await session.execute(
+        select(Coach).where(Coach.id.in_(coach_ids)))).scalars()} if coach_ids else {})
+    users = ({u.id: u for u in (await session.execute(
+        select(User).where(User.id.in_(user_ids)))).scalars()} if user_ids else {})
     lines = ["<b>🎁 معرفی‌ها</b>"]
     buttons = []
     for r in rows:
-        ref_coach = await session.get(Coach, r.referrer_coach_id)
-        user = await session.get(User, r.referred_user_id)
+        ref_coach = coaches.get(r.referrer_coach_id)
+        user = users.get(r.referred_user_id)
         status = {"PENDING": "⏳ در انتظار", "REWARDED": "✅ پاداش داده شد", "REVERSED": "↩️ برگشت"}.get(r.status, r.status)
         lines.append(f"#{r.id} | {esc(ref_coach.user.full_name if ref_coach else '-')} ← "
                      f"{esc(user.full_name if user else '-')} | {status} | {money(r.reward_amount)}")
@@ -385,7 +394,7 @@ async def refs_list(cb: CallbackQuery, session: AsyncSession):
 async def refs_reverse_ask(cb: CallbackQuery):
     ref_id, inv_id, page = arg(cb, 2), arg(cb, 3), arg(cb, 4)
     await show(cb, "پاداش این معرفی برگشت داده شود؟ پاداش هر دو طرف تا سقف موجودی کیف پولشان کسر می‌شود.",
-               kb([[btn("✅ بله، برگشت", f"af:ry:{ref_id}:{inv_id}:{page}"), btn("انصراف", "af:r:0")]]))
+               kb([[btn("✅ بله، برگشت", f"af:ry:{ref_id}:{inv_id}:{page}"), btn("انصراف", f"af:r:{page}")]]))
 
 
 @router.callback_query(F.data.startswith("af:ry:"))

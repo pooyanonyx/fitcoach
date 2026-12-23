@@ -81,8 +81,9 @@ async def _subscription_reminders(bot, session, settings, storage, now) -> None:
         if end <= now:
             if not s.expired_notified:
                 s.expired_notified = True
-                await safe_send(bot, tg, "⛔ اشتراک شما تمام شد.\nبرنامه‌های قبلی همچنان قابل مشاهده و خروجی‌گرفتن هستند؛ "
-                                         "برای ساخت برنامه‌ی جدید از «اشتراک من» تمدید کنید.")
+                await safe_send(bot, tg, "⛔ اشتراک شما تمام شد.\nلینک‌های عمومی برنامه‌ها غیرفعال شدند. "
+                                         "تا ۷ روز برای تمدید فرصت دارید؛ با تمدید، برنامه‌ها و لینک‌ها دوباره فعال می‌شوند. "
+                                         "در غیر این صورت پس از این مهلت برنامه‌ها برای همیشه حذف می‌شوند.")
         elif left <= timedelta(days=1):
             if not s.reminded_1d:
                 s.reminded_1d = s.reminded_3d = True

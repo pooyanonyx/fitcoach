@@ -33,7 +33,7 @@ async def create_draft(session: AsyncSession, coach_id: int, athlete_id: int | N
     """athlete_id=None → برنامه‌ی مستقل. اگر ورزشکار داده شود باید متعلق به همین مربی باشد (بررسی در سرویس)."""
     if athlete_id is not None and await athlete_of_coach(session, coach_id, athlete_id) is None:
         raise ProgramError("این ورزشکار متعلق به شما نیست.")
-    p = Program(coach_id=coach_id, athlete_id=athlete_id, title=title, temp=True)
+    p = Program(coach_id=coach_id, athlete_id=athlete_id, title=title)
     session.add(p)
     await session.flush()
     await session.refresh(p, ["items", "days"])

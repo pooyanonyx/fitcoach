@@ -111,7 +111,7 @@ async def validate_for_purchase(session: AsyncSession, user: User, raw: str | No
     if referrer.user_id == user.id:
         raise ReferralError("نمی‌توانید کد معرف خودتان را استفاده کنید.")
     existing = await get_for_user(session, user.id)
-    if existing is not None and existing.status == "REWARDED":
+    if existing is not None and existing.status in ("REWARDED", "REVERSED"):
         raise ReferralError("کد معرف قبلاً برای حساب شما استفاده شده است.")
     return referrer, code
 

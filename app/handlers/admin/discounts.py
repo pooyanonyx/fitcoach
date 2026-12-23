@@ -79,7 +79,8 @@ async def discount_new_code(message: Message, state: FSMContext):
     try:
         code = disc.clean_code(message.text)
     except disc.DiscountError as exc:
-        await message.answer(f"⚠️ {exc}")
+        await message.answer(f"⚠️ {exc}",
+                             reply_markup=kb([[btn("⬅️ انصراف", "af:dc:list:0")]]))
         return
     data = await state.get_data()
     dco = data.get("dco") or {}
@@ -114,32 +115,37 @@ async def discount_new_value(message: Message, state: FSMContext):
     hi = 100 if kind == "percent" else 10**11
     value = parse_int(message.text, 1, hi)
     if value is None:
-        await message.answer("عدد معتبر بفرستید.")
+        await message.answer("عدد معتبر بفرستید.",
+                             reply_markup=kb([[btn("⬅️ انصراف", "af:dc:list:0")]]))
         return
     dco["value"] = value
     await state.update_data(dco=dco)
     await state.set_state(AdminStates.discount_max_uses)
-    await message.answer("سقف تعداد استفاده‌ی موفق را بفرستید (۰ = نامحدود):")
+    await message.answer("سقف تعداد استفاده‌ی موفق را بفرستید (۰ = نامحدود):",
+                         reply_markup=kb([[btn("⬅️ انصراف", "af:dc:list:0")]]))
 
 
 @router.message(AdminStates.discount_max_uses, F.text)
 async def discount_new_max_uses(message: Message, state: FSMContext):
     uses = parse_int(message.text, 0, 10**7)
     if uses is None:
-        await message.answer("عدد ۰ یا بیشتر بفرستید.")
+        await message.answer("عدد ۰ یا بیشتر بفرستید.",
+                             reply_markup=kb([[btn("⬅️ انصراف", "af:dc:list:0")]]))
         return
     dco = (await state.get_data()).get("dco") or {}
     dco["max_uses"] = uses
     await state.update_data(dco=dco)
     await state.set_state(AdminStates.discount_days)
-    await message.answer("چند روز اعتبار دارد؟ (۰ = بدون تاریخ انقضا):")
+    await message.answer("چند روز اعتبار دارد؟ (۰ = بدون تاریخ انقضا):",
+                         reply_markup=kb([[btn("⬅️ انصراف", "af:dc:list:0")]]))
 
 
 @router.message(AdminStates.discount_days, F.text)
 async def discount_new_days(message: Message, state: FSMContext):
     days = parse_int(message.text, 0, 3650)
     if days is None:
-        await message.answer("عدد ۰ تا ۳۶۵۰ بفرستید.")
+        await message.answer("عدد ۰ تا ۳۶۵۰ بفرستید.",
+                             reply_markup=kb([[btn("⬅️ انصراف", "af:dc:list:0")]]))
         return
     dco = (await state.get_data()).get("dco") or {}
     dco["days"] = days

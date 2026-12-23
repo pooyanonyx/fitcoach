@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import ExportQuota
-from app.utils.dates import utcnow
+from app.utils.dates import TEHRAN, utcnow
 
 
 class ExportQuotaError(Exception):
@@ -19,7 +19,8 @@ class ExportQuotaError(Exception):
 
 
 async def _today() -> date:
-    return utcnow().date()
+    """Daily quota resets at local (Tehran) midnight, like the admin dashboard."""
+    return utcnow().astimezone(TEHRAN).date()
 
 
 async def reserve(session: AsyncSession, coach_id: int, kind: str) -> ExportQuota:

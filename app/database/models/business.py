@@ -353,7 +353,7 @@ class Program(Base):
     )
     created_at: Mapped[datetime] = _ts()
     share_token: Mapped[str | None] = mapped_column(String(32), unique=True)
-    temp: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # موقت: ۳۰ روز / ۷ روز بی‌استفاده
+    # آخرین بازدید انسانی؛ ۱۰ روز بی‌بازدیدی برنامه را منقضی می‌کند. پایان اشتراک مربی + ۷ روز مهلت تمدید ملاک حذف است.
     share_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # زمان «تأیید و ذخیره»؛ خالی = هنوز در مرحله‌ی ساخت (پیش‌نویس تأییدنشده)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

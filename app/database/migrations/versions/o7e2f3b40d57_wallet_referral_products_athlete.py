@@ -1,7 +1,7 @@
 """wallet, referral, credit packages and athlete info on programs
 
 Revision ID: o7e2f3b40d57
-Revises: n6d1f2a39c46
+Revises: m5c0e1f28b35
 Create Date: 2026-12-22 16:00:00.000000
 
 Additive and safe for existing data: no existing row is deleted or rewritten.
@@ -10,7 +10,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "o7e2f3b40d57"
-down_revision = "n6d1f2a39c46"
+down_revision = "m5c0e1f28b35"
 branch_labels = None
 depends_on = None
 

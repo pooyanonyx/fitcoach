@@ -1,4 +1,9 @@
-"""لینک برنامه: همیشه نسخه‌ی فعلی را نشان می‌دهد. حداکثر ۳۰ روز از ساخت برنامه و تا ۷ روز بی‌استفاده."""
+"""لینک برنامه: همیشه نسخه‌ی فعلی را نشان می‌دهد.
+
+عمر برنامه به پایان اشتراک مربی گره خورده است: تا وقتی اشتراک فعال است لینک باز است،
+مگر این‌که ۱۰ روز هیچ بازدید انسانی نداشته باشد. با پایان اشتراک لینک فوراً غیرفعال
+می‌شود و مربی ۷ روز برای تمدید فرصت دارد؛ با تمدید همان لینک دوباره فعال می‌شود.
+"""
 from __future__ import annotations
 
 import secrets
@@ -10,51 +15,83 @@ from app.database.models import Program, WorkoutLog
 from app.services import program_service as ps
 from app.utils.dates import as_utc, utcnow
 
-MAX_AGE, IDLE = timedelta(days=30), timedelta(days=7)
+IDLE = timedelta(days=10)       # بی‌استفاده بودن مجاز در دوره‌ی اشتراک فعال
+GRACE = timedelta(days=7)       # مهلت تمدید پس از پایان اشتراک
 base_url = ""   # وقتی وب‌سرور روشن شد پر می‌شود
-RULES = "لینک همیشه آخرین نسخه‌ی برنامه را نشان می‌دهد. حداکثر ۳۰ روز پس از ساخت برنامه، یا ۷ روز بدون بازدیدِ مربی و ورزشکار، منقضی می‌شود."
+RULES = ("لینک همیشه آخرین نسخه‌ی برنامه را نشان می‌دهد. برنامه تا پایان اشتراک مربی فعال است "
+         "و در صورت ۱۰ روز بازدید نشدن منقضی می‌شود. با پایان اشتراک، لینک فوراً غیرفعال می‌شود و "
+         "مربی ۷ روز برای تمدید فرصت دارد؛ با تمدید، برنامه و همان لینک دوباره فعال می‌شوند.")
 
 
-def retention_until(p: Program) -> datetime:
-    """پایان عمر برنامه: حداکثر ۳۰ روز از ساخت، یا ۷ روز بی‌استفاده (هرکدام زودتر)."""
-    last = as_utc(p.share_active_at or p.created_at)
-    return min(as_utc(p.created_at) + MAX_AGE, last + IDLE)
+def last_activity(p: Program) -> datetime:
+    """آخرین بازدید انسانی ثبت‌شده (یا زمان ساخت اگر هنوز بازدیدی ثبت نشده)."""
+    return as_utc(p.share_active_at or p.created_at)
 
 
-def expires_at(p: Program) -> datetime | None:
+def idle_deadline(p: Program) -> datetime:
+    return last_activity(p) + IDLE
+
+
+def grace_end(sub_ends_at: datetime) -> datetime:
+    return as_utc(sub_ends_at) + GRACE
+
+
+def expires_at(p: Program, sub_ends_at: datetime | None) -> datetime | None:
+    """زمان از کار افتادن لینک عمومی: زودتر از پایان اشتراک یا مهلت بی‌استفاده‌گی."""
     if not p.share_token:
         return None
-    return min(as_utc(p.created_at) + MAX_AGE, as_utc(p.share_active_at) + IDLE)
+    if sub_ends_at is None:
+        return None
+    return min(as_utc(sub_ends_at), idle_deadline(p))
 
 
-def alive(p: Program) -> bool:
-    end = expires_at(p)
-    return end is not None and utcnow() < end
+def alive(p: Program, sub_ends_at: datetime | None, now: datetime | None = None) -> bool:
+    """لینک عمومی همین حالا در دسترس است؟ فقط اشتراک فعال و بی‌استفاده‌گی کمتر از ۱۰ روز."""
+    if not p.share_token or sub_ends_at is None:
+        return False
+    now = now or utcnow()
+    return as_utc(sub_ends_at) > now and now < idle_deadline(p)
 
 
-def touch(p: Program) -> None:
-    """فعالیت واقعی مربی یا ورزشکار (ربات‌ها شمرده نمی‌شوند). لینکِ منقضی‌شده را زنده نمی‌کند.
+def retention_until(p: Program, sub_ends_at: datetime | None,
+                    now: datetime | None = None) -> datetime:
+    """زمان حذف برنامه: یا ۱۰ روز بی‌استفاده‌گی، یا پایان مهلت ۷ روزه‌ی پس از اشتراک."""
+    now = now or utcnow()
+    if sub_ends_at is None:
+        return idle_deadline(p)
+    end = as_utc(sub_ends_at)
+    if now < end:
+        idle = idle_deadline(p)
+        return idle if idle < end else end + GRACE
+    return end + GRACE
 
-    فعالیت مربی روی برنامه‌ی بدون لینک هم ثبت می‌شود تا پاک‌سازیِ بی‌استفادگی آن را حذف نکند.
+
+def touch(p: Program, now: datetime | None = None) -> None:
+    """فعالیت واقعی مربی یا ورزشکار (ربات‌ها شمرده نمی‌شوند). برنامه‌ی منقضی را زنده نمی‌کند.
+
+    فعالیت مربی روی برنامه‌ی بدون لینک هم ثبت می‌شود تا پاک‌سازیِ بی‌استفاده‌گی آن را حذف نکند.
     """
     if p.confirmed_at is None:
         return
-    if utcnow() >= as_utc(p.created_at) + MAX_AGE:
-        return   # سقف مطلق ۳۰ روزه با هیچ فعالیتی تمدید نمی‌شود
-    if not p.share_token or alive(p):
-        p.share_active_at = utcnow()
+    now = now or utcnow()
+    if now >= idle_deadline(p):
+        return   # بی‌استفاده‌گی ۱۰ روزه با هیچ فعالیتی جبران نمی‌شود
+    p.share_active_at = now
 
 
-def create(p: Program) -> str:
+def create(p: Program, sub_ends_at: datetime | None) -> str:
     if ps.is_building(p):
         raise ps.ProgramError("ابتدا برنامه را تأیید و ذخیره کنید.")
-    if utcnow() >= as_utc(p.created_at) + MAX_AGE:
-        raise ps.ProgramError("بیش از ۳۰ روز از ساخت این برنامه گذشته است.")
+    now = utcnow()
+    if sub_ends_at is None or as_utc(sub_ends_at) <= now:
+        raise ps.ProgramError("برای اشتراک‌گذاری، اشتراک را تمدید کنید.")
+    if now >= idle_deadline(p):
+        raise ps.ProgramError("بیش از ۱۰ روز از آخرین بازدید این برنامه گذشته است.")
     if not base_url:
         raise ps.ProgramError("وب‌سرور روشن نیست (PUBLIC_BASE_URL).")
-    if not alive(p):   # لینک منقضی دوباره زنده نمی‌شود؛ توکن تازه
+    if not p.share_token:   # لینک قبلی حفظ و در صورت تمدید دوباره فعال می‌شود
         p.share_token = secrets.token_urlsafe(24)
-    p.share_active_at = utcnow()
+    p.share_active_at = now
     return f"{base_url}/p/{p.share_token}"
 
 

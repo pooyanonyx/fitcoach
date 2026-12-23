@@ -133,12 +133,19 @@ async def test_reusing_edit_id_with_new_content_is_charged(client, session_facto
     assert r.status == 400
 
 
-async def test_same_title_different_content_creates_a_second_plan(client, session_factory):
+async def test_same_content_dedupes_only_with_same_request_id(client, session_factory):
     _, ex = await seed_coach(session_factory)
-    a = await (await client.post("/api/plans", headers=auth(COACH_TG_ID), json=_plan("Same", ex, "10"))).json()
-    again = await (await client.post("/api/plans", headers=auth(COACH_TG_ID), json=_plan("Same", ex, "10"))).json()
-    other = await (await client.post("/api/plans", headers=auth(COACH_TG_ID), json=_plan("Same", ex, "5"))).json()
-    assert again["id"] == a["id"] != other["id"]
+    body = _plan("Same", ex, "10")
+    a = await (await client.post("/api/plans", headers=auth(COACH_TG_ID),
+                                 json=body | {"request_id": "r1"})).json()
+    retry = await (await client.post("/api/plans", headers=auth(COACH_TG_ID),
+                                     json=body | {"request_id": "r1"})).json()
+    identical = await (await client.post("/api/plans", headers=auth(COACH_TG_ID),
+                                         json=body | {"request_id": "r2"})).json()
+    other = await (await client.post("/api/plans", headers=auth(COACH_TG_ID),
+                                     json=_plan("Same", ex, "5"))).json()
+    assert retry["id"] == a["id"]
+    assert len({a["id"], identical["id"], other["id"]}) == 3
 
 
 async def test_plan_containing_an_archived_exercise_stays_editable(client, session_factory):

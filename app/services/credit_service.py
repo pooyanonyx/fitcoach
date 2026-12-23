@@ -41,6 +41,40 @@ async def balance(session: AsyncSession, coach_id: int) -> int:
     return int((await session.execute(q)).scalar_one()) - await _forfeited(session, coach_id)
 
 
+async def balances(session: AsyncSession, coach_ids: list[int]) -> dict[int, int]:
+    """Bulk balance for a list of coaches (same rule as balance, few queries)."""
+    if not coach_ids:
+        return {}
+    totals = dict((await session.execute(
+        select(CreditEntry.coach_id, func.coalesce(func.sum(CreditEntry.amount), 0))
+        .where(CreditEntry.coach_id.in_(coach_ids)).group_by(CreditEntry.coach_id)
+    )).all())
+    result = {cid: int(totals.get(cid, 0)) for cid in coach_ids}
+    converted = dict((await session.execute(
+        select(Coach.id, Coach.demo_converted_at)
+        .where(Coach.id.in_(coach_ids), Coach.demo_converted_at.is_not(None))
+    )).all())
+    if not converted:
+        return result
+    cids = list(converted)
+    granted = dict((await session.execute(
+        select(CreditEntry.coach_id, func.coalesce(func.sum(CreditEntry.amount), 0))
+        .where(CreditEntry.coach_id.in_(cids), CreditEntry.source == "demo")
+        .group_by(CreditEntry.coach_id)
+    )).all())
+    used = dict((await session.execute(
+        select(CreditEntry.coach_id, func.coalesce(func.sum(CreditEntry.amount), 0))
+        .join(Coach, Coach.id == CreditEntry.coach_id)
+        .where(CreditEntry.coach_id.in_(cids), CreditEntry.source == "plan",
+               CreditEntry.created_at <= Coach.demo_converted_at)
+        .group_by(CreditEntry.coach_id)
+    )).all())
+    for cid in cids:
+        forfeited = max(0, int(granted.get(cid, 0)) - (-int(used.get(cid, 0))))
+        result[cid] -= forfeited
+    return result
+
+
 async def breakdown(session: AsyncSession, coach_id: int) -> dict[str, int]:
     q = (select(CreditEntry.source, func.sum(CreditEntry.amount))
          .where(CreditEntry.coach_id == coach_id).group_by(CreditEntry.source))

@@ -8,12 +8,23 @@ from aiohttp import web
 from sqlalchemy import select
 
 from app.database.models import Program
-from app.services import html_export, plan_links
+from app.services import html_export, plan_links, subscription_service as subs
 from app.webapp.api import add_routes
 
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex",
            "X-Content-Type-Options": "nosniff", "Server": "web"}
 ROBOT = re.compile(r"bot|crawl|spider|preview|facebookexternalhit|whatsapp", re.I)
+PREFETCH_HEADERS = ("Purpose", "Sec-Purpose", "X-Purpose", "X-Moz")
+PREFETCH_WORDS = ("prefetch", "preview", "prerender")
+
+
+def is_human_visit(request: web.Request) -> bool:
+    """فقط بازدید واقعی انسان شمرده می‌شود؛ ربات‌ها، پیش‌نمایش‌ها و درخواست‌های خودکار نه."""
+    ua = request.headers.get("User-Agent", "")
+    if not ua or ROBOT.search(ua):
+        return False
+    purpose = " ".join(request.headers.get(h, "") for h in PREFETCH_HEADERS).lower()
+    return not any(word in purpose for word in PREFETCH_WORDS)
 
 
 def create_app(session_factory, storage, bot=None, settings=None) -> web.Application:
@@ -23,10 +34,13 @@ def create_app(session_factory, storage, bot=None, settings=None) -> web.Applica
         async with limit, session_factory() as session:
             p = (await session.execute(select(Program).where(
                 Program.share_token == request.match_info["token"]))).scalar_one_or_none()
-            if p is None or not plan_links.alive(p):
+            if p is None:
+                raise web.HTTPNotFound(text="این لینک در دسترس نیست.", headers=HEADERS)
+            sub_ends_at = await subs.active_until(session, p.coach_id)
+            if not plan_links.alive(p, sub_ends_at):
                 raise web.HTTPNotFound(text="این لینک در دسترس نیست.", headers=HEADERS)
             body = (await html_export.build_html(session, storage, p, bot)).content
-            if request.method == "GET" and not ROBOT.search(request.headers.get("User-Agent", "")):
+            if request.method == "GET" and is_human_visit(request):
                 plan_links.touch(p)
                 await session.commit()
         return web.Response(body=body, content_type="text/html", charset="utf-8", headers=HEADERS)

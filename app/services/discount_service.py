@@ -165,11 +165,11 @@ async def redeem_for_invoice(session: AsyncSession, inv: Invoice) -> DiscountRed
     stmt = stmt.where((DiscountCode.max_uses == 0) |
                       (DiscountCode.used_count < DiscountCode.max_uses))
     stmt = stmt.values(used_count=DiscountCode.used_count + 1)
-    res = await session.execute(stmt.execution_options(synchronize_session=False))
-    if res.rowcount != 1:
-        raise DiscountError("ظرفیت استفاده‌ی این کد تخفیف تمام شده است؛ فاکتور را رد کنید.")
     try:
         async with session.begin_nested():
+            res = await session.execute(stmt.execution_options(synchronize_session=False))
+            if res.rowcount != 1:
+                raise DiscountError("ظرفیت استفاده‌ی این کد تخفیف تمام شده است؛ فاکتور را رد کنید.")
             red = DiscountRedemption(discount_id=inv.discount_code_id, invoice_id=inv.id,
                                      coach_id=inv.coach_id, amount=int(inv.discount_amount))
             session.add(red)

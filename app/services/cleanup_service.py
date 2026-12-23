@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
@@ -18,21 +18,42 @@ from app.utils.dates import as_utc, utcnow
 
 log = logging.getLogger(__name__)
 ORPHAN_AGE = timedelta(hours=24)   # فایل تازه ممکن است هنوز در حال آپلود/ثبت باشد
-NOTICE = "برنامه‌ها موقتی‌اند: حداکثر ۳۰ روز پس از ساخت، یا ۷ روز بدون بازدید مربی یا ورزشکار؛ سپس برای همیشه حذف می‌شوند و اعتبار برنمی‌گردد."
+NOTICE = ("برنامه‌ها تا پایان اشتراک مربی فعال می‌مانند؛ اگر ۱۰ روز بازدید انسانی نداشته باشند منقضی و حذف می‌شوند. "
+          "با پایان اشتراک، لینک‌های عمومی فوراً غیرفعال می‌شوند و مربی ۷ روز برای تمدید فرصت دارد؛ "
+          "با تمدید، برنامه‌ها و لینک‌ها دوباره فعال می‌شوند و در غیر این صورت پس از این مهلت برای همیشه حذف می‌شوند و اعتبار برنمی‌گردد.")
 FOLDERS = ("receipts", "exports", "exercises/gifs", "exercises/videos", "exercises/images")
 
 
-def expired(p: Program, now=None) -> bool:
-    """فقط برنامه‌های «موقت» (ساخته‌شده پس از مهاجرت): ۳۰ روز از ساخت، یا ۷ روز بدون فعالیت."""
+def expired(p: Program, sub_ends_at, now=None) -> bool:
+    """برنامه‌ی منقضی: در اشتراک فعال بعد از ۱۰ روز بی‌بازدیدی؛ پس از پایان اشتراک فقط بعد از مهلت ۷ روزه."""
     now = now or utcnow()
-    last = as_utc(p.share_active_at or p.created_at)
-    return p.temp and (now >= as_utc(p.created_at) + plan_links.MAX_AGE or now >= last + plan_links.IDLE)
+    if sub_ends_at is None:
+        return now >= plan_links.idle_deadline(p)
+    end = as_utc(sub_ends_at)
+    if end <= now:
+        return now >= end + plan_links.GRACE
+    return now >= plan_links.idle_deadline(p)
 
 
 async def purge_plans(session: AsyncSession, now=None) -> int:
+    """Only candidates are queried, so each run stays small as the plan table grows."""
+    now = now or utcnow()
+    ends = (select(Subscription.coach_id.label("coach_id"), func.max(Subscription.ends_at).label("ends_at"))
+            .group_by(Subscription.coach_id).subquery())
+    last_activity = func.coalesce(Program.share_active_at, Program.created_at)
+    idle_cutoff = now - plan_links.IDLE
+    grace_cutoff = now - plan_links.GRACE
+    rows = (await session.execute(
+        select(Program, ends.c.ends_at)
+        .outerjoin(ends, ends.c.coach_id == Program.coach_id)
+        .where(or_(
+            and_(or_(ends.c.ends_at.is_(None), ends.c.ends_at > now), last_activity <= idle_cutoff),
+            and_(ends.c.ends_at.is_not(None), ends.c.ends_at <= grace_cutoff),
+        ))
+    )).all()
     n = 0
-    for p in (await session.execute(select(Program).where(Program.temp.is_(True)))).scalars().all():
-        if expired(p, now):
+    for p, sub_ends_at in rows:
+        if expired(p, sub_ends_at, now):
             await plan_links.delete_plan(session, p)   # لینک و برنامه با هم؛ اعتبار برنمی‌گردد
             n += 1
     return n

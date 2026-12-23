@@ -49,7 +49,7 @@ async def _list(cb: CallbackQuery, session: AsyncSession, settings: Settings, ki
                                   .offset(page * PER_PAGE).limit(PER_PAGE))).scalars().all()
     buttons = [[btn(f"{'🟢' if u.is_active else '⛔'} {u.full_name or u.telegram_id}", f"adm:ud:{u.id}:{kind}:{page}")]
                for u in rows]
-    buttons += [pager(f"adm:ul:{kind}", page, total), _tabs()]
+    buttons += [pager(f"adm:ul:{kind}", page, total), _tabs(), [btn(M.BACK, "nv:home")]]
     await show(cb, f"<b>{title}</b> ({total})\n🟢 فعال  ⛔ غیرفعال", kb([b for b in buttons if b]))
 
 
@@ -117,11 +117,13 @@ async def user_search_ask(cb: CallbackQuery, state: FSMContext):
 async def user_search_do(message: Message, session: AsyncSession, state: FSMContext, settings: Settings):
     u = await user_service.find_user_by_code(session, message.text)
     if u is None:
-        await message.answer("⚠️ کاربری با این کد پیدا نشد. دوباره بفرستید یا «🏠 منوی اصلی» را بزنید.")
+        await message.answer("⚠️ کاربری با این کد پیدا نشد. دوباره بفرستید یا «🏠 منوی اصلی» را بزنید.",
+                             reply_markup=kb([[btn("❌ انصراف", "nv:c:users"), btn("🏠 منوی اصلی", "nv:home")]]))
         return
     await state.clear()
     if u.telegram_id in settings.admin_ids:
-        await message.answer("این حساب متعلق به مدیر است.")
+        await message.answer("این حساب متعلق به مدیر است.",
+                             reply_markup=kb([[btn("🔍 جستجوی کاربر دیگر", "adm:us"), btn("🏠 منوی اصلی", "nv:home")]]))
         return
     await _user_card(message, session, u)
 
@@ -237,7 +239,9 @@ async def user_input_ask(cb: CallbackQuery, state: FSMContext):
 async def user_days_input(message: Message, session: AsyncSession, state: FSMContext):
     days = parse_int(message.text, 1, 3650)
     if days is None:
-        await message.answer("یک عدد بین ۱ تا ۳۶۵۰ بفرستید.")
+        uid = int((await state.get_data()).get("uid", 0))
+        await message.answer("یک عدد بین ۱ تا ۳۶۵۰ بفرستید.",
+                             reply_markup=kb([[btn("❌ انصراف", f"au:u:{uid}")]]))
         return
     data = await state.get_data()
     await state.clear()
@@ -260,7 +264,9 @@ async def user_days_input(message: Message, session: AsyncSession, state: FSMCon
 async def user_credits_input(message: Message, session: AsyncSession, state: FSMContext):
     amount = parse_int(message.text.replace("+", ""), -1000, 1000)
     if amount is None or amount == 0:
-        await message.answer("یک عدد غیرصفر بین ۱۰۰۰- و ۱۰۰۰ بفرستید.")
+        uid = int((await state.get_data()).get("uid", 0))
+        await message.answer("یک عدد غیرصفر بین ۱۰۰۰- و ۱۰۰۰ بفرستید.",
+                             reply_markup=kb([[btn("❌ انصراف", f"au:u:{uid}")]]))
         return
     data = await state.get_data()
     await state.clear()
@@ -277,7 +283,9 @@ async def user_credits_input(message: Message, session: AsyncSession, state: FSM
 async def user_wallet_amount(message: Message, state: FSMContext):
     amount = parse_int(message.text, 1, 10**11)
     if amount is None:
-        await message.answer("یک عدد مثبت بفرستید.")
+        uid = int((await state.get_data()).get("uid", 0))
+        await message.answer("یک عدد مثبت بفرستید.",
+                             reply_markup=kb([[btn("❌ انصراف", f"au:u:{uid}")]]))
         return
     data = await state.get_data()
     await state.set_state(AdminStates.user_wallet_reason)
@@ -290,7 +298,9 @@ async def user_wallet_amount(message: Message, state: FSMContext):
 async def user_wallet_reason(message: Message, session: AsyncSession, state: FSMContext):
     reason = " ".join((message.text or "").split())[:200]
     if len(reason) < 2:
-        await message.answer("دلیل را بنویسید.")
+        uid = int((await state.get_data()).get("uid", 0))
+        await message.answer("دلیل را بنویسید.",
+                             reply_markup=kb([[btn("❌ انصراف", f"au:u:{uid}")]]))
         return
     data = await state.get_data()
     await state.update_data(wallet_reason=reason)

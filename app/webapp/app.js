@@ -238,12 +238,13 @@ async function apiBlob(path) {
 
 /* ------------------------------------------------------------------ shell */
 const TABS = {
+  athlete: [['intro', 'معرفی', 'home']],
   visitor: [['intro', 'معرفی', 'home'], ['shop', 'خرید', 'cart'], ['orders', 'سفارش‌ها', 'receipt'], ['referral', 'کد معرف', 'gift']],
   coach: [['plans', 'برنامه‌ها', 'dumbbell'], ['new', 'برنامه‌ی جدید', 'plus'], ['wallet', 'کیف پول', 'wallet'], ['shop', 'خرید', 'cart'], ['account', 'حساب', 'user']],
   admin: [['dashboard', 'داشبورد', 'chart'], ['pay', 'پرداخت‌ها', 'card'], ['coaches', 'مربیان', 'users'], ['users', 'کاربران', 'user'], ['finance', 'مالی', 'wallet'], ['discounts', 'تخفیف‌ها', 'ticket'], ['products', 'محصولات', 'box'], ['exercises', 'حرکات', 'activity']],
 };
-const HOME = {visitor: 'intro', coach: 'plans', admin: 'dashboard'};
-const ROLE_LABEL = {coach: 'مربی', admin: 'مدیر', visitor: 'کاربر'};
+const HOME = {athlete: 'intro', visitor: 'intro', coach: 'plans', admin: 'dashboard'};
+const ROLE_LABEL = {coach: 'مربی', admin: 'مدیر', athlete: 'ورزشکار', visitor: 'کاربر'};
 const roleKey = () => (TABS[me.role] ? me.role : 'visitor');
 
 function render(frame) {
@@ -304,7 +305,6 @@ function route(k) {
 async function refreshMe() {
   const start = new URLSearchParams(tg.initData).get('start_param') || '';
   me = await api('me?s=' + encodeURIComponent(start));
-  if (me && me.role === 'athlete') me.role = 'visitor';
 }
 const reload = async (k) => { await refreshMe(); route(k || tab || HOME[roleKey()]); };
 
@@ -755,6 +755,7 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
     title: initial.title || '', notes: initial.notes || '',
     copy_from: mode === 'copy' ? planId : null,
     edit_id: editId || ('e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)),
+    request_id: 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
     sessions: (initial.sessionsData && initial.sessionsData.length ? initial.sessionsData : [{title: '', notes: '', items: []}])
       .map(s => ({title: s.title || '', notes: s.notes || '',
         items: (s.items || []).map(it => ({id: it.exercise_id, name: it.name, sets: it.sets ?? '', reps: it.reps ?? '',
@@ -833,6 +834,7 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
               text: `${me.retention || ''}\nبا ذخیره‌ی موفق، ۱ اعتبار مصرف می‌شود. ادامه می‌دهید؟`, confirmText: 'ذخیره کن'})) return;
           }
           const body = {title: state.title, notes: state.notes, edit_id: state.edit_id,
+            request_id: state.request_id,
             sessions: state.sessions.map(s => ({title: s.title, notes: s.notes,
               items: s.items.map(it => ({id: it.id, sets: it.sets, reps: it.reps, rest: it.rest, notes: it.notes}))}))};
           const saved = mode === 'edit'
