@@ -107,11 +107,13 @@ async def test_api_auth_role_and_full_plan_wallet_referral_flow(client, session_
     # بدون اعتبار: ویرایش ذخیره‌شده و ساخت برنامه‌ی جدید رد می‌شود
     r = await client.put(f"/api/plans/{p1['id']}", headers=auth(COACH_TG_ID),
                          json={"edit_id": "edit-three", "athlete": {"name": "رضا", "weight": "99"}})
-    assert r.status == 400 and "اعتبار" in (await r.json())["error"]
+    err = await r.json()
+    assert r.status == 400 and "اعتبار" in err["error"] and err["code"] == "insufficient_credit"
     r = await client.post("/api/plans", headers=auth(COACH_TG_ID),
                           json={"title": "P2", "athlete": {"name": "علی"},
                                 "sessions": [{"items": [{"id": ex_id}]}]})
-    assert r.status == 400 and "اعتبار" in (await r.json())["error"]
+    err = await r.json()
+    assert r.status == 400 and "اعتبار" in err["error"] and err["code"] == "insufficient_credit"
     async with session_factory() as s:
         await credit_service.add(s, coach_id, 1, "admin")
         await s.commit()

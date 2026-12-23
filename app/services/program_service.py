@@ -27,6 +27,10 @@ class ProgramError(Exception):
     pass
 
 
+class InsufficientCreditError(ProgramError):
+    """The coach has no credit for this plan action."""
+
+
 # ---------------- ساخت و دسترسی ----------------
 async def create_draft(session: AsyncSession, coach_id: int, athlete_id: int | None,
                        title: str = DEFAULT_TITLE) -> Program:
@@ -89,7 +93,7 @@ async def charge_edit(session: AsyncSession, p: Program, token: str | None = Non
         return False
     ref = "edit:" + (p.id and str(p.id)) + ":" + (token or f"{utcnow().timestamp():.6f}")
     if not await credit_service.consume(session, p.coach_id, ref[:60]):
-        raise ProgramError("برای ویرایش این برنامه ۱ اعتبار لازم است. " + credit_service.RULES)
+        raise InsufficientCreditError("برای ویرایش این برنامه ۱ اعتبار لازم است. " + credit_service.RULES)
     return True
 
 
@@ -383,7 +387,7 @@ async def complete(session: AsyncSession, p: Program) -> None:
     _require_filled(p)
     if p.confirmed_at is None:
         if not await credit_service.consume(session, p.coach_id, f"plan:{p.id}:{p.created_at.timestamp():.6f}"):
-            raise ProgramError("اعتبار ساخت برنامه تمام شده است. " + credit_service.RULES)
+            raise InsufficientCreditError("اعتبار ساخت برنامه تمام شده است. " + credit_service.RULES)
         p.confirmed_at = utcnow()
     if p.athlete_id is None and p.status == ProgramStatus.DRAFT:
         p.status = ProgramStatus.ACTIVE

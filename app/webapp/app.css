@@ -163,7 +163,7 @@ button.sm .ico{width:15px;height:15px}
 .error-box,.notice{padding:var(--s2) var(--s3);border-radius:var(--r2);background:var(--badBg);color:var(--bad);font-size:var(--fs-sm)}
 .notice,.demo-banner{background:var(--warnBg);color:var(--warn)}
 .demo-banner{display:flex;gap:var(--s2);padding:var(--s2) var(--s3);border-radius:var(--r2);font-size:var(--fs-sm)}
-.shop-section{display:flex;flex-direction:column;gap:var(--s2)}
+.shop-section{display:flex;flex-direction:column;gap:var(--s2);scroll-margin-top:calc(var(--header) + var(--safe-top) + var(--s2))}
 .shop-section>h2{display:flex;align-items:center;gap:var(--s2);padding-top:var(--s2)}
 .price{font-weight:900;color:var(--brand);white-space:nowrap}
 

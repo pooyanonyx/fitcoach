@@ -213,6 +213,7 @@ function shareUrl(url) {
 
 /* ------------------------------------------------------------------ state/api */
 let me, stack = [], tab = '';
+let pendingCreditsScroll = false;
 const KIND_LABEL = {purchase: 'پرداخت خرید', refund: 'برگشت کیف پول', referral_reward: 'پاداش معرفی',
   referral_reversal: 'برگشت پاداش معرفی', admin_adjust: 'تنظیم ادمین', other: 'تراکنش'};
 const SOURCE_LABEL = {sub: 'اشتراک', pkg: 'بسته‌ی اعتبار', admin: 'تنظیم ادمین', plan: 'ساخت/ویرایش/واگذاری برنامه', demo: 'اعتبار آزمایشی'};
@@ -227,7 +228,11 @@ async function api(path, method = 'GET', body) {
   if (body && !form) headers['Content-Type'] = 'application/json';
   const r = await fetch('/api/' + path, {method, headers, body: body == null ? undefined : (form ? body : JSON.stringify(body))});
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || 'خطا در ارتباط با سرور');
+  if (!r.ok) {
+    const err = new Error(data.error || 'خطا در ارتباط با سرور');
+    if (data.code) err.code = data.code;
+    throw err;
+  }
   return data;
 }
 async function apiBlob(path) {
@@ -248,6 +253,8 @@ const ROLE_LABEL = {coach: 'مربی', admin: 'مدیر', athlete: 'ورزشکا
 const roleKey = () => (TABS[me.role] ? me.role : 'visitor');
 
 function render(frame) {
+  const scrollCredits = pendingCreditsScroll;
+  pendingCreditsScroll = false;
   closeAllOverlays();
   leaveGuard = null;
   document.body.classList.remove('typing');
@@ -274,7 +281,12 @@ function render(frame) {
   const mount = () => {
     const content = el('div', {className: 'page'});
     Promise.resolve().then(() => cur.build(content, frame)).then(() => {
-      if (main.isConnected) main.replaceChildren(content);
+      if (!main.isConnected) return;
+      main.replaceChildren(content);
+      if (scrollCredits) {
+        const target = content.querySelector('#credit-packages');
+        if (target) requestAnimationFrame(() => target.scrollIntoView({behavior: 'smooth', block: 'start'}));
+      }
     }).catch(x => {
       const retry = btn('تلاش دوباره', () => { main.replaceChildren(SKELETON()); mount(); }, 'alt', 'refresh');
       main.replaceChildren(card(el('div', {className: 'error-box'}, T('strong', 'خطا'), T('p', x.message || String(x), 'small')), retry));
@@ -421,9 +433,11 @@ async function buildShop(m) {
   m.append(shopSection('star', 'اشتراک مربی', 'دسترسی به همه‌ی امکانات مربی؛ یکی از طرح‌ها را انتخاب کنید.',
     subs.map(p => productCard({icon: 'star', title: p.title, desc: subDesc(p), price: p.price, cta: 'خرید',
       onBuy: () => openCheckout({plan: p.plan, product_id: p.id, use_wallet: true}, p.title, p.price)}))));
-  m.append(shopSection('box', 'بسته‌های اعتبار', 'اعتبار جداگانه برای ساخت و ویرایش برنامه؛ بدون اشتراک هم قابل خرید است.',
+  const creditsSection = shopSection('box', 'بسته‌های اعتبار', 'اعتبار جداگانه برای ساخت و ویرایش برنامه؛ بدون اشتراک هم قابل خرید است.',
     s.packages.map(p => productCard({icon: 'bolt', title: p.title, desc: `${fa(p.credits)} اعتبار ساخت برنامه`, price: p.price, cta: 'خرید',
-      onBuy: () => openCheckout({product_id: p.id, use_wallet: true}, p.title, p.price)}))));
+      onBuy: () => openCheckout({product_id: p.id, use_wallet: true}, p.title, p.price)})));
+  creditsSection.id = 'credit-packages';
+  m.append(creditsSection);
   m.append(details('قواعد خرید و اعتبار', 'info', false,
     T('p', s.rules, 'small'), T('p', s.walletRules, 'muted'), T('p', s.referralRules, 'muted'), T('p', s.retention, 'muted')));
 }
@@ -718,6 +732,18 @@ async function deletePlanFlow(p, refresh) {
   if (!await confirmDialog({title: 'حذف برنامه', text: 'برنامه و لینک آن همان لحظه حذف می‌شود، صفحه‌ی ورزشکار بسته می‌شود و اعتبار مصرف‌شده برنمی‌گردد. ادامه می‌دهید؟', confirmText: 'حذف کامل', danger: true})) return;
   await api(`plans/${p.id}`, 'DELETE'); toast('برنامه حذف شد.', 'ok'); refresh();
 }
+/* No credit: keep the editor and its typed data, or open the shop at credit packages. */
+async function promptInsufficientCredits() {
+  const buy = await confirmDialog({
+    title: 'اعتبار کافی نیست',
+    text: `برای ذخیره‌ی این برنامه به ۱ اعتبار نیاز دارید.\nاعتبار باقی‌مانده‌ی شما: ${fa((me.credits || {}).remaining || 0)}\nبرنامه ذخیره نشد و اطلاعات واردشده حفظ می‌شود.`,
+    confirmText: 'خرید اعتبار',
+    cancelText: 'نه',
+  });
+  if (!buy) return;
+  pendingCreditsScroll = true;
+  show(PAGES.shop(), true);
+}
 async function openEditConfirm(p) {
   if (!await confirmDialog({title: 'ویرایش برنامه — ۱ اعتبار',
     text: 'برای ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار مصرف می‌شود.\nاگر ویرایش لغو شود، ناموفق باشد یا ذخیره نشود، اعتباری کم نمی‌شود.\nاعتبار باقی‌مانده‌ی شما: ' + fa((me.credits || {}).remaining || 0),
@@ -825,6 +851,7 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
         btn(mode === 'edit' ? 'ذخیره‌ی تغییرات (۱ اعتبار)' : 'ذخیره‌ی برنامه (۱ اعتبار)', async () => {
           if (!state.title.trim()) throw new Error('نام برنامه را وارد کنید.');
           if (state.sessions.some(s => !s.items.length)) throw new Error('هر جلسه باید حداقل یک حرکت داشته باشد.');
+          if (((me.credits || {}).remaining || 0) < 1) { await promptInsufficientCredits(); return; }
           if (mode === 'edit') {
             if (!await confirmDialog({title: 'ذخیره‌ی ویرایش',
               text: `با ذخیره‌ی موفق، ۱ اعتبار از اعتبار باقی‌مانده (${fa((me.credits || {}).remaining || 0)}) مصرف می‌شود. ادامه می‌دهید؟`,
@@ -837,9 +864,19 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
             request_id: state.request_id,
             sessions: state.sessions.map(s => ({title: s.title, notes: s.notes,
               items: s.items.map(it => ({id: it.id, sets: it.sets, reps: it.reps, rest: it.rest, notes: it.notes}))}))};
-          const saved = mode === 'edit'
-            ? await api(`plans/${planId}`, 'PUT', body)
-            : await api('plans', 'POST', mode === 'copy' ? {...body, copy_from: planId} : body);
+          let saved;
+          try {
+            saved = mode === 'edit'
+              ? await api(`plans/${planId}`, 'PUT', body)
+              : await api('plans', 'POST', mode === 'copy' ? {...body, copy_from: planId} : body);
+          } catch (x) {
+            if (x && x.code === 'insufficient_credit') {
+              await refreshMe().catch(() => {});
+              await promptInsufficientCredits();
+              return;
+            }
+            throw x;
+          }
           leaveGuard = null;
           await refreshMe();
           toast('برنامه ذخیره شد.', 'ok');

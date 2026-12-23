@@ -48,8 +48,11 @@ ALLOWED_ERRORS = (ps.ProgramError, pay.PaymentError, wallet.WalletError, refs.Re
                   ValueError, KeyError, TypeError)
 
 
-def fail(status: int, text: str):
-    return web.json_response({"error": text}, status=status, headers=HEAD)
+def fail(status: int, text: str, code: str | None = None):
+    data = {"error": text}
+    if code:
+        data["code"] = code
+    return web.json_response(data, status=status, headers=HEAD)
 
 
 FONTS = Path(__file__).resolve().parents[2] / "assets" / "fonts"
@@ -125,6 +128,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                         known = isinstance(exc, (ps.ProgramError, pay.PaymentError, wallet.WalletError,
                                                  refs.ReferralError, disc.DiscountError, es.ExerciseError,
                                                  admin_user_service.AdminUserError))
+                        if isinstance(exc, ps.InsufficientCreditError):
+                            return fail(400, str(exc), code="insufficient_credit")
                         return fail(400, str(exc) if known else "ورودی نامعتبر است.")
                 return web.json_response(out, headers=HEAD)
             except web.HTTPException:
