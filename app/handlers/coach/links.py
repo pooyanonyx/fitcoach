@@ -24,13 +24,14 @@ async def link_action(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
     back = [btn("⬅️ بازگشت به برنامه", f"prg:v:{p.id}:0")]
     sub_ends_at = await subs.active_until(session, coach.id)
     if action == "menu":
-        if plan_links.alive(p, sub_ends_at):
-            state = f"لینک فعال تا {fmt_date(plan_links.expires_at(p, sub_ends_at), True)}"
+        url = plan_links.current_url(p, sub_ends_at)
+        if url:
+            state = (f"لینک فعال تا {fmt_date(plan_links.expires_at(p, sub_ends_at), True)}\n{url}")
         elif p.share_token and (sub_ends_at is None or as_utc(sub_ends_at) <= utcnow()):
             state = "لینک غیرفعال است؛ با تمدید اشتراک دوباره فعال می‌شود."
         else:
             state = "لینک فعالی نیست."
-        rows = [[btn("✅ متوجه شدم؛ نمایش لینک", f"lnk:ok:{p.id}")]]
+        rows = [[btn("🔗 نمایش / دریافت لینک", f"lnk:ok:{p.id}")]]
         if p.share_token:
             rows.append([btn("🚫 لغو لینک", f"lnk:off:{p.id}")])
         rows += [[btn("🗑 حذف کامل برنامه", f"lnk:del:{p.id}")], back]
@@ -40,7 +41,7 @@ async def link_action(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
             await cb.answer("برای اشتراک‌گذاری، اشتراک را تمدید کنید.", show_alert=True)
             return
         try:
-            url = plan_links.create(p, sub_ends_at)
+            url = plan_links.ensure(p, sub_ends_at)
         except ps.ProgramError as exc:
             await cb.answer(str(exc), show_alert=True)
             return

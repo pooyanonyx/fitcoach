@@ -18,9 +18,9 @@ from app.utils.dates import as_utc, utcnow
 IDLE = timedelta(days=10)       # بی‌استفاده بودن مجاز در دوره‌ی اشتراک فعال
 GRACE = timedelta(days=7)       # مهلت تمدید پس از پایان اشتراک
 base_url = ""   # وقتی وب‌سرور روشن شد پر می‌شود
-RULES = ("لینک همیشه آخرین نسخه‌ی برنامه را نشان می‌دهد. برنامه تا پایان اشتراک مربی فعال است "
-         "و در صورت ۱۰ روز بازدید نشدن منقضی می‌شود. با پایان اشتراک، لینک فوراً غیرفعال می‌شود و "
-         "مربی ۷ روز برای تمدید فرصت دارد؛ با تمدید، برنامه و همان لینک دوباره فعال می‌شوند.")
+RULES = ("لینک همیشه آخرین نسخه‌ی برنامه را نشان می‌دهد و تا پایان اشتراک مربی فعال است. "
+         "با پایان اشتراک، لینک فوراً غیرفعال می‌شود و مربی ۷ روز برای تمدید فرصت دارد؛ "
+         "با تمدید، همان لینک دوباره فعال می‌شود.")
 
 
 def last_activity(p: Program) -> datetime:
@@ -37,12 +37,16 @@ def grace_end(sub_ends_at: datetime) -> datetime:
 
 
 def expires_at(p: Program, sub_ends_at: datetime | None) -> datetime | None:
-    """زمان از کار افتادن لینک عمومی: زودتر از پایان اشتراک یا مهلت بی‌استفاده‌گی."""
+    """تاریخ انقضای نمایشی لینک برای مربی و ورزشکار: پایان اعتبار اشتراک مربی.
+
+    پاک‌سازی داخلیِ ۱۰ روز بی‌استفاده‌گی و مهلت ۷ روزه‌ی تمدید جزئیات سرورند و
+    در تاریخ انقضای لینک نمایش داده نمی‌شوند.
+    """
     if not p.share_token:
         return None
     if sub_ends_at is None:
         return None
-    return min(as_utc(sub_ends_at), idle_deadline(p))
+    return as_utc(sub_ends_at)
 
 
 def alive(p: Program, sub_ends_at: datetime | None, now: datetime | None = None) -> bool:
@@ -79,6 +83,21 @@ def touch(p: Program, now: datetime | None = None) -> None:
     p.share_active_at = now
 
 
+def url_for(p: Program) -> str | None:
+    """آدرس کامل لینک موجود؛ اگر توکن یا آدرس عمومی وب‌سرور آماده نیست None."""
+    if not p.share_token or not base_url:
+        return None
+    return f"{base_url}/p/{p.share_token}"
+
+
+def current_url(p: Program, sub_ends_at: datetime | None,
+                now: datetime | None = None) -> str | None:
+    """لینک عمومیِ معتبرِ موجود (بدون ساخت یا تغییر داده)؛ در غیر این صورت None."""
+    if not alive(p, sub_ends_at, now):
+        return None
+    return url_for(p)
+
+
 def create(p: Program, sub_ends_at: datetime | None) -> str:
     if ps.is_building(p):
         raise ps.ProgramError("ابتدا برنامه را تأیید و ذخیره کنید.")
@@ -92,7 +111,16 @@ def create(p: Program, sub_ends_at: datetime | None) -> str:
     if not p.share_token:   # لینک قبلی حفظ و در صورت تمدید دوباره فعال می‌شود
         p.share_token = secrets.token_urlsafe(24)
     p.share_active_at = now
-    return f"{base_url}/p/{p.share_token}"
+    return url_for(p)
+
+
+def ensure(p: Program, sub_ends_at: datetime | None) -> str:
+    """لینک معتبر موجود را دوباره استفاده و بازدید را تازه کن؛ فقط در صورت نبود آن بساز."""
+    existing = current_url(p, sub_ends_at)
+    if existing:
+        touch(p)
+        return existing
+    return create(p, sub_ends_at)
 
 
 async def delete_plan(session, p: Program) -> None:

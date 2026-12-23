@@ -598,14 +598,15 @@ async function buildShop(m) {
       T('span', `اعتبار برنامه: ${fa((me.credits || {}).remaining || 0)}`, 'tag'))));
   }
   const openCheckout = (body, title, price) => show(PAGES.checkout({...body, title, price}), true);
-  const subs = (s.subscriptions && s.subscriptions.length) ? s.subscriptions : [
-    {plan: 'MONTHLY', title: 'اشتراک ماهانه', price: s.monthly, days: 30},
-    {plan: 'YEARLY', title: 'اشتراک سالانه', price: s.yearly, days: 365},
-  ];
+  const subs = s.subscriptions || [];
   const subDesc = p => p.plan === 'YEARLY' ? '۳۶۵ روز دسترسی · ۱۵ اعتبار ساخت برنامه' : '۳۰ روز دسترسی · ۱۵ اعتبار ساخت برنامه';
-  m.append(shopSection('star', 'اشتراک مربی', 'دسترسی به همه‌ی امکانات مربی؛ یکی از طرح‌ها را انتخاب کنید.',
-    subs.map(p => productCard({icon: 'star', title: p.title, desc: subDesc(p), price: p.price, cta: 'خرید',
-      onBuy: () => openCheckout({plan: p.plan, product_id: p.id, use_wallet: true}, p.title, p.price)}))));
+  if (subs.length) {
+    m.append(shopSection('star', 'اشتراک مربی', 'دسترسی به همه‌ی امکانات مربی؛ یکی از طرح‌ها را انتخاب کنید.',
+      subs.map(p => productCard({icon: 'star', title: p.title, desc: subDesc(p), price: p.price, cta: 'خرید',
+        onBuy: () => openCheckout({plan: p.plan, product_id: p.id, use_wallet: true}, p.title, p.price)}))));
+  } else {
+    m.append(card(T('p', 'فعلاً محصول اشتراک فعالی برای خرید وجود ندارد؛ کمی بعد دوباره تلاش کنید.', 'muted small')));
+  }
   const creditsSection = shopSection('box', 'بسته‌های اعتبار', 'اعتبار جداگانه برای ساخت و ویرایش برنامه؛ بدون اشتراک هم قابل خرید است.',
     s.packages.map(p => productCard({icon: 'bolt', title: p.title, desc: `${fa(p.credits)} اعتبار ساخت برنامه`, price: p.price, cta: 'خرید',
       onBuy: () => openCheckout({product_id: p.id, use_wallet: true}, p.title, p.price)})));
@@ -880,25 +881,34 @@ async function openPlanLinkModal(p, refresh) {
   openSheet(async (body, close) => {
     const d = await api(`plans/${p.id}`);
     const linkBox = el('div');
+    const showLink = (url, until) => {
+      const input = el('input', {value: url, readOnly: true, dir: 'ltr'});
+      linkBox.replaceChildren(card(T('h4', 'لینک آماده است'), T('p', 'فعال تا ' + until, 'muted small'), input,
+        el('div', {className: 'btnrow'}, btn('کپی لینک', () => copyText(url, 'لینک کپی شد'), '', 'copy'),
+          btn('ارسال در تلگرام', () => shareUrl(url), 'alt', 'link'),
+          btn('لغو لینک', async () => {
+            if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟ صفحه‌ی ورزشکار دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
+            await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
+          }, 'bad', 'ban'))));
+    };
     body.append(el('div', {}, el('h3', {}, ico('link'), `لینک برنامه «${d.title}»`), T('p', me.linkRules || '', 'muted small'),
-      d.until ? T('p', 'لینک فعال تا ' + d.until, 'tag ok') : T('p', 'لینکی ساخته نشده است.', 'muted small')));
-    body.append(el('div', {className: 'btnrow'},
-      btn('ساخت لینک عمومی و اشتراک‌گذاری', async () => {
-        if (!await confirmDialog({title: 'ساخت لینک', text: (me.linkRules || '') + '\nلینک همیشه آخرین نسخه‌ی ذخیره‌شده را نشان می‌دهد. ادامه می‌دهید؟', confirmText: 'ادامه'})) return;
-        const {url, until} = await api(`plans/${p.id}/link`, 'POST');
-        const input = el('input', {value: url, readOnly: true, dir: 'ltr'});
-        linkBox.replaceChildren(card(T('h4', 'لینک آماده است'), T('p', 'فعال تا ' + until, 'muted small'), input,
-          el('div', {className: 'btnrow'}, btn('کپی لینک', () => copyText(url, 'لینک کپی شد'), '', 'copy'),
-            btn('ارسال در تلگرام', () => shareUrl(url), 'alt', 'link'),
-            btn('لغو لینک', async () => {
-              if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟ صفحه‌ی ورزشکار دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
-              await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
-            }, 'bad', 'ban'))));
-      }, 'wide', 'link'),
-      d.has_link ? btn('لغو لینک', async () => {
-        if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟', confirmText: 'بله', danger: true})) return;
-        await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
-      }, 'alt', 'ban') : null), linkBox);
+      d.link_url ? T('p', 'لینک فعال تا ' + d.until, 'tag ok') : T('p', 'لینکی ساخته نشده است.', 'muted small')));
+    if (d.link_url) {
+      // Reuse the valid existing link instead of creating a new one.
+      showLink(d.link_url, d.until);
+    } else {
+      body.append(el('div', {className: 'btnrow'},
+        btn('ساخت لینک عمومی و اشتراک‌گذاری', async () => {
+          if (!await confirmDialog({title: 'ساخت لینک', text: (me.linkRules || '') + '\nلینک همیشه آخرین نسخه‌ی ذخیره‌شده را نشان می‌دهد. ادامه می‌دهید؟', confirmText: 'ادامه'})) return;
+          const {url, until} = await api(`plans/${p.id}/link`, 'POST');
+          showLink(url, until);
+        }, 'wide', 'link'),
+        d.has_link ? btn('لغو لینک', async () => {
+          if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟', confirmText: 'بله', danger: true})) return;
+          await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
+        }, 'alt', 'ban') : null));
+    }
+    body.append(linkBox);
   });
 }
 async function deletePlanFlow(p, refresh) {

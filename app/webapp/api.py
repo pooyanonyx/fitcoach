@@ -422,16 +422,18 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
 
     async def plan_detail_for(s, p):
         athlete = await ps.athlete_of_program(s, p)
+        sub_ends_at = await subs.active_until(s, p.coach_id)
         sessions = [{"title": d.title if d else "", "label": ps.session_label(n, d), "notes": d.notes if d else None,
                      "items": [{"id": it.id, "exercise_id": it.exercise_id, "name": it.exercise_name,
                                 "sets": it.sets, "reps": it.reps, "rest": it.rest_seconds, "notes": it.notes,
                                 "media": ([k for k in es.KINDS if es.has_kind(it.exercise, k)] if it.exercise else [])}
                                for it in items]}
                     for n, d, items in ps.sessions(p, with_empty=True)]
-        out = await plan_summary(s, p)
+        out = await plan_summary(s, p, sub_ends_at)
         return out | {"notes": p.notes, "athlete_name": p.athlete_name or ps.athlete_display(p, athlete),
                       "athlete_weight": p.athlete_weight, "athlete_height": p.athlete_height,
                       "athlete_notes": p.athlete_notes, "has_link": bool(p.share_token),
+                      "link_url": plan_links.current_url(p, sub_ends_at),
                       "sessionsData": sessions}
 
     def plan_state(p: Program) -> list:
@@ -501,7 +503,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             return {}
         await need_sub(s, coach)
         sub_ends_at = await subs.active_until(s, coach.id)
-        return {"url": plan_links.create(p, sub_ends_at),
+        return {"url": plan_links.ensure(p, sub_ends_at),
                 "until": fmt_date(plan_links.expires_at(p, sub_ends_at), True)}
 
     async def export(request, s, coach, tg_id):

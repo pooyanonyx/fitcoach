@@ -75,10 +75,13 @@ async def ensure_default_products(session: AsyncSession) -> None:
     await session.flush()
 
 
-async def subscription_product(session: AsyncSession, plan: Plan) -> Product | None:
-    return (await session.execute(
-        select(Product).where(Product.kind == "subscription", Product.plan == plan).order_by(Product.id)
-    )).scalars().first()
+async def subscription_product(session: AsyncSession, plan: Plan,
+                               *, active_only: bool = True) -> Product | None:
+    """محصول اشتراک برای یک طرح؛ به‌طور پیش‌فرض فقط محصول فعال انتخاب می‌شود."""
+    stmt = select(Product).where(Product.kind == "subscription", Product.plan == plan)
+    if active_only:
+        stmt = stmt.where(Product.active.is_(True))
+    return (await session.execute(stmt.order_by(Product.sort, Product.id).limit(1))).scalars().first()
 
 
 async def list_products(session: AsyncSession, *, kind: str | None = None,

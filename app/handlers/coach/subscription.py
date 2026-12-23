@@ -109,13 +109,18 @@ async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: 
                 status += "\n⌛ دوره‌ی آزمایشی ۳ روزه به پایان رسیده است."
     status += f"\n<i>{credit_service.RULES}</i>"
     products = await pay.list_products(session, kind="subscription", active_only=True)
-    pm = next((p.price for p in products if p.plan == Plan.MONTHLY), 0)
-    py = next((p.price for p in products if p.plan == Plan.YEARLY), 0)
+    monthly = next((p for p in products if p.plan == Plan.MONTHLY), None)
+    yearly = next((p for p in products if p.plan == Plan.YEARLY), None)
     text = (
         f"<b>اشتراک مربی</b>\n{status}\n\nتعداد ورزشکار نامحدود است.\n"
         "💡 هنگام خرید می‌توانید کد تخفیف، کد معرف و موجودی کیف پول را با هم استفاده کنید.")
-    rows = [[btn(f"ماهانه — {money(pm)} تومان", "sub:buy:MONTHLY")],
-            [btn(f"سالانه — {money(py)} تومان", "sub:buy:YEARLY")]]
+    rows = []
+    if monthly is not None:
+        rows.append([btn(f"ماهانه — {money(monthly.price)} تومان", "sub:buy:MONTHLY")])
+    if yearly is not None:
+        rows.append([btn(f"سالانه — {money(yearly.price)} تومان", "sub:buy:YEARLY")])
+    if not rows:
+        text += "\n\n⚠️ فعلاً محصول اشتراک فعالی برای خرید تنظیم نشده است."
     if coach:
         rows += [[btn("📦 بسته‌های اعتبار", "fin:p"), btn("👛 کیف پول", "fin:w")],
                  [btn("🎁 کد معرف و پاداش", "fin:r")]]
