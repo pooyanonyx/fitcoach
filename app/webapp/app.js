@@ -256,6 +256,7 @@ function apiUpload(path, form, onEvent) {
       if (data.code) err.code = data.code;
       reject(err);
     };
+    xhr.timeout = 120000;
     xhr.onerror = () => reject(new Error('ارتباط با سرور قطع شد؛ دوباره تلاش کنید.'));
     xhr.ontimeout = () => reject(new Error('ارسال بیش از حد طول کشید؛ دوباره تلاش کنید.'));
     xhr.onabort = () => reject(new Error('ارسال لغو شد.'));
@@ -433,39 +434,81 @@ async function buildInvoicePage(inv, m) {
     progressTrack.setAttribute('aria-valuetext', label);
     progressNote.textContent = note;
   };
+  let sending = false;
+  let finished = false;
+  let shownPct = 0;
+  let ticker = null;
+  const stopTicker = () => { if (ticker) { clearInterval(ticker); ticker = null; } };
+  const paintPct = (pct, opts = {}) => paintProgress({pct: Math.floor(pct), ...opts});
+  // Phase 1 (upload) uses real bytes, mapped to 4–44%. Phase 2 glides smoothly
+  // toward 92% while the server works. Only a real success sets 100%.
+  const glideToServerDone = (label = 'در حال ثبت رسید در سرور…', note = 'بارگذاری کامل شد؛ نتیجه در حال ثبت است.') => {
+    stopTicker();
+    ticker = setInterval(() => {
+      if (finished) { stopTicker(); return; }
+      const gap = 92 - shownPct;
+      if (gap <= 0.4) { shownPct = 92; paintPct(shownPct, {label, note, state: 'processing'}); stopTicker(); return; }
+      shownPct += Math.max(0.3, gap * 0.045);
+      if (shownPct > 92) shownPct = 92;
+      paintPct(shownPct, {label, note, state: 'processing'});
+    }, 150);
+  };
+  const cancelBtn = btn('لغو فاکتور', async () => {
+    if (sending) return;
+    if (!await confirmDialog({title: 'لغو فاکتور', text: 'فاکتور لغو شود؟ سهم کیف پول برمی‌گردد.', confirmText: 'بله'})) return;
+    await api(`invoices/${inv.id}/cancel`, 'POST'); reload('shop');
+  }, 'alt', 'x');
   const submit = btn('ارسال رسید برای بررسی', async () => {
+    if (sending) return;
     if (!file.files[0] && !text.value.trim()) throw new Error('عکس یا متن رسید را وارد کنید.');
     const f = new FormData();
     if (file.files[0]) f.append('image', file.files[0]);
     f.append('text', text.value);
-    let lastPct = 0;
-    paintProgress({pct: 0, label: file.files[0] ? 'در حال ارسال تصویر رسید…' : 'در حال ارسال رسید…',
-      note: file.files[0] ? 'بارگذاری فایل آغاز شد.' : 'در حال پردازش در سرور.', indeterminate: !file.files[0]});
+    sending = true;
+    finished = false;
+    shownPct = 4;
+    cancelBtn.disabled = true;
+    cancelBtn.setAttribute('aria-disabled', 'true');
+    stopTicker();
+    if (file.files[0]) {
+      paintPct(shownPct, {label: 'آماده‌سازی تصویر رسید…', note: 'بارگذاری فایل آغاز می‌شود.'});
+    } else {
+      paintPct(shownPct, {label: 'در حال ارسال رسید…', note: 'در حال ثبت رسید در سرور.', state: 'processing'});
+      glideToServerDone('در حال ثبت رسید در سرور…', 'در حال ارسال متن رسید به سرور.');
+    }
     try {
       await apiUpload(`invoices/${inv.id}/receipt`, f, ev => {
+        if (finished) return;
         if (ev.phase === 'upload') {
-          // Upload is the real measurable part; the final 10% waits for server confirmation.
-          lastPct = Math.min(90, Math.round(ev.loaded / ev.total * 90));
-          paintProgress({pct: lastPct, label: 'در حال ارسال تصویر رسید…', note: `${fa(Math.round(ev.loaded / 1024))} از ${fa(Math.round(ev.total / 1024))} کیلوبایت`});
-        } else {
-          lastPct = Math.max(lastPct, 90);
-          paintProgress({pct: lastPct, label: 'در حال پردازش رسید در سرور…', note: 'بارگذاری کامل شد؛ نتیجه در حال ثبت است.', state: 'processing'});
+          const ratio = Math.max(0, Math.min(1, ev.total ? ev.loaded / ev.total : 0));
+          shownPct = Math.max(shownPct, 4 + ratio * 40);
+          paintPct(shownPct, {label: 'در حال ارسال تصویر رسید…',
+            note: `${fa(Math.round(ev.loaded / 1024))} از ${fa(Math.round(ev.total / 1024))} کیلوبایت`});
+        } else if (!ticker) {
+          shownPct = Math.max(shownPct, 44);
+          paintPct(shownPct, {label: 'در حال ثبت رسید در سرور…', note: 'بارگذاری کامل شد؛ نتیجه در حال ثبت است.', state: 'processing'});
+          glideToServerDone();
         }
       });
     } catch (x) {
-      paintProgress({pct: lastPct, label: 'ارسال ناموفق بود', note: x.message || String(x), state: 'failed'});
+      finished = true;
+      stopTicker();
+      paintPct(shownPct, {label: 'ارسال ناموفق بود', note: x.message || String(x), state: 'failed'});
+      sending = false;
+      cancelBtn.disabled = false;
+      cancelBtn.removeAttribute('aria-disabled');
       throw x;
     }
+    finished = true;
+    stopTicker();
+    shownPct = 100;
     paintProgress({pct: 100, label: 'رسید ارسال شد.', note: 'نتیجه در ربات اطلاع داده می‌شود.', state: 'done'});
     toast('رسید ارسال شد. نتیجه در ربات اطلاع داده می‌شود.', 'ok');
     await new Promise(resolve => setTimeout(resolve, 900));
     reload(me.role === 'coach' ? 'account' : 'orders');
   }, '', 'upload');
   m.append(c, card(T('h4', 'ارسال رسید'), file, text, progressBox, submit,
-    el('div', {className: 'btnrow'}, btn('لغو فاکتور', async () => {
-      if (!await confirmDialog({title: 'لغو فاکتور', text: 'فاکتور لغو شود؟ سهم کیف پول برمی‌گردد.', confirmText: 'بله'})) return;
-      await api(`invoices/${inv.id}/cancel`, 'POST'); reload('shop');
-    }, 'alt', 'x'))));
+    el('div', {className: 'btnrow'}, cancelBtn)));
 }
 
 function shopSection(icon, title, subtitle, productCards) {

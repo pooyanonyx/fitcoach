@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -20,7 +21,6 @@ from app.database.models import (
     ActivityEvent, Coach, CreditEntry, DiscountCode, Exercise, ExportQuota, Invoice, InvoiceStatus, Plan, Product, Program,
     Referral, Role, User, WalletTransaction,
 )
-from app.handlers.coach.subscription import _notify_admins
 from app.security.audit import record_audit
 from app.security.authorization import AuthContext
 from app.services import (
@@ -30,6 +30,7 @@ from app.services import (
     user_service, wallet_service as wallet,
 )
 from app.services.notification_service import safe_send
+from app.services.payment_notify import review_caption, review_keyboard, send_review
 from app.services.storage import LocalStorage
 from datetime import timedelta
 from app.utils.dates import TEHRAN, as_utc, fmt_date, utcnow
@@ -43,6 +44,7 @@ HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Refer
         "Content-Security-Policy": CSP}
 MEDIA_TYPES = {"gif": "image/gif", "mp4": "video/mp4", "jpg": "image/jpeg", "png": "image/png"}
 _UNSET = object()
+log = logging.getLogger(__name__)
 ALLOWED_ERRORS = (ps.ProgramError, pay.PaymentError, wallet.WalletError, refs.ReferralError,
                   disc.DiscountError, es.ExerciseError, admin_user_service.AdminUserError,
                   ValueError, KeyError, TypeError)
@@ -136,6 +138,38 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 raise
         run.role = role
         return run
+
+    delivery_tasks: set[asyncio.Task] = set()
+
+    async def deliver_review(invoice_id: int, raw: bytes | None) -> None:
+        """Background: send the receipt to admins after the API already answered."""
+        try:
+            async with session_factory() as ds:
+                inv = await ds.get(Invoice, invoice_id)
+                if inv is None:
+                    return
+                dup = await pay.find_duplicate(ds, inv.receipt_hash, inv.id) if inv.receipt_hash else None
+                admins = list(settings.admin_ids)
+                pending = admins
+                if raw is not None and admins:
+                    first = admins[0]
+                    try:
+                        sent = await bot.send_photo(
+                            first, BufferedInputFile(raw, "receipt.jpg"),
+                            caption=review_caption(inv, dup), reply_markup=review_keyboard(inv.id))
+                        inv.receipt_file_id = sent.photo[-1].file_id
+                        await ds.commit()
+                        pending = admins[1:]
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:  # noqa: BLE001 (receipt is already saved; try other admins)
+                        log.warning("ارسال رسید به ادمین اول ناموفق | admin=%s | %s", first, exc)
+                for admin_id in pending:
+                    await send_review(bot, admin_id, inv, dup)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 (delivery failure must never affect the saved receipt)
+            log.exception("تحویل رسید فاکتور #%s به ادمین‌ها ناموفق بود", invoice_id)
 
     async def need_sub(s, coach):
         if not (await entitlement_service.for_coach(s, coach)).can_create_plan:
@@ -675,20 +709,12 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             if path:
                 storage.delete(path)
             raise
-        # Only after the receipt is accepted by the database, send it to one admin
-        # for a Telegram file_id. A Telegram failure must not undo the receipt.
-        if raw is not None:
-            try:
-                admin_id = next(iter(settings.admin_ids), None)
-                if admin_id is not None:
-                    sent = await bot.send_photo(admin_id, BufferedInputFile(raw, "receipt.jpg"),
-                                                caption=f"رسید فاکتور #{inv.id} (Mini App)")
-                    inv.receipt_file_id = sent.photo[-1].file_id
-                    await s.flush()
-            except Exception:  # noqa: BLE001 (رسید در دیتابیس ذخیره شده و ادمین از Mini App می‌بیند)
-                inv.receipt_file_id = None
+        # Save the receipt first, then deliver it to admins in the background.
+        # The user does not wait for Telegram uploads; a delivery failure never undoes the receipt.
         await s.commit()
-        await _notify_admins(bot, s, settings, inv)
+        task = asyncio.create_task(deliver_review(inv.id, raw))
+        delivery_tasks.add(task)
+        task.add_done_callback(delivery_tasks.discard)
         return {}
 
     # ---------------- wallet / referral ----------------
