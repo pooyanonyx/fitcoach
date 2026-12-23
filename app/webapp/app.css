@@ -203,6 +203,23 @@ body.typing .editor-page{padding-bottom:calc(var(--ctl) + var(--s5))}
 .savebar>button:first-child{flex:1}
 body.typing .savebar{position:fixed;bottom:calc(var(--safe-bottom) + var(--s2))}
 
+/* ---------- receipt image picker ---------- */
+.file-hidden{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden}
+.file-pick{width:100%;display:flex;align-items:center;justify-content:center;gap:var(--s2);min-height:64px;
+  padding:var(--s2) var(--s3);border:1.5px dashed var(--brand);border-radius:var(--r2);
+  background:var(--brandSoft);color:var(--brand);font-weight:800;text-align:start}
+.file-pick[hidden],.file-selected[hidden]{display:none}
+.file-pick .ico{width:24px;height:24px;flex:0 0 24px}
+.file-pick .pick-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.file-pick .pick-title{font-size:15px;font-weight:800}
+.file-pick .pick-hint{font-size:var(--fs-xs);font-weight:400;color:var(--soft);overflow-wrap:anywhere}
+.file-selected{display:flex;flex-direction:column;gap:var(--s2);padding:var(--s2);
+  border:1px solid var(--line);border-radius:var(--r2);background:var(--card2);min-width:0}
+.file-selected-row{display:flex;align-items:center;gap:var(--s2);min-width:0}
+.pick-preview{width:52px;height:52px;flex:0 0 52px;object-fit:cover;border-radius:var(--r1);
+  border:1px solid var(--line);background:var(--card)}
+.pick-name{font-size:var(--fs-xs);color:var(--soft);overflow-wrap:anywhere;min-width:0}
+
 /* ---------- upload progress ---------- */
 .send-progress{display:flex;flex-direction:column;gap:6px;padding:var(--s2) var(--s3);border:1px solid var(--line);
   border-radius:var(--r2);background:var(--card2)}

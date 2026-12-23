@@ -411,7 +411,34 @@ async function buildInvoicePage(inv, m) {
   const cardInput = el('input', {value: inv.card || 'هنوز ثبت نشده', readOnly: true, dir: 'ltr'});
   cardInput.onclick = e => { e.target.select(); copyText(inv.card || '', 'شماره کارت کپی شد'); };
   c.append(cardInput, T('p', 'مبلغ قابل پرداخت را کارت‌به‌کارت کنید، سپس رسید را بفرستید. محصول پس از تأیید ادمین فعال می‌شود.', 'muted small'));
-  const file = el('input', {type: 'file', accept: 'image/jpeg,image/png'});
+  const file = el('input', {type: 'file', accept: 'image/jpeg,image/png', className: 'file-hidden'});
+  file.setAttribute('tabindex', '-1');
+  const pickBtn = el('button', {type: 'button', className: 'file-pick'},
+    ico('image'), el('span', {className: 'pick-text'},
+      T('span', 'انتخاب عکس رسید', 'pick-title'),
+      T('span', 'از گالری یا دوربین · JPG یا PNG', 'pick-hint')));
+  pickBtn.onclick = () => file.click();
+  const previewImg = el('img', {className: 'pick-preview', alt: 'پیش‌نمایش رسید'});
+  const fileName = T('div', '', 'pick-name');
+  let previewUrl = null;
+  const changeBtn = btn('تغییر عکس', () => file.click(), 'sm alt', 'image');
+  const removeBtn = btn('حذف عکس', () => { file.value = ''; syncFile(); }, 'sm danger-text', 'x');
+  const selectedBox = el('div', {className: 'file-selected', hidden: true},
+    el('div', {className: 'file-selected-row'}, previewImg, fileName),
+    el('div', {className: 'btnrow'}, changeBtn, removeBtn));
+  const syncFile = () => {
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    const chosen = file.files[0];
+    if (!chosen) { selectedBox.hidden = true; pickBtn.hidden = false; return; }
+    previewUrl = URL.createObjectURL(chosen);
+    previewImg.src = previewUrl;
+    fileName.textContent = `${chosen.name} · ${fa(Math.max(1, Math.round(chosen.size / 1024)))} کیلوبایت`;
+    selectedBox.hidden = false; pickBtn.hidden = true;
+  };
+  file.onchange = syncFile;
+  const setPickEnabled = on => {
+    pickBtn.disabled = !on; file.disabled = !on; changeBtn.disabled = !on; removeBtn.disabled = !on;
+  };
   const text = el('textarea', {placeholder: 'متن رسید / شماره پیگیری (اختیاری)', rows: 2, maxLength: 1000});
   const pctText = T('span', '', 'send-progress-pct');
   const progressLabel = T('span', 'در حال ارسال رسید…', 'send-progress-label');
@@ -469,6 +496,7 @@ async function buildInvoicePage(inv, m) {
     shownPct = 4;
     cancelBtn.disabled = true;
     cancelBtn.setAttribute('aria-disabled', 'true');
+    setPickEnabled(false);
     stopTicker();
     if (file.files[0]) {
       paintPct(shownPct, {label: 'آماده‌سازی تصویر رسید…', note: 'بارگذاری فایل آغاز می‌شود.'});
@@ -497,6 +525,7 @@ async function buildInvoicePage(inv, m) {
       sending = false;
       cancelBtn.disabled = false;
       cancelBtn.removeAttribute('aria-disabled');
+      setPickEnabled(true);
       throw x;
     }
     finished = true;
@@ -507,7 +536,9 @@ async function buildInvoicePage(inv, m) {
     await new Promise(resolve => setTimeout(resolve, 900));
     reload(me.role === 'coach' ? 'account' : 'orders');
   }, '', 'upload');
-  m.append(c, card(T('h4', 'ارسال رسید'), file, text, progressBox, submit,
+  m.append(c, card(T('h4', 'ارسال رسید'),
+    T('p', 'عکس رسید را انتخاب کنید یا متن رسید را بنویسید.', 'muted small'),
+    file, pickBtn, selectedBox, text, progressBox, submit,
     el('div', {className: 'btnrow'}, cancelBtn)));
 }
 
