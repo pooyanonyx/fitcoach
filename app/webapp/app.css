@@ -168,15 +168,59 @@ button.sm .ico{width:15px;height:15px}
 .price{font-weight:900;color:var(--brand);white-space:nowrap}
 
 /* ---------- plan editor ---------- */
+.editor-page{padding-bottom:calc(var(--ctl) + var(--s5))}
+body.typing .editor-page{padding-bottom:calc(var(--ctl) + var(--s5))}
+.editor-summary{display:flex;align-items:center;gap:var(--s2)}
+.editor-sessions:empty{display:none}
+.editor-jump{flex:0 0 auto;max-width:100%;min-height:var(--ctl-sm);border-radius:99px;padding:0 var(--s3);
+  background:var(--card);color:var(--ink);border:1px solid var(--line);font-size:var(--fs-sm);font-weight:700;white-space:nowrap}
+.editor-sessions-wrap>.session{scroll-margin-top:calc(var(--header) + var(--safe-top) + var(--s2))}
 .session .head{display:flex;justify-content:space-between;align-items:center;gap:var(--s2)}
+.session-tools{display:flex;align-items:center;gap:var(--s2)}
+.session-tools[hidden]{display:none}
+.session-tools>input{flex:1;min-height:var(--ctl-sm);padding:4px var(--s2);font-size:14px}
+.session-tools>button{flex:0 0 auto}
+.ex-list{gap:var(--s2)}
+.ex-item{padding:var(--s2);gap:var(--s2)}
+.ex-head{display:flex;align-items:center;gap:var(--s2);min-width:0}
+.ex-toggle{flex:1;min-width:0;flex-direction:column;align-items:flex-start;gap:1px;min-height:var(--ctl-sm);
+  padding:var(--s1) var(--s3);background:var(--card2);color:var(--ink);border:1px solid var(--line);
+  border-radius:var(--r2);text-align:start;font-weight:700}
+.ex-toggle .ex-title{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ex-toggle .ex-meta{display:block;width:100%;font-size:var(--fs-sm);font-weight:400;color:var(--soft);
+  overflow-wrap:anywhere}
+.ex-toggle.open{border-color:var(--brand);background:var(--brandSoft)}
+.ex-toggle.open .ex-meta{color:var(--brand)}
+.ex-fields{display:flex;flex-direction:column;gap:var(--s2);padding-top:var(--s1)}
+.ex-fields[hidden]{display:none}
 .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s2)}
 .fields label{margin:0;font-size:var(--fs-xs);text-align:center}
 .fields input{text-align:center;padding:4px;min-height:var(--ctl-sm)}
 .item.col>input{min-height:var(--ctl-sm)}
-.savebar{position:sticky;bottom:calc(var(--nav) + var(--safe-bottom));z-index:5;display:flex;gap:var(--s2);
-  margin:0 calc(-1 * var(--s3));padding:var(--s2) var(--s3);background:var(--bg);border-top:1px solid var(--line)}
+.savebar{position:fixed;left:0;right:0;bottom:calc(var(--nav) + var(--safe-bottom));z-index:20;display:flex;gap:var(--s2);
+  width:100%;max-width:720px;margin:0 auto;padding:var(--s2) var(--s3);
+  background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -6px 16px -12px rgba(16,24,40,.35)}
 .savebar>button:first-child{flex:1}
-body.typing .savebar{position:static}
+body.typing .savebar{position:fixed;bottom:calc(var(--safe-bottom) + var(--s2))}
+
+/* ---------- upload progress ---------- */
+.send-progress{display:flex;flex-direction:column;gap:6px;padding:var(--s2) var(--s3);border:1px solid var(--line);
+  border-radius:var(--r2);background:var(--card2)}
+.send-progress[hidden]{display:none}
+.send-progress-top{display:flex;justify-content:space-between;align-items:center;gap:var(--s2);font-size:var(--fs-sm);font-weight:700}
+.send-progress-label{min-width:0;overflow-wrap:anywhere}
+.send-progress-pct{color:var(--brand);white-space:nowrap}
+.progress-track{height:8px;border-radius:99px;background:var(--line);overflow:hidden;position:relative}
+.progress-fill{height:100%;width:0;border-radius:inherit;background:var(--brand);transition:width .15s linear}
+.progress-track.indeterminate .progress-fill{width:35%!important;animation:slide 1.1s ease-in-out infinite}
+.progress-track.processing .progress-fill{background-image:linear-gradient(45deg,rgba(255,255,255,.28) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.28) 50%,rgba(255,255,255,.28) 75%,transparent 75%);background-size:16px 16px;animation:upload-stripes .6s linear infinite}
+@keyframes upload-stripes{to{background-position:16px 0}}
+.send-progress-note{font-size:var(--fs-xs);color:var(--soft);overflow-wrap:anywhere}
+.send-progress.done .progress-fill{background:var(--ok)}
+.send-progress.done .send-progress-pct,.send-progress.done .send-progress-label{color:var(--ok)}
+.send-progress.failed{border-color:var(--bad);background:var(--badBg)}
+.send-progress.failed .progress-fill{background:var(--bad)}
+.send-progress.failed .send-progress-pct,.send-progress.failed .send-progress-label,.send-progress.failed .send-progress-note{color:var(--bad)}
 
 /* ---------- sheets (bottom sheet on phones) ---------- */
 .overlay{position:fixed;inset:0;z-index:80;display:flex;align-items:flex-end;justify-content:center;background:rgba(2,6,23,.55);animation:fade .16s ease}

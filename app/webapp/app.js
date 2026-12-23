@@ -240,6 +240,28 @@ async function apiBlob(path) {
   if (!r.ok) throw new Error('دریافت رسانه ناموفق بود');
   return URL.createObjectURL(await r.blob());
 }
+/* Upload with real byte progress (XHR exposes upload progress; fetch does not). */
+function apiUpload(path, form, onEvent) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/' + path);
+    xhr.setRequestHeader('Authorization', 'tma ' + tg.initData);
+    xhr.upload.onprogress = e => { if (e.lengthComputable && e.total > 0) onEvent({phase: 'upload', loaded: e.loaded, total: e.total}); };
+    xhr.upload.onload = () => onEvent({phase: 'processing'});
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+      if (xhr.status >= 200 && xhr.status < 300) { resolve(data); return; }
+      const err = new Error(data.error || 'خطا در ارتباط با سرور');
+      if (data.code) err.code = data.code;
+      reject(err);
+    };
+    xhr.onerror = () => reject(new Error('ارتباط با سرور قطع شد؛ دوباره تلاش کنید.'));
+    xhr.ontimeout = () => reject(new Error('ارسال بیش از حد طول کشید؛ دوباره تلاش کنید.'));
+    xhr.onabort = () => reject(new Error('ارسال لغو شد.'));
+    xhr.send(form);
+  });
+}
 
 /* ------------------------------------------------------------------ shell */
 const TABS = {
@@ -390,16 +412,56 @@ async function buildInvoicePage(inv, m) {
   c.append(cardInput, T('p', 'مبلغ قابل پرداخت را کارت‌به‌کارت کنید، سپس رسید را بفرستید. محصول پس از تأیید ادمین فعال می‌شود.', 'muted small'));
   const file = el('input', {type: 'file', accept: 'image/jpeg,image/png'});
   const text = el('textarea', {placeholder: 'متن رسید / شماره پیگیری (اختیاری)', rows: 2, maxLength: 1000});
+  const pctText = T('span', '', 'send-progress-pct');
+  const progressLabel = T('span', 'در حال ارسال رسید…', 'send-progress-label');
+  const progressFill = el('div', {className: 'progress-fill'});
+  const progressTrack = el('div', {className: 'progress-track', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0'},
+    progressFill);
+  progressTrack.setAttribute('role', 'progressbar');
+  const progressNote = T('div', '', 'send-progress-note');
+  const progressBox = el('div', {className: 'send-progress', hidden: true},
+    el('div', {className: 'send-progress-top'}, progressLabel, pctText), progressTrack, progressNote);
+  const paintProgress = ({pct = 0, label, note = '', state = '', indeterminate = false}) => {
+    progressBox.hidden = false;
+    progressBox.className = 'send-progress' + (state ? ' ' + state : '');
+    progressLabel.textContent = label;
+    pctText.textContent = indeterminate ? '' : fa(pct) + '٪';
+    progressFill.style.width = pct + '%';
+    progressTrack.classList.toggle('indeterminate', indeterminate);
+    progressTrack.classList.toggle('processing', state === 'processing');
+    progressTrack.setAttribute('aria-valuenow', String(pct));
+    progressTrack.setAttribute('aria-valuetext', label);
+    progressNote.textContent = note;
+  };
   const submit = btn('ارسال رسید برای بررسی', async () => {
+    if (!file.files[0] && !text.value.trim()) throw new Error('عکس یا متن رسید را وارد کنید.');
     const f = new FormData();
     if (file.files[0]) f.append('image', file.files[0]);
     f.append('text', text.value);
-    if (!file.files[0] && !text.value.trim()) throw new Error('عکس یا متن رسید را وارد کنید.');
-    await api(`invoices/${inv.id}/receipt`, 'POST', f);
+    let lastPct = 0;
+    paintProgress({pct: 0, label: file.files[0] ? 'در حال ارسال تصویر رسید…' : 'در حال ارسال رسید…',
+      note: file.files[0] ? 'بارگذاری فایل آغاز شد.' : 'در حال پردازش در سرور.', indeterminate: !file.files[0]});
+    try {
+      await apiUpload(`invoices/${inv.id}/receipt`, f, ev => {
+        if (ev.phase === 'upload') {
+          // Upload is the real measurable part; the final 10% waits for server confirmation.
+          lastPct = Math.min(90, Math.round(ev.loaded / ev.total * 90));
+          paintProgress({pct: lastPct, label: 'در حال ارسال تصویر رسید…', note: `${fa(Math.round(ev.loaded / 1024))} از ${fa(Math.round(ev.total / 1024))} کیلوبایت`});
+        } else {
+          lastPct = Math.max(lastPct, 90);
+          paintProgress({pct: lastPct, label: 'در حال پردازش رسید در سرور…', note: 'بارگذاری کامل شد؛ نتیجه در حال ثبت است.', state: 'processing'});
+        }
+      });
+    } catch (x) {
+      paintProgress({pct: lastPct, label: 'ارسال ناموفق بود', note: x.message || String(x), state: 'failed'});
+      throw x;
+    }
+    paintProgress({pct: 100, label: 'رسید ارسال شد.', note: 'نتیجه در ربات اطلاع داده می‌شود.', state: 'done'});
     toast('رسید ارسال شد. نتیجه در ربات اطلاع داده می‌شود.', 'ok');
+    await new Promise(resolve => setTimeout(resolve, 900));
     reload(me.role === 'coach' ? 'account' : 'orders');
   }, '', 'upload');
-  m.append(c, card(T('h4', 'ارسال رسید'), file, text, submit,
+  m.append(c, card(T('h4', 'ارسال رسید'), file, text, progressBox, submit,
     el('div', {className: 'btnrow'}, btn('لغو فاکتور', async () => {
       if (!await confirmDialog({title: 'لغو فاکتور', text: 'فاکتور لغو شود؟ سهم کیف پول برمی‌گردد.', confirmText: 'بله'})) return;
       await api(`invoices/${inv.id}/cancel`, 'POST'); reload('shop');
@@ -777,6 +839,7 @@ function planRowActions(p, refresh) {
 }
 
 function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = null) {
+  const itemOpen = new Map();
   const state = {
     title: initial.title || '', notes: initial.notes || '',
     copy_from: mode === 'copy' ? planId : null,
@@ -789,11 +852,19 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
   };
   const initialState = JSON.stringify([state.title, state.notes, state.sessions]);
   const isDirty = () => JSON.stringify([state.title, state.notes, state.sessions]) !== initialState;
+  const itemSummary = it => {
+    const parts = [];
+    if (it.sets) parts.push(`${fa(it.sets)} ست`);
+    if (it.reps) parts.push(`${faText(it.reps)} تکرار`);
+    if (it.rest) parts.push(`${fa(it.rest)} ثانیه استراحت`);
+    return parts.length ? parts.join(' · ') : 'ست، تکرار و استراحت ثبت نشده';
+  };
   return {
     title: mode === 'edit' ? 'ویرایش برنامه' : mode === 'copy' ? 'کپی برنامه' : 'ساخت برنامه‌ی جدید',
     tab: mode === 'new' ? 'new' : 'plans',
     subtitle: mode === 'edit' ? 'ویرایش موفق = ۱ اعتبار' : 'ذخیره = ۱ اعتبار',
     build: m => {
+      m.classList.add('editor-page');
       leaveGuard = isDirty;
       const title = el('input', {placeholder: 'نام برنامه', maxLength: 120, value: state.title});
       title.oninput = () => state.title = title.value;
@@ -801,40 +872,105 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
       pnotes.value = state.notes; pnotes.oninput = () => state.notes = pnotes.value;
       m.append(card(el('h3', {}, ico('clipboard'), 'مشخصات برنامه'), title, pnotes,
         T('p', mode === 'edit' ? 'ویرایش فقط پس از ذخیره‌ی موفق ۱ اعتبار مصرف می‌کند.' : me.retention || '', 'muted')));
-      const sessionsWrap = el('div', {className: 'page'});
+      const sessionsNav = el('div', {className: 'scroll-x editor-sessions'});
+      const summaryLine = T('p', '', 'muted small editor-summary');
+      const sessionsWrap = el('div', {className: 'page editor-sessions-wrap'});
+      const jumpButtons = [];
+      const syncSummary = () => {
+        const total = state.sessions.reduce((n, s) => n + s.items.length, 0);
+        summaryLine.textContent = `${fa(state.sessions.length)} جلسه · ${fa(total)} حرکت`;
+      };
       const renderSessions = () => {
         sessionsWrap.replaceChildren();
+        sessionsNav.replaceChildren();
+        jumpButtons.length = 0;
+        if (state.sessions.length > 1) {
+          state.sessions.forEach((s, si) => {
+            const jump = el('button', {type: 'button', className: 'editor-jump'});
+            jump.onclick = () => sessionsWrap.children[si]?.scrollIntoView({behavior: 'smooth', block: 'start'});
+            jumpButtons.push(jump);
+            sessionsNav.append(jump);
+          });
+        }
         state.sessions.forEach((s, si) => {
           const st = el('input', {placeholder: `نام جلسه ${fa(si + 1)} (اختیاری)`, maxLength: 80, value: s.title});
           st.oninput = () => s.title = st.value;
           const sn = el('textarea', {placeholder: 'راهنمای جلسه (اختیاری)', maxLength: 1000, rows: 2});
           sn.value = s.notes; sn.oninput = () => s.notes = sn.value;
-          const itemsWrap = el('div', {className: 'page'});
+          const itemsWrap = el('div', {className: 'page ex-list'});
+          const search = el('input', {placeholder: 'جستجوی حرکت در این جلسه', className: 'editor-search'});
+          let query = '';
+          const isOpen = it => itemOpen.has(it) ? itemOpen.get(it) : s.items.length <= 3;
+          const toggleAll = btn('بستن همه', () => {
+            const openAll = s.items.some(it => !isOpen(it));
+            s.items.forEach(it => itemOpen.set(it, openAll));
+            renderItems();
+          }, 'sm alt');
+          const tools = el('div', {className: 'session-tools'}, search, toggleAll);
           const renderItems = () => {
             itemsWrap.replaceChildren();
-            if (!s.items.length) itemsWrap.append(T('p', 'هنوز حرکتی اضافه نشده است.', 'muted'));
-            s.items.forEach((it, ii) => {
+            const jump = jumpButtons[si];
+            if (jump) jump.textContent = `جلسه ${fa(si + 1)} · ${fa(s.items.length)} حرکت`;
+            syncSummary();
+            const syncToggleAll = () => {
+              const allOpen = s.items.length > 0 && s.items.every(isOpen);
+              const label = toggleAll.querySelector('.btn-label');
+              if (label) label.textContent = allOpen ? 'بستن همه' : 'باز کردن همه';
+            };
+            tools.hidden = s.items.length < 4;
+            if (!s.items.length) { syncToggleAll(); itemsWrap.append(T('p', 'هنوز حرکتی اضافه نشده است.', 'muted')); return; }
+            const needle = query.toLowerCase();
+            const visible = s.items.map((it, ii) => ({it, ii}))
+              .filter(({it}) => !needle || it.name.toLowerCase().includes(needle));
+            if (!visible.length) { syncToggleAll(); itemsWrap.append(T('p', 'حرکتی با این نام در این جلسه پیدا نشد.', 'muted')); return; }
+            visible.forEach(({it, ii}) => {
               const field = (label, key, props = {}) => {
                 const input = el('input', {value: it[key], ...props});
                 input.oninput = () => it[key] = input.value;
                 return el('label', {}, label, input);
               };
               const notes = el('input', {placeholder: 'توضیح حرکت (اختیاری)', value: it.notes, maxLength: 500}); notes.oninput = () => it.notes = notes.value;
-              const row = el('div', {className: 'item col'},
-                el('div', {className: 'row between'}, T('div', `${fa(ii + 1)}. ${it.name}`, 'nm grow'),
-                  iconBtn('trash', 'حذف حرکت', () => { s.items.splice(ii, 1); renderItems(); })),
+              const meta = el('span', {className: 'ex-meta'});
+              const titleEl = el('span', {className: 'ex-title'}, `${fa(ii + 1)}. ${it.name}`);
+              const toggle = el('button', {type: 'button', className: 'ex-toggle'});
+              toggle.append(titleEl, meta);
+              toggle.setAttribute('aria-expanded', 'false');
+              const fields = el('div', {className: 'ex-fields'},
                 el('div', {className: 'fields'}, field('ست', 'sets', {inputMode: 'numeric'}), field('تکرار', 'reps', {maxLength: 30}),
                   field('استراحت (ثانیه)', 'rest', {inputMode: 'numeric'})),
                 notes);
-              itemsWrap.append(row);
+              const applyOpen = open => {
+                meta.textContent = itemSummary(it);
+                fields.hidden = !open;
+                toggle.classList.toggle('open', open);
+                toggle.setAttribute('aria-expanded', String(open));
+                toggle.title = open ? 'بستن ویرایش حرکت' : 'ویرایش حرکت';
+              };
+              toggle.onclick = () => {
+                itemOpen.set(it, !isOpen(it));
+                applyOpen(isOpen(it));
+                syncToggleAll();
+              };
+              applyOpen(isOpen(it));
+              const head = el('div', {className: 'ex-head'}, toggle,
+                iconBtn('trash', 'حذف حرکت', () => { s.items.splice(ii, 1); itemOpen.delete(it); renderItems(); }, 'iconbtn'));
+              itemsWrap.append(el('div', {className: 'item col ex-item'}, head, fields));
             });
+            syncToggleAll();
           };
+          search.oninput = () => { query = search.value.trim(); renderItems(); };
           renderItems();
           const head = el('div', {className: 'head'}, T('h3', `جلسه ${fa(si + 1)}`),
             btn('افزودن حرکت', () => openExercisePicker(exs => {
-              exs.forEach(ex => s.items.push({id: ex.id, name: ex.name, sets: '', reps: '', rest: '', notes: ''})); renderItems();
+              const start = s.items.length;
+              exs.forEach(ex => s.items.push({id: ex.id, name: ex.name, sets: '', reps: '', rest: '', notes: ''}));
+              if (exs.length) itemOpen.set(s.items[start], true);
+              search.value = ''; query = '';
+              renderItems();
+              const target = itemsWrap.children[start];
+              if (target && target.scrollIntoView) requestAnimationFrame(() => target.scrollIntoView({behavior: 'smooth', block: 'nearest'}));
             }), 'sm', 'plus'));
-          const box = el('div', {className: 'session'}, head, st, sn, itemsWrap);
+          const box = el('div', {className: 'session'}, head, st, sn, tools, itemsWrap);
           if (state.sessions.length > 1) {
             box.append(btn('حذف جلسه', async () => {
               if (s.items.length && !await confirmDialog({title: 'حذف جلسه', text: 'این جلسه و حرکاتش حذف شود؟', confirmText: 'حذف', danger: true})) return;
@@ -843,11 +979,12 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
           }
           sessionsWrap.append(box);
         });
+        syncSummary();
       };
       renderSessions();
-      m.append(sessionsWrap,
+      m.append(summaryLine, sessionsNav, sessionsWrap,
         btn('افزودن جلسه‌ی تمرین', () => { state.sessions.push({title: '', notes: '', items: []}); renderSessions(); }, 'alt', 'plus'));
-      m.append(el('div', {className: 'savebar'},
+      m.append(el('div', {className: 'savebar'}, 
         btn(mode === 'edit' ? 'ذخیره‌ی تغییرات (۱ اعتبار)' : 'ذخیره‌ی برنامه (۱ اعتبار)', async () => {
           if (!state.title.trim()) throw new Error('نام برنامه را وارد کنید.');
           if (state.sessions.some(s => !s.items.length)) throw new Error('هر جلسه باید حداقل یک حرکت داشته باشد.');
