@@ -546,7 +546,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
 
     # ---------------- shop / invoices ----------------
     async def shop(request, s, who, _):
-        await pay.ensure_default_products(s)
+        await pay.ensure_default_products(s, settings)
         products = await pay.list_products(s, kind="credits", active_only=True)
         sub_products = await pay.list_products(s, kind="subscription", active_only=True)
         coach = who if isinstance(who, Coach) else None
@@ -559,12 +559,12 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         monthly_p = next((p for p in sub_products if p.plan == Plan.MONTHLY), None)
         yearly_p = next((p for p in sub_products if p.plan == Plan.YEARLY), None)
         return {
-            "monthly": monthly_p.price if monthly_p else 0,
-            "yearly": yearly_p.price if yearly_p else 0,
+            "monthly": monthly_p.price if monthly_p else await cfg.get_value(s, settings, "price_monthly"),
+            "yearly": yearly_p.price if yearly_p else await cfg.get_value(s, settings, "price_yearly"),
             "subscriptions": [{"id": p.id, "code": p.code, "title": p.title, "plan": p.plan.value,
                                "price": p.price, "days": subs.PLAN_DAYS.get(p.plan, 30)} for p in sub_products],
-            "card": format_card(await cfg.get_value(s, "card_number") or ""),
-            "card_owner": await cfg.get_value(s, "card_owner") or "",
+            "card": format_card(await cfg.get_value(s, settings, "card_number") or ""),
+            "card_owner": await cfg.get_value(s, settings, "card_owner") or "",
             "credits": credit_service.PER_SUBSCRIPTION,
             "packages": [{"id": p.id, "code": p.code, "title": p.title, "credits": p.credits,
                           "price": p.price} for p in products],
@@ -848,7 +848,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     # ---------------- admin: products ----------------
     async def admin_products(request, s, admin, tg_id):
         if request.method == "GET":
-            await pay.ensure_default_products(s)
+            await pay.ensure_default_products(s, settings)
             return [{"id": p.id, "code": p.code, "kind": p.kind,
                      "plan": p.plan.value if p.plan else None, "title": p.title, "credits": p.credits,
                      "price": p.price, "active": p.active, "sort": p.sort} for p in await pay.list_products(s, active_only=False)]
@@ -1145,7 +1145,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         upload = form.get("file")
         if upload is None or not getattr(upload, "file", None) or kind not in es.FILE_KINDS:
             raise ps.ProgramError("فایل رسانه را بفرستید.")
-        limit = min(int(await cfg.get_value(s, "max_upload_mb")) * 1048576, 20 * 1048576)
+        limit = min(int(await cfg.get_value(s, settings, "max_upload_mb")) * 1048576, 20 * 1048576)
         if kind == "image":
             limit = min(limit, es.MAX_IMAGE_BYTES)
         raw = upload.file.read(limit + 1)
