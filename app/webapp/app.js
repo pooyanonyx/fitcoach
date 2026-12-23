@@ -846,7 +846,7 @@ async function openPlanLinkModal(p, refresh) {
     body.append(el('div', {}, el('h3', {}, ico('link'), `لینک برنامه «${d.title}»`), T('p', me.linkRules || '', 'muted small'),
       d.until ? T('p', 'لینک فعال تا ' + d.until, 'tag ok') : T('p', 'لینکی ساخته نشده است.', 'muted small')));
     body.append(el('div', {className: 'btnrow'},
-      btn('ساخت / نمایش لینک', async () => {
+      btn('ساخت لینک عمومی و اشتراک‌گذاری', async () => {
         if (!await confirmDialog({title: 'ساخت لینک', text: (me.linkRules || '') + '\nلینک همیشه آخرین نسخه‌ی ذخیره‌شده را نشان می‌دهد. ادامه می‌دهید؟', confirmText: 'ادامه'})) return;
         const {url, until} = await api(`plans/${p.id}/link`, 'POST');
         const input = el('input', {value: url, readOnly: true, dir: 'ltr'});
@@ -857,7 +857,7 @@ async function openPlanLinkModal(p, refresh) {
               if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟ صفحه‌ی ورزشکار دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
               await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
             }, 'bad', 'ban'))));
-      }),
+      }, 'wide', 'link'),
       d.has_link ? btn('لغو لینک', async () => {
         if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟', confirmText: 'بله', danger: true})) return;
         await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
@@ -1182,11 +1182,12 @@ const PAGES = {
       d.athlete_name ? T('p', [d.athlete_name, d.athlete_weight && faText(d.athlete_weight) + ' کیلو', d.athlete_height && faText(d.athlete_height) + ' سانت'].filter(Boolean).join(' · '), 'small') : null,
       d.notes ? T('p', d.notes, 'muted pre') : null,
       d.retention ? el('p', {className: 'iclab muted'}, ico('clock'), T('span', `ماندگاری تا ${d.retention}`)) : null,
+      btn('🔗 اشتراک‌گذاری با لینک عمومی', () => openPlanLinkModal(p, refresh), 'wide', 'link'),
+      T('p', 'لینک عمومی گزینه‌ی اصلی اشتراک‌گذاری برنامه است و همیشه آخرین نسخه‌ی ذخیره‌شده را نشان می‌دهد.', 'muted small'),
       el('div', {className: 'btnrow'},
-        btn('ویرایش', () => openEditConfirm(p), 'sm', 'edit'),
-        btn('کپی', () => openCopyFlow(p), 'sm alt', 'copy'),
-        btn('لینک اشتراک', () => openPlanLinkModal(p, refresh), 'sm alt', 'link')),
-      T('h4', 'خروجی در چت ربات'),
+        btn('ویرایش', () => openEditConfirm(p), 'sm alt', 'edit'),
+        btn('کپی', () => openCopyFlow(p), 'sm alt', 'copy')),
+      T('h4', 'خروجی در چت ربات (گزینه‌ی فرعی)'),
       el('div', {className: 'btnrow'}, ...['pdf', 'xlsx', 'txt', 'html'].map(k => btn(k.toUpperCase(), () => exportPlan(p, k), 'alt sm')))));
     d.sessionsData.forEach(s => {
       const c = card(T('h3', s.label || 'حرکات'), s.notes ? T('p', s.notes, 'muted pre') : null);

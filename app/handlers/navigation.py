@@ -15,7 +15,7 @@ from app.bot.keyboards import menus as M
 from app.bot.states import CoachStates, UserStates
 from app.config import Settings
 from app.database.models import Role, User
-from app.handlers.helpers import btn, current_coach, kb, reusable, show
+from app.handlers.helpers import app_row, btn, current_coach, kb, reusable, show
 from app.security.authorization import AuthContext
 from app.services import credit_service, referral_service as refs, subscription_service as subs
 from app.services import settings_service as cfg, ticket_service as tickets, wallet_service as wallet
@@ -41,7 +41,7 @@ def _allowed_category(role: Role | None, key: str) -> bool:
         return role is None
     return False
 
-def main_menu_kb(role: Role | None, active: bool = True) -> InlineKeyboardMarkup | None:
+def main_menu_kb(role: Role | None, active: bool = True, app_url: str = "") -> InlineKeyboardMarkup | None:
     """Inline main menu for the role. Only categories of that role are shown."""
     if not active:
         return None
@@ -57,6 +57,9 @@ def main_menu_kb(role: Role | None, active: bool = True) -> InlineKeyboardMarkup
         items = [("🛒 خرید اشتراک", "buy"), ("🧾 فاکتورهای من", "invoices"),
                  ("🔑 وارد کردن کد", "code"), ("🎫 پشتیبانی", "support")]
     rows = []
+    app_button = app_row(app_url)
+    if app_button:   # گزینه‌ی باز کردن Mini App همیشه بالای منو
+        rows.append(app_button)
     for i in range(0, len(items), 2):
         row = [btn(items[i][0], f"nv:c:{items[i][1]}")]
         if i + 1 < len(items):
@@ -128,7 +131,7 @@ def _submenu_rows(key: str) -> tuple[str, list] | None:
 async def _render_category(target, key: str, session: AsyncSession, auth: AuthContext,
                            state: FSMContext, settings: Settings, role: Role | None) -> None:
     if not _allowed_category(role, key) or (role is None and not auth.is_active):
-        await show(target, "این بخش برای نقش شما در دسترس نیست.", main_menu_kb(role, auth.is_active))
+        await show(target, "این بخش برای نقش شما در دسترس نیست.", main_menu_kb(role, auth.is_active, settings.public_base_url))
         return
     if key == "support":
         from app.handlers import support
@@ -172,7 +175,7 @@ async def _render_category(target, key: str, session: AsyncSession, auth: AuthCo
         return
     data = _submenu_rows(key)
     if data is None:
-        await show(target, "این بخش در دسترس نیست.", main_menu_kb(role))
+        await show(target, "این بخش در دسترس نیست.", main_menu_kb(role, app_url=settings.public_base_url))
         return
     title, rows = data
     await show(target, title, kb(rows))
@@ -187,7 +190,7 @@ async def coach_message(message: Message, session: AsyncSession, auth: AuthConte
         await _render_category(message, key, session, auth, state, settings, Role.COACH)
     else:
         from app.handlers.common import unknown_message
-        await unknown_message(message, Role.COACH, auth)
+        await unknown_message(message, Role.COACH, auth, settings)
 
 
 @router.message(RoleFilter(Role.ADMIN), F.text.in_(set(ADMIN_KEYS.values())))
@@ -199,7 +202,7 @@ async def admin_message(message: Message, session: AsyncSession, auth: AuthConte
         await _render_category(message, key, session, auth, state, settings, Role.ADMIN)
     else:
         from app.handlers.common import unknown_message
-        await unknown_message(message, Role.ADMIN, auth)
+        await unknown_message(message, Role.ADMIN, auth, settings)
 
 
 @router.message(F.text == M.V_BUY)
@@ -218,16 +221,17 @@ async def category_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
 
 
 @router.callback_query(F.data == "nv:home")
-async def home_cb(cb: CallbackQuery, state: FSMContext, auth: AuthContext):
+async def home_cb(cb: CallbackQuery, state: FSMContext, auth: AuthContext, settings: Settings):
     await state.clear()
-    await show(cb, "<b>🏠 منوی اصلی</b>\nیکی از دسته‌ها را انتخاب کنید:", main_menu_kb(auth.role, auth.is_active))
+    await show(cb, "<b>🏠 منوی اصلی</b>\nیکی از دسته‌ها را انتخاب کنید:",
+               main_menu_kb(auth.role, auth.is_active, settings.public_base_url))
 
 
 @router.callback_query(F.data == "nv:cancel")
-async def cancel_cb(cb: CallbackQuery, state: FSMContext, auth: AuthContext):
+async def cancel_cb(cb: CallbackQuery, state: FSMContext, auth: AuthContext, settings: Settings):
     await state.clear()
     await show(cb, "عملیات لغو شد. داده‌ای ذخیره یا اعتباری مصرف نشد.",
-               main_menu_kb(auth.role, auth.is_active), toast="لغو شد.")
+               main_menu_kb(auth.role, auth.is_active, settings.public_base_url), toast="لغو شد.")
 
 
 @router.callback_query(F.data == "nv:help")

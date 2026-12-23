@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +14,22 @@ log = logging.getLogger(__name__)
 PER_PAGE = 8
 
 BTN_CANCEL = "❌ انصراف"
+
+
+OPEN_APP_TEXT = "🏋️ باز کردن Fit Coach"
+
+
+def app_row(public_base_url: str) -> list[InlineKeyboardButton]:
+    """دکمه‌ی باز کردن Mini App؛ اگر آدرس وب تنظیم نشده باشد خالی است."""
+    base = (public_base_url or "").rstrip("/")
+    if not base:
+        return []
+    return [InlineKeyboardButton(text=OPEN_APP_TEXT, web_app=WebAppInfo(url=f"{base}/app"))]
+
+
+def app_kb(public_base_url: str) -> InlineKeyboardMarkup | None:
+    row = app_row(public_base_url)
+    return kb([row]) if row else None
 
 
 def btn(text: str, data: str) -> InlineKeyboardButton:

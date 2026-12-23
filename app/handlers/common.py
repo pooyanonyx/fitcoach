@@ -7,14 +7,14 @@ from urllib.parse import quote
 from aiogram import Bot, F, Router
 from aiogram.filters import BaseFilter, Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
+from aiogram.types import CallbackQuery, Message
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.keyboards.menus import BACK, V_CODE, V_REF, back_keyboard, menu_for_role
 from app.bot.states import UserStates
 from app.config import Settings
-from app.handlers.helpers import answer_cb
+from app.handlers.helpers import answer_cb, app_kb
 from app.database.models import Coach, Role, User
 from app.security.authorization import INACTIVE, AuthContext
 from app.services import code_service, exercise_service as es, public_links, referral_service as refs, settings_service as cfg
@@ -63,7 +63,8 @@ async def try_redeem(message: Message, session: AsyncSession, user: User, raw: s
                      "حساب شما دائمی می‌شود و داده‌هایتان حفظ می‌شود.")
     await message.answer(WELCOME[new_role] + extra, reply_markup=menu_for_role(new_role))
     from app.handlers.navigation import main_menu_kb
-    await message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(new_role))
+    await message.answer("یکی از دسته‌ها را انتخاب کنید:",
+                         reply_markup=main_menu_kb(new_role, app_url=settings.public_base_url))
     if new_role == Role.ATHLETE and coach_id:
         coach = await session.get(Coach, coach_id)
         await safe_send(bot, coach.user.telegram_id, f"🎉 ورزشکار جدید به شما پیوست: {esc(user.full_name)}")
@@ -76,6 +77,9 @@ async def code_entry(message: Message, session: AsyncSession, current_user: User
         await try_redeem(message, session, current_user, message.text, settings, bot)
     else:
         await message.answer(NOT_ACTIVATED, reply_markup=menu_for_role(None))
+        from app.handlers.navigation import main_menu_kb
+        await message.answer("یکی از دسته‌ها را انتخاب کنید:",
+                             reply_markup=main_menu_kb(None, True, settings.public_base_url))
 
 
 async def code_ask(message: Message, state: FSMContext) -> None:
@@ -91,27 +95,31 @@ async def code_submit(message: Message, state: FSMContext, session: AsyncSession
 
 
 async def open_app(message: Message, settings: Settings) -> None:
-    if not settings.public_base_url:
+    markup = app_kb(settings.public_base_url)
+    if markup is None:
         await message.answer("Mini App هنوز فعال نشده است.")
         return
-    await message.answer("🏋️ Fit Coach را باز کنید:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🏋️ باز کردن Fit Coach", web_app=WebAppInfo(url=f"{settings.public_base_url}/app"))]]))
+    await message.answer("🏋️ Fit Coach را باز کنید:", reply_markup=markup)
 
 
-async def go_home(message: Message, state: FSMContext, role: Role | None, auth: AuthContext) -> None:
+async def go_home(message: Message, state: FSMContext, role: Role | None, auth: AuthContext,
+                  settings: Settings) -> None:
     await state.clear()
     await message.answer("منوی اصلی:", reply_markup=menu_for_role(role, auth.is_active))
     from app.handlers.navigation import main_menu_kb
     if auth.is_active:
-        await message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(role, auth.is_active))
+        await message.answer("یکی از دسته‌ها را انتخاب کنید:",
+                             reply_markup=main_menu_kb(role, auth.is_active, settings.public_base_url))
 
 
-async def go_home_cb(cb: CallbackQuery, state: FSMContext, role: Role | None, auth: AuthContext) -> None:
+async def go_home_cb(cb: CallbackQuery, state: FSMContext, role: Role | None, auth: AuthContext,
+                     settings: Settings) -> None:
     await state.clear()
     await cb.message.answer("منوی اصلی:", reply_markup=menu_for_role(role, auth.is_active))
     from app.handlers.navigation import main_menu_kb
     if auth.is_active:
-        await cb.message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(role, auth.is_active))
+        await cb.message.answer("یکی از دسته‌ها را انتخاب کنید:",
+                                reply_markup=main_menu_kb(role, auth.is_active, settings.public_base_url))
     await answer_cb(cb)
 
 
@@ -129,6 +137,10 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
             await message.answer("⚠️ کد معرف معتبر نیست.")
         if role is None:
             await message.answer(NOT_ACTIVATED, reply_markup=menu_for_role(None))
+            if auth.is_active:
+                from app.handlers.navigation import main_menu_kb
+                await message.answer("یکی از دسته‌ها را انتخاب کنید:",
+                                     reply_markup=main_menu_kb(None, True, settings.public_base_url))
         return
     public = re.fullmatch(r"g_([A-Za-z0-9_-]{22})", command.args or "")
     if public:   # لینک عمومی: بدون ثبت‌نام و کد؛ فقط GIF و نام همان حرکت، بدون هیچ دکمه‌ای
@@ -153,11 +165,13 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
         await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None, auth.is_active))
         if auth.is_active:
             from app.handlers.navigation import main_menu_kb
-            await message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(None, True))
+            await message.answer("یکی از دسته‌ها را انتخاب کنید:",
+                                 reply_markup=main_menu_kb(None, True, settings.public_base_url))
         return
     await message.answer(WELCOME[role], reply_markup=menu_for_role(role))
     from app.handlers.navigation import main_menu_kb
-    await message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=main_menu_kb(role))
+    await message.answer("یکی از دسته‌ها را انتخاب کنید:",
+                         reply_markup=main_menu_kb(role, app_url=settings.public_base_url))
 
 
 async def show_shared(message: Message, session: AsyncSession, bot: Bot, files: LocalStorage,
@@ -177,11 +191,17 @@ async def show_shared(message: Message, session: AsyncSession, bot: Bot, files: 
         await send_exercise_media(bot, files, message.chat.id, ex)
 
 
-async def unknown_message(message: Message, role: Role | None, auth: AuthContext) -> None:
+async def unknown_message(message: Message, role: Role | None, auth: AuthContext,
+                          settings: Settings | None = None) -> None:
     if role is None:
         await message.answer(_no_role_text(auth), reply_markup=menu_for_role(None, auth.is_active))
-        return
-    await message.answer(UNKNOWN_MESSAGE, reply_markup=menu_for_role(role))
+    else:
+        await message.answer(UNKNOWN_MESSAGE, reply_markup=menu_for_role(role))
+    if settings is not None and auth.is_active:
+        from app.handlers.navigation import main_menu_kb
+        markup = main_menu_kb(role, True, settings.public_base_url)
+        if markup is not None:
+            await message.answer("یکی از دسته‌ها را انتخاب کنید:", reply_markup=markup)
 
 
 async def unknown_callback(callback: CallbackQuery) -> None:
