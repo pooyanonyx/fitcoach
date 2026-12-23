@@ -6,6 +6,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 
 from aiogram.types import BufferedInputFile
@@ -13,7 +17,7 @@ from aiohttp import web
 from sqlalchemy import func, select
 
 from app.database.models import (
-    Athlete, Coach, DiscountCode, Exercise, ExportQuota, Invoice, InvoiceStatus, Plan, Product, Program,
+    ActivityEvent, Coach, CreditEntry, DiscountCode, Exercise, ExportQuota, Invoice, InvoiceStatus, Plan, Product, Program,
     Referral, Role, User, WalletTransaction,
 )
 from app.handlers.coach.subscription import _notify_admins
@@ -28,13 +32,13 @@ from app.services import (
 from app.services.notification_service import safe_send
 from app.services.storage import LocalStorage
 from datetime import timedelta
-from app.utils.dates import as_utc, fmt_date, utcnow
+from app.utils.dates import TEHRAN, as_utc, fmt_date, utcnow
 from app.utils.text import clean_text, format_card
 from app.webapp.auth import validate
 
 STATIC = Path(__file__).parent
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; object-src 'none'; "
-       "img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'")
+       "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; style-src 'self' 'unsafe-inline'")
 HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": CSP}
 MEDIA_TYPES = {"gif": "image/gif", "mp4": "video/mp4", "jpg": "image/jpeg", "png": "image/png"}
@@ -47,10 +51,29 @@ def fail(status: int, text: str):
     return web.json_response({"error": text}, status=status, headers=HEAD)
 
 
-def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot, settings) -> None:
-    locks: dict[int, asyncio.Lock] = {}
+FONTS = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+# Endpoints where repeated calls can be used to guess discount / referral codes or spam invoices.
+LIMITED = ("/api/checkout/quote", "/api/referral/apply", "/api/invoices")
+RATE, WINDOW = 30, 60.0
 
-    def lock_for(key: int) -> asyncio.Lock:
+
+def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot, settings) -> None:
+    locks: dict = {}
+    hits: dict[int, deque] = defaultdict(deque)
+
+    def too_many(tg_id: int) -> bool:
+        now, q = time.monotonic(), hits[tg_id]
+        while q and now - q[0] > WINDOW:
+            q.popleft()
+        if len(q) >= RATE:
+            return True
+        q.append(now)
+        return False
+
+    def digest(body: dict) -> str:
+        return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
+
+    def lock_for(key) -> asyncio.Lock:
         if key not in locks:
             locks[key] = asyncio.Lock()
         return locks[key]
@@ -65,6 +88,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             if ident is None:
                 return fail(401, "نشست معتبر نیست؛ Mini App را از داخل ربات دوباره باز کنید.")
             tg_id = ident["id"]
+            if request.method == "POST" and request.path in LIMITED and too_many(tg_id):
+                return fail(429, "درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.")
             try:
                 async with session_factory() as s:
                     user = await user_service.get_or_create_user(
@@ -140,6 +165,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 "open": i.status == InvoiceStatus.PENDING and not pay.is_expired(i),
                 "reject_reason": i.reject_reason, "created": fmt_date(i.created_at, True),
                 "who": i.coach.user.full_name or str(i.coach.user.telegram_id),
+                "card": format_card(i.card_number or ""), "card_owner": i.card_owner or "",   # snapshot at issue
                 "text": i.receipt_text, "has_receipt": bool(i.receipt_path or i.receipt_file_id),
                 "receipt_hash": i.receipt_hash}
 
@@ -221,7 +247,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             raise ps.ProgramError("نام نمایشی خیلی کوتاه است.")
         old = who.display_name
         who.display_name = name
-        await activity_service.record(session, actor_user_id=who.user_id, target_coach_id=who.id,
+        await activity_service.record(s, actor_user_id=who.user_id, target_coach_id=who.id,
                                      event_type="profile.updated", entity_type="coach", entity_id=str(who.id),
                                      summary="نام نمایشی تغییر کرد", old_value={"display_name": old},
                                      new_value={"display_name": name})
@@ -241,6 +267,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def _apply_sessions(s, p, sessions, notes_fallback=None):
         if not isinstance(sessions, list) or not 1 <= len(sessions) <= ps.MAX_SESSIONS:
             raise ps.ProgramError(f"بین ۱ تا {ps.MAX_SESSIONS} جلسه لازم است.")
+        # Exercises archived after being added stay editable in this plan (never addable elsewhere).
+        kept = {it.exercise_id: it.exercise for it in p.items
+                if it.exercise is not None and it.exercise.coach_id is None}
         for it in list(p.items):
             p.items.remove(it)   # delete-orphan
         await s.flush()
@@ -263,10 +292,11 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             if not isinstance(items, list) or len(items) > ps.MAX_ITEMS:
                 raise ps.ProgramError(f"تعداد حرکات هر جلسه حداکثر {ps.MAX_ITEMS} است.")
             for it in items:
-                ex = await es.get_central(s, int(it.get("id") or it.get("exercise_id") or 0))
+                ex_id = int(it.get("id") or it.get("exercise_id") or 0)
+                ex = await es.get_central(s, ex_id) or kept.get(ex_id)
                 if ex is None:
                     raise ps.ProgramError("یکی از حرکات دیگر در کتابخانه نیست.")
-                item = await ps.add_exercise(s, p, ex, day_id)
+                item = await ps.add_exercise(s, p, ex, day_id, allow_archived=ex_id in kept)
                 sets = str(it.get("sets") or "").strip()
                 rest = str(it.get("rest") or "").strip()
                 reps = str(it.get("reps") or "").strip()[:30] or None
@@ -292,6 +322,16 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             title = " ".join(str(body.get("title") or "").split())[:120]
             if len(title) < 2:
                 raise ps.ProgramError("نام برنامه خیلی کوتاه است.")
+            # A repeated identical request (double tap, network retry) returns the plan already made.
+            request_hash = digest({k: v for k, v in body.items() if k != "edit_id"})
+            last = (await s.execute(select(ActivityEvent).where(
+                ActivityEvent.target_coach_id == coach.id, ActivityEvent.event_type == "plan.created")
+                .order_by(ActivityEvent.id.desc()).limit(1))).scalar_one_or_none()
+            if (last is not None and (last.new_value or {}).get("request") == request_hash
+                    and (utcnow() - as_utc(last.created_at)).total_seconds() < 40):
+                done = await ps.get_for_coach(s, coach.id, int(last.entity_id), fresh=True)
+                if done is not None:
+                    return await plan_detail_for(s, done)
             if body.get("copy_from"):
                 src = await ps.get_for_coach(s, coach.id, int(body["copy_from"]), fresh=True)
                 if src is None:
@@ -307,13 +347,6 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                     await _apply_sessions(s, p, body["sessions"], notes_fallback=False)
             else:
                 name, weight, height, notes = _athlete_from_body(body)
-                # دو کلیک سریع با همان عنوان = همان برنامه (مصرف دوباره‌ی اعتبار نمی‌شود)
-                recent, _ = await ps.list_for_coach(s, coach.id, limit=1)
-                recent_plan = recent[0] if recent else None
-                if (recent_plan and recent_plan.title == title
-                        and recent_plan.confirmed_at and recent_plan.temp
-                        and (ps.utcnow() - as_utc(recent_plan.confirmed_at)).total_seconds() < 40):
-                    return await plan_detail_for(s, recent[0])
                 p = await ps.create_draft(s, coach.id, None)
                 await ps.set_title(s, p, title)
                 if any(k in body for k in ("athlete", "athlete_name", "athlete_weight", "athlete_height", "athlete_notes")):
@@ -325,7 +358,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             plan_links.touch(p)
             await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
                                          event_type="plan.created", entity_type="program", entity_id=str(p.id),
-                                         summary=f"برنامه {title} ساخته شد")
+                                         summary=f"برنامه {title} ساخته شد",
+                                         new_value={"request": request_hash})
             await s.commit()
             return await plan_detail_for(s, p)
 
@@ -343,6 +377,13 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                       "athlete_notes": p.athlete_notes, "has_link": bool(p.share_token),
                       "sessionsData": sessions}
 
+    def plan_state(p: Program) -> list:
+        """Everything a coach can edit, without row ids (saving recreates them)."""
+        return [p.title, p.notes, p.athlete_id, p.athlete_name, p.athlete_weight, p.athlete_height, p.athlete_notes,
+                [[d.title if d else "", d.notes if d else None,
+                  [[i.exercise_id, i.sets, i.reps, i.rest_seconds, i.notes] for i in items]]
+                 for _, d, items in ps.sessions(p, with_empty=True)]]
+
     async def edit_plan(request, s, coach, _):
         body = await request.json()
         async with lock_for(coach.id):
@@ -353,6 +394,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             was_confirmed = p.confirmed_at is not None
             # ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد؛ edit_id از کلاینت برای جلوگیری از شارژ دوباره است
             edit_id = str(body.get("edit_id") or "").strip()[:40] or None
+            before = plan_state(p)
             has_athlete_fields = any(k in body for k in ("athlete", "athlete_name", "athlete_weight",
                                                          "athlete_height", "athlete_notes"))
             if "athlete" in body or "athlete_name" in body:
@@ -375,7 +417,13 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 if not p.items:
                     raise ps.ProgramError("برنامه باید حداقل یک حرکت داشته باشد.")
                 if was_confirmed:
-                    await ps.charge_edit(s, p, edit_id)
+                    token = edit_id
+                    # Replaying an id is free only if nothing changes; new changes are a new paid edit.
+                    after = plan_state(p)
+                    if edit_id and after != before and (await s.execute(select(CreditEntry.id).where(
+                            CreditEntry.ref == f"edit:{p.id}:{edit_id}"[:60]))).first():
+                        token = digest({"id": edit_id, "state": after})
+                    await ps.charge_edit(s, p, token)
             if p.confirmed_at is not None:
                 plan_links.touch(p)
             await s.commit()
@@ -404,6 +452,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         ent = await entitlement_service.for_coach(s, coach)
         if not ent.can_generate_offline_export:
             raise ps.ProgramError("خروجی آفلاین در دوره‌ی آزمایشی در دسترس نیست.")
+        if ps.is_building(p):
+            raise ps.ProgramError("ابتدا برنامه را تأیید و ذخیره کنید.")
         quota = await eqs.reserve(s, coach.id, kind)
         try:
             if kind == "html":
@@ -556,14 +606,15 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def new_invoice(request, s, who, _):
         user = who if isinstance(who, User) else who.user
         body = await request.json()
-        coach = await pay.coach_for_purchase(s, user.id)
-        plan = Plan(body["plan"]) if body.get("plan") else None
-        inv = await pay.create_invoice(s, settings, coach.id, plan,
-                                       product_id=int(body["product_id"]) if body.get("product_id") else None,
-                                       use_wallet=bool(body.get("use_wallet", True)),
-                                       discount_code=str(body.get("discount_code") or "") or None,
-                                       referral_code=str(body.get("referral_code") or "") or None)
-        await s.commit()
+        async with lock_for(("invoice", user.id)):
+            coach = await pay.coach_for_purchase(s, user.id)
+            plan = Plan(body["plan"]) if body.get("plan") else None
+            inv = await pay.create_invoice(s, settings, coach.id, plan,
+                                           product_id=int(body["product_id"]) if body.get("product_id") else None,
+                                           use_wallet=bool(body.get("use_wallet", True)),
+                                           discount_code=str(body.get("discount_code") or "") or None,
+                                           referral_code=str(body.get("referral_code") or "") or None)
+            await s.commit()
         return inv_json(inv) | {"card": format_card(inv.card_number or ""),
                                 "card_owner": inv.card_owner or ""}
 
@@ -651,7 +702,11 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def admin_payments(request, s, admin, _):
         rows = (await s.execute(select(Invoice).where(Invoice.status == InvoiceStatus.RECEIPT_SENT)
                                 .order_by(Invoice.id))).scalars().all()
-        return [inv_json(i) for i in rows]
+        out = []
+        for i in rows:
+            dup = await pay.find_duplicate(s, i.receipt_hash, i.id) if i.receipt_hash else None
+            out.append(inv_json(i) | {"duplicate_of": dup.id if dup else None})
+        return out
 
     async def admin_invoices(request, s, admin, _):
         status = request.query.get("status")
@@ -864,7 +919,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         days = int(request.query.get("days", "30") or 30)
         days = max(1, min(days, 365))
         since = utcnow() - timedelta(days=days)
-        since_today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        since_today = utcnow().astimezone(TEHRAN).replace(hour=0, minute=0, second=0, microsecond=0)
         since_week = utcnow() - timedelta(days=7)
         since_month = utcnow() - timedelta(days=30)
         coaches = (await s.execute(select(Coach).join(User, User.id == Coach.user_id)
@@ -874,8 +929,11 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         demo_active = 0
         no_access = 0
         expiring_soon = 0
+        ends = {cid: as_utc(end) for cid, end in (await s.execute(
+            select(subs.Subscription.coach_id, func.max(subs.Subscription.ends_at))
+            .group_by(subs.Subscription.coach_id))).all()}
         for c in coaches:
-            e = await subs.active_until(s, c.id)
+            e = ends.get(c.id)
             demo = c.demo_expires_at is not None and c.demo_converted_at is None and as_utc(c.demo_expires_at) > utcnow()
             paid = (not demo) and (e is not None and e > utcnow())
             if demo:
@@ -889,7 +947,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         expired_subs = 0
         for c in coaches:
             demo = c.demo_expires_at is not None and c.demo_converted_at is None and as_utc(c.demo_expires_at) > utcnow()
-            end = await subs.active_until(s, c.id)
+            end = ends.get(c.id)
             if (not demo) and end is not None and end <= utcnow():
                 expired_subs += 1
         new_coaches = (await s.execute(select(func.count()).select_from(User)
@@ -908,7 +966,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         referrals_since = (await s.execute(select(func.count()).select_from(Referral)
                             .where(Referral.status == "REWARDED", Referral.qualified_at >= since))).scalar_one()
         invoices = (await s.execute(select(Invoice))).scalars().all()
-        pending_invoices = [i for i in invoices if i.status == InvoiceStatus.PENDING]
+        pending_invoices = [i for i in invoices if i.status == InvoiceStatus.RECEIPT_SENT]
         approved_invoices = [i for i in invoices if i.status == InvoiceStatus.APPROVED]
         rejected_invoices = [i for i in invoices if i.status == InvoiceStatus.REJECTED]
         revenue_all = sum(i.amount for i in approved_invoices)
@@ -983,7 +1041,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 "max_uses": dc.max_uses, "used_count": dc.used_count, "applies_to": dc.applies_to,
                 "active": dc.active, "created": fmt_date(dc.created_at),
                 "expires_at": fmt_date(dc.expires_at, True) if dc.expires_at else None,
-                "expired": bool(dc.expires_at and dc.expires_at <= utcnow())}
+                "expired": bool(dc.expires_at and as_utc(dc.expires_at) <= utcnow())}
         if reds is not None:
             data["redemptions"] = [{"invoice_id": r.invoice_id, "coach_id": r.coach_id,
                                     "amount": r.amount, "created": fmt_date(r.created_at, True)}
@@ -1117,12 +1175,20 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
 
     def static(name, kind):
         async def serve(_request):
-            return web.Response(text=(STATIC / name).read_text("utf-8"), content_type=kind, headers=HEAD)
+            res = web.Response(text=(STATIC / name).read_text("utf-8"), content_type=kind, headers=HEAD)
+            res.enable_compression()
+            return res
         return serve
+
+    async def font(request):
+        return web.FileResponse(FONTS / request.match_info["name"], headers={
+            "Cache-Control": "public, max-age=2592000, immutable", "X-Content-Type-Options": "nosniff"})
 
     r = app.router
     r.add_get("/app", static("index.html", "text/html"))
     r.add_get("/app.js", static("app.js", "application/javascript"))
+    r.add_get("/app.css", static("app.css", "text/css"))
+    r.add_get(r"/fonts/{name:Vazirmatn-(?:Regular|Bold)\.ttf}", font)
     # identity/profile
     r.add_get("/api/me", api(me, "any"))
     r.add_post("/api/profile", api(profile, "coach"))

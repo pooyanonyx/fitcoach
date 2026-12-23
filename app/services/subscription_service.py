@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import Plan, Subscription
+from app.database.models import Coach, Plan, Subscription
+from app.security.audit import record_audit
 from app.services import credit_service
 from app.utils.dates import as_utc, utcnow
 
@@ -38,6 +39,8 @@ async def require_active(session: AsyncSession, coach_id: int) -> None:
 async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan,
                      invoice_id: int | None = None) -> Subscription:
     """تمدید از max(اکنون، پایان فعلی) تا روزهای باقی‌مانده از دست نروند."""
+    if plan != Plan.TRIAL:   # purchases AND admin grants
+        await convert_demo(session, coach_id, plan=plan.value, invoice_id=invoice_id)
     now = utcnow()
     end = await active_until(session, coach_id)
     start = end if end and end > now else now
@@ -48,6 +51,18 @@ async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan
     if plan in (Plan.MONTHLY, Plan.YEARLY):   # تمدید: به مانده‌ی قبلی اضافه می‌شود
         await credit_service.add(session, coach_id, credit_service.PER_SUBSCRIPTION, "sub", f"sub:{sub.id}")
     return sub
+
+
+async def convert_demo(session: AsyncSession, coach_id: int, **details) -> None:
+    """Make a demo account permanent, so the demo cleanup can never delete it. Safe to call repeatedly."""
+    coach = await session.get(Coach, coach_id)
+    if coach is None or coach.demo_expires_at is None or coach.demo_converted_at is not None:
+        return
+    coach.demo_converted_at = utcnow()
+    coach.demo_expires_at = None
+    await record_audit(session, action="demo.converted", target_type="coach", target_id=coach_id,
+                       details=details or None)
+    await session.flush()
 
 
 async def set_plan_type(session: AsyncSession, coach_id: int, plan: Plan) -> int:

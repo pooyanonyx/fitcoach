@@ -1,319 +1,33 @@
 // Fit Coach Mini App — polished coaching workspace (coach / admin / visitor / athlete)
 const tg = window.Telegram.WebApp;
 const root = document.getElementById('root');
-root.classList.remove('boot');
 tg.ready(); tg.expand();
+/* Follow Telegram's theme, which can differ from the phone's. */
+function applyTheme() {
+  const dark = (tg.colorScheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  try { tg.setHeaderColor && tg.setHeaderColor('#0f766e'); tg.setBackgroundColor && tg.setBackgroundColor(dark ? '#0b1220' : '#f3f5f7'); } catch (_) {}
+}
+applyTheme();
+try { tg.onEvent && tg.onEvent('themeChanged', applyTheme); } catch (_) {}
 try {
-  tg.setHeaderColor && tg.setHeaderColor('#0f766e');
-  tg.setBackgroundColor && tg.setBackgroundColor('#f1f5f9');
   tg.disableVerticalSwipes && tg.disableVerticalSwipes();
 } catch (_) {}
 
-/* ------------------------------------------------------------------ styles */
-const css = new CSSStyleSheet();
-css.replaceSync(`
-*,*::before,*::after{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-:root{
-  --bg:#f1f5f9;--bg2:#e2e8f0;--card:#ffffff;--card2:#f8fafc;--ink:#0f172a;--soft:#64748b;
-  --line:#e2e8f0;--brand:#0f766e;--brand2:#14b8a6;--brandInk:#ffffff;--accent:#f59e0b;
-  --ok:#15803d;--okBg:#dcfce7;--bad:#b91c1c;--badBg:#fee2e2;--warn:#b45309;--warnBg:#fef3c7;
-  --info:#1d4ed8;--infoBg:#dbeafe;--radius:18px;--radiusSm:12px;
-  --shadow:0 1px 2px rgba(15,23,42,.05),0 8px 24px -12px rgba(15,23,42,.18);
-  --shadowLg:0 24px 60px -20px rgba(15,23,42,.35);
-  --ease:cubic-bezier(.22,.68,0,1);
+/* Hide the bottom bar while the on-screen keyboard is open. */
+const isTextField = n => n && n.matches && n.matches('textarea, input:not([type=checkbox]):not([type=file])');
+if (matchMedia('(pointer: coarse)').matches) {
+  document.addEventListener('focusin', e => { if (isTextField(e.target) && !e.target.readOnly) document.body.classList.add('typing'); });
+  document.addEventListener('focusout', () => setTimeout(() => {
+    if (!isTextField(document.activeElement)) document.body.classList.remove('typing');
+  }, 80));
 }
-@media (prefers-color-scheme:dark){:root{
-  --bg:#0b1220;--bg2:#0f1a2e;--card:#111c31;--card2:#152239;--ink:#e8eef7;--soft:#94a3b8;
-  --line:#22324d;--brand:#14b8a6;--brand2:#2dd4bf;--brandInk:#062a27;--accent:#fbbf24;
-  --ok:#4ade80;--okBg:#103a23;--bad:#f87171;--badBg:#3b1416;--warn:#fbbf24;--warnBg:#3a2a08;
-  --info:#93c5fd;--infoBg:#11264d;
-  --shadow:0 1px 2px rgba(0,0,0,.35),0 10px 28px -14px rgba(0,0,0,.7);
-  --shadowLg:0 24px 60px -20px rgba(0,0,0,.8);
-}}
-html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);overflow-x:clip;max-width:100%;
-  font-family:'Estedad','Inter',system-ui,sans-serif;line-height:1.75;font-size:15px;font-variant-numeric:tabular-nums;
-  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-body{min-height:100vh;background:
-  radial-gradient(1200px 400px at 100% -10%,rgba(20,184,166,.14),transparent 60%),
-  radial-gradient(900px 400px at -10% 0%,rgba(15,118,110,.10),transparent 55%),var(--bg)}
-body.modal-open{overflow:hidden}
-#root{max-width:1060px;width:100%;min-width:0;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;
-  animation:appIn .35s var(--ease)}
-@keyframes appIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-/* boot loader */
-.boot{min-height:100vh;align-items:center;justify-content:center;gap:12px;display:flex;flex-direction:column}
-.boot-logo{width:68px;height:68px;border-radius:22px;display:grid;place-items:center;font-weight:900;
-  font-size:1.5rem;color:#fff;background:linear-gradient(135deg,#0f766e,#2dd4bf);box-shadow:var(--shadowLg);
-  animation:pulse 1.6s ease-in-out infinite}
-@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
-.boot-title{font-weight:900;font-size:1.3rem;letter-spacing:.5px}
-.boot-sub{color:var(--soft);font-size:.85rem}
-.boot-bar{width:180px;height:6px;border-radius:999px;background:var(--line);overflow:hidden}
-.boot-bar span{display:block;height:100%;width:40%;border-radius:999px;background:linear-gradient(90deg,var(--brand),var(--brand2));
-  animation:slide 1.2s ease-in-out infinite}
-@keyframes slide{0%{transform:translateX(-120%)}100%{transform:translateX(320%)}}
-/* header */
-header{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px;
-  padding:calc(10px + env(safe-area-inset-top)) 14px 10px;
-  background:linear-gradient(135deg,rgba(15,118,110,.96),rgba(20,184,166,.92));
-  color:#fff;box-shadow:0 4px 24px -8px rgba(15,118,110,.55);backdrop-filter:blur(10px);min-width:0}
-header .brandmark{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-weight:900;
-  font-size:.9rem;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.28);flex:0 0 auto}
-header h1{font-size:1.02rem;margin:0;flex:1 1 auto;min-width:0;font-weight:800;display:flex;flex-direction:column;line-height:1.4;overflow:hidden}
-header h1 span{font-size:.72rem;font-weight:500;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-header .back{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:12px;
-  width:38px;height:38px;min-width:38px;cursor:pointer;padding:0;flex:0 0 auto;transition:.2s var(--ease);
-  display:inline-flex;align-items:center;justify-content:center}
-header .back .ico{width:20px;height:20px}
-header .back:hover{background:rgba(255,255,255,.28)}
-header .chip{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.25);border-radius:999px;
-  padding:4px 10px;font-size:.72rem;font-weight:700;white-space:nowrap;flex:0 0 auto}
-/* layout */
-main{flex:1;padding:16px 14px calc(104px + env(safe-area-inset-bottom));width:100%;min-width:0;max-width:100%}
-nav{position:fixed;bottom:0;left:0;right:0;z-index:25;background:color-mix(in srgb,var(--card) 90%,transparent);
-  border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);max-width:100vw;
-  box-shadow:0 -8px 30px -18px rgba(15,23,42,.35);backdrop-filter:blur(14px)}
-nav .inner{display:flex;max-width:1060px;margin:0 auto;overflow-x:auto;scrollbar-width:none;gap:2px;padding:4px 6px}
-nav .inner::-webkit-scrollbar{display:none}
-nav button{flex:1 1 0;min-width:56px;max-width:150px;background:none;border:0;color:var(--soft);padding:7px 4px 6px;font:inherit;
-  font-size:.72rem;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;border-radius:12px;
-  transition:color .2s,background .2s,transform .15s;white-space:nowrap;overflow:hidden}
-nav button .ic{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;line-height:0}
-nav button .ic .ico{width:20px;height:20px}
-nav button>span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis}
-nav button:hover{color:var(--ink);background:var(--card2);box-shadow:none}
-nav button.on{color:var(--brand);font-weight:800;background:color-mix(in srgb,var(--brand) 10%,transparent)}
-/* cards */
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;
-  margin-bottom:14px;box-shadow:var(--shadow);animation:rise .3s var(--ease) both}
-@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.card h3{margin:0 0 8px;font-size:1.02rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:800}
-.card h4{margin:12px 0 6px;font-size:.92rem;font-weight:700}
-.muted{color:var(--soft);font-size:.84rem}
-.small{font-size:.8rem}
-.grow{flex:1;min-width:0}
-.hero{background:linear-gradient(135deg,#0f766e,#14b8a6 55%,#0ea5e9);color:#fff;border:0;position:relative;overflow:hidden}
-.hero::after{content:"";position:absolute;width:220px;height:220px;border-radius:50%;
-  background:rgba(255,255,255,.12);top:-90px;left:-60px}
-.hero h2{margin:0 0 6px;font-size:1.35rem;font-weight:900;position:relative;z-index:1}
-.hero p{margin:0;opacity:.94;position:relative;z-index:1;font-size:.9rem}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
-.stat{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px;text-align:center;
-  transition:transform .2s var(--ease),box-shadow .2s}
-.stat:hover{transform:translateY(-2px);box-shadow:var(--shadow)}
-.stat .n{font-size:1.35rem;font-weight:900;color:var(--brand);letter-spacing:.2px}
-.stat .l{font-size:.76rem;color:var(--soft)}
-/* buttons */
-button,.btn{font:inherit;border-radius:var(--radiusSm);padding:10px 15px;border:0;background:var(--brand);color:var(--brandInk);
-  cursor:pointer;font-weight:700;transition:transform .15s var(--ease),filter .2s,box-shadow .2s,background .2s,opacity .2s;
-  display:inline-flex;align-items:center;justify-content:center;gap:6px}
-button:hover{filter:brightness(1.07);box-shadow:0 8px 20px -10px color-mix(in srgb,var(--brand) 70%,transparent)}
-button:active{transform:translateY(1px) scale(.99)}
-button.alt{background:var(--card);color:var(--ink);border:1px solid var(--line)}
-button.alt:hover{box-shadow:var(--shadow);background:var(--card2)}
-button.ghost{background:transparent;color:var(--brand);border:1px dashed color-mix(in srgb,var(--brand) 45%,transparent)}
-button.ok{background:var(--ok);color:#fff}
-button.bad{background:var(--bad);color:#fff}
-button.sm{padding:6px 10px;font-size:.8rem;border-radius:10px}
-button.wide{width:100%}
-button:disabled{opacity:.55;cursor:not-allowed;filter:none;box-shadow:none}
-button.loading{position:relative}
-button.loading>*{visibility:hidden}
-button.loading::after{content:"";position:absolute;inset:0;margin:auto;width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:spin .7s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-/* forms */
-input,textarea,select{font:inherit;width:100%;margin:6px 0;border-radius:var(--radiusSm);padding:11px 13px;
-  border:1px solid var(--line);background:var(--card);color:var(--ink);outline:none;transition:border-color .2s,box-shadow .2s}
-input:focus,textarea:focus,select:focus{border-color:var(--brand2);box-shadow:0 0 0 4px color-mix(in srgb,var(--brand2) 20%,transparent)}
-textarea{resize:vertical;min-height:70px}
-label{font-size:.8rem;color:var(--soft);display:block;margin-top:10px;font-weight:600}
-.row>input,.row>select,.row>.grow{flex:1;min-width:110px;margin:0}
-/* tags */
-.tag{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 10px;font-size:.75rem;font-weight:700;
-  background:color-mix(in srgb,var(--brand) 12%,transparent);color:var(--brand);border:1px solid transparent}
-.tag.ok{background:var(--okBg);color:var(--ok)}
-.tag.warn{background:var(--warnBg);color:var(--warn)}
-.tag.bad{background:var(--badBg);color:var(--bad)}
-.tag.info{background:var(--infoBg);color:var(--info)}
-/* items/lists */
-.item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radiusSm);
-  margin:7px 0;background:var(--card);transition:border-color .2s,transform .2s,box-shadow .2s}
-.item:hover{border-color:color-mix(in srgb,var(--brand) 35%,var(--line));box-shadow:var(--shadow)}
-.item .nm{font-weight:700;font-size:.92rem}
-.item .meta{font-size:.77rem;color:var(--soft)}
-.iconbtn{background:transparent;border:1px solid var(--line);color:var(--ink);padding:7px 10px;border-radius:10px;font-size:.9rem}
-.iconbtn:hover{background:var(--card2);box-shadow:none}
-.list{display:flex;flex-direction:column;gap:6px}
-.list .line{display:flex;justify-content:space-between;gap:10px;padding:9px 2px;border-bottom:1px dashed var(--line);font-size:.86rem;align-items:center}
-.list .line:last-child{border:0}
-.plus{color:var(--ok);font-weight:800}.minus{color:var(--bad);font-weight:800}
-.center{text-align:center}
-.empty{padding:28px 12px;text-align:center;color:var(--soft);display:flex;flex-direction:column;align-items:center;gap:8px}
-.empty .big{font-size:2rem}
-.skeleton{height:64px;border-radius:var(--radiusSm);margin:8px 0;
-  background:linear-gradient(90deg,var(--card2),var(--line),var(--card2));background-size:200% 100%;animation:shimmer 1.2s infinite}
-@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
-.error-box{padding:18px;border-radius:var(--radiusSm);background:var(--badBg);color:var(--bad);border:1px solid color-mix(in srgb,var(--bad) 25%,transparent)}
-/* tabs/chips */
-.pilltabs{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;padding-bottom:2px;scrollbar-width:none}
-.pilltabs::-webkit-scrollbar{display:none}
-.pilltabs button{flex:0 0 auto;border-radius:999px;background:var(--card);color:var(--ink);border:1px solid var(--line);padding:6px 13px;font-size:.8rem}
-.pilltabs button.on{background:var(--brand);color:var(--brandInk);border-color:transparent;box-shadow:0 8px 18px -10px var(--brand)}
-/* plan table */
-.ptable{width:100%;border-collapse:separate;border-spacing:0 8px;margin-top:6px}
-.ptable th{font-size:.76rem;color:var(--soft);text-align:right;padding:0 10px;font-weight:700}
-.ptable td{background:var(--card);border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:11px 10px;
-  font-size:.86rem;vertical-align:middle}
-.ptable tr td:first-child{border-right:1px solid var(--line);border-radius:0 var(--radiusSm) var(--radiusSm) 0}
-.ptable tr td:last-child{border-left:1px solid var(--line);border-radius:var(--radiusSm) 0 0 var(--radiusSm)}
-.ptable tbody tr{transition:transform .2s var(--ease)}
-.ptable tbody tr:hover{transform:translateY(-1px)}
-.ptable .plan-name{font-weight:800}
-.ptable .actions{display:flex;gap:5px;flex-wrap:wrap}
-@media (max-width:900px){
-  .ptable thead{display:none}
-  .ptable,.ptable tbody,.ptable tr,.ptable td{display:block;width:100%}
-  .ptable{border-spacing:0}
-  .ptable tr{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:12px;
-    padding:10px 12px;box-shadow:var(--shadow)}
-  .ptable td{border:0!important;border-radius:0!important;padding:5px 0;background:transparent;display:flex;
-    justify-content:space-between;gap:10px;align-items:center;text-align:left}
-  .ptable td::before{content:attr(data-label);color:var(--soft);font-size:.76rem;font-weight:700;text-align:right}
-  .ptable td.actions{justify-content:flex-start;flex-wrap:wrap;padding-top:8px;border-top:1px dashed var(--line)!important;margin-top:4px}
-  .ptable td.actions::before{display:none}
-}
-/* session editor */
-.session{border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin:10px 0;background:var(--card2)}
-.session .head{display:flex;gap:8px;align-items:center;margin-bottom:6px;justify-content:space-between}
-.session .head h4{margin:0}
-.checkout-row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:.88rem}
-.checkout-row:last-child{border:0}
-.checkout-row.total{font-weight:900;font-size:1rem;color:var(--brand)}
-/* modal */
-.overlay{position:fixed;inset:0;z-index:80;background:rgba(2,6,23,.55);backdrop-filter:blur(4px);
-  display:flex;align-items:center;justify-content:center;padding:16px;animation:fade .18s ease}
-@keyframes fade{from{opacity:0}to{opacity:1}}
-.sheet{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadowLg);
-  width:min(560px,100%);max-height:88vh;overflow:auto;padding:18px;animation:pop .24s var(--ease)}
-@keyframes pop{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
-.sheet h3{margin:0 0 8px;font-size:1.05rem;font-weight:900}
-.sheet .close{float:left}
-.preview-media{max-width:100%;max-height:46vh;border-radius:14px;display:block;margin:10px auto;background:#0001}
-.preview-empty{padding:18px;border-radius:12px;background:var(--card2);color:var(--soft);text-align:center}
-/* toast */
-#toast{position:fixed;bottom:92px;right:50%;transform:translate(50%,20px);z-index:120;background:var(--ink);color:var(--bg);
-  padding:10px 18px;border-radius:999px;font-size:.84rem;font-weight:700;opacity:0;pointer-events:none;transition:.25s var(--ease);
-  box-shadow:var(--shadowLg);max-width:90vw;text-align:center}
-#toast.show{opacity:1;transform:translate(50%,0)}
-#toast.bad{background:var(--bad);color:#fff}
-#toast.ok{background:var(--ok);color:#fff}
-/* add exercise picker */
-.picker-results{max-height:none;overflow:visible;margin-top:8px;padding-left:2px}
-.picker-sheet{display:flex;flex-direction:column;max-height:92vh}
-.picker-body{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:8px}
-.picker-footer{position:sticky;bottom:0;background:var(--card);padding:10px 0 calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);z-index:2}
-.picker-footer .btn{width:100%}
-.picker-plus{transition:background .2s,color .2s,border-color .2s}
-.picker-plus.selected{background:var(--bad);color:#fff;border-color:var(--bad)}
-.picker-plus.selected:hover{filter:brightness(1.05)}
-.catgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
-.catgrid button{background:var(--card2);color:var(--ink);border:1px solid var(--line);font-size:.78rem;padding:7px 6px;font-weight:600}
-.catgrid button.on{background:var(--brand);color:var(--brandInk);border-color:transparent}
-.exrow{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--line);border-radius:12px;margin:6px 0;
-  background:var(--card);animation:rise .2s var(--ease) both}
-.exrow .exname{font-weight:700;font-size:.9rem}
-.exrow .exmeta{font-size:.74rem;color:var(--soft)}
-.hr{height:1px;background:var(--line);margin:12px 0}
-@media (min-width:860px){
-  main{padding:22px 24px 110px}
-  header{padding:14px 24px}
-}
-/* ---- icons + responsive layout system ---- */
-.ico{width:18px;height:18px;flex:0 0 auto;display:inline-block;vertical-align:middle}
-button .ico{width:16px;height:16px}
-button.sm .ico{width:14px;height:14px}
-.btn-label{min-width:0;overflow-wrap:anywhere}
-.iclab{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
-.iclab .ico{width:15px;height:15px;color:var(--soft)}
-.checkout-row .iclab .ico{color:currentColor;opacity:.75}
-.medialist{display:inline-flex;align-items:center;gap:3px;vertical-align:middle;color:var(--soft)}
-.medialist .ico{width:14px;height:14px}
-.card,.hero,.item,.session,.sheet,.stat,.exrow,.error-box,.empty,.line,.checkout-row{min-width:0;max-width:100%}
-.card h3,.sheet h3{flex-wrap:wrap;line-height:1.5}
-.card h3>.ico,.sheet h3>.ico{color:var(--brand);width:19px;height:19px}
-.hero h2{font-size:clamp(1.15rem,4.4vw,1.35rem)}
-.hero p{overflow-wrap:anywhere}
-.empty .big{font-size:0;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;
-  background:var(--card2);color:var(--soft);border:1px solid var(--line)}
-.empty .big .ico{width:22px;height:22px}
-.stat .n{font-size:clamp(1.05rem,3.9vw,1.35rem);overflow-wrap:anywhere;line-height:1.5}
-.stat-title{font-weight:800;font-size:.9rem;margin:2px 0}
-.stat-ic{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;margin:0 auto 6px;
-  background:color-mix(in srgb,var(--brand) 10%,transparent);color:var(--brand)}
-.stat-ic .ico{width:21px;height:21px}
-.row>*,.btnrow>*,.item>*,.list .line>*,.session .head>*,.checkout-row>*,.sheet>*{min-width:0}
-.row{max-width:100%}
-.row>input,.row>select,.row>.grow,.row>label{flex:1 1 140px;min-width:0;max-width:100%}
-button,.btn{max-width:100%;white-space:normal;text-align:center;line-height:1.5;min-width:0}
-button.iconbtn{min-width:36px;min-height:36px;padding:7px}
-input,textarea,select{max-width:100%;min-width:0}
-label{overflow-wrap:anywhere}
-.item{flex-wrap:wrap}
-.item>.grow{flex:1 1 160px}
-.exrow{flex-wrap:wrap}
-.exrow>.grow{flex:1 1 150px}
-.list .line{flex-wrap:wrap;align-items:flex-start}
-.list .line>*{flex:1 1 auto}
-.checkout-row{flex-wrap:wrap;align-items:flex-start}
-.session .head{flex-wrap:wrap}
-.sheet .close{float:none;margin:0}
-.preview-media{width:auto;max-width:100%;height:auto;max-height:46vh}
-.catgrid{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}
-.catgrid button{overflow-wrap:anywhere;white-space:normal}
-.ptable td,.ptable th{overflow-wrap:anywhere}
-.ptable .actions button{flex:0 1 auto}
-h1,h2,h3,h4,p,span,div,td,th,strong{overflow-wrap:anywhere}
-@media (max-width:900px){
-  .ptable td{align-items:flex-start}
-  .ptable td>span{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;text-align:left}
-  .ptable td::before{flex:0 0 auto;max-width:45%}
-  main{padding:14px 12px calc(98px + env(safe-area-inset-bottom))}
-}
-@media (max-width:400px){
-  header{padding:calc(8px + env(safe-area-inset-top)) 10px 8px;gap:8px}
-  header .chip{display:none}
-  header .brandmark{width:34px;height:34px;font-size:.82rem}
-  main{padding:12px 10px calc(94px + env(safe-area-inset-bottom))}
-  .card{padding:13px;border-radius:16px}
-  .grid{grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px}
-  .hero h2{font-size:1.12rem}
-  .stat .n{font-size:1.1rem}
-  .catgrid{grid-template-columns:repeat(auto-fill,minmax(74px,1fr))}
-  .overlay{padding:8px}
-  .sheet{padding:14px;border-radius:18px}
-  nav button{min-width:52px;font-size:.68rem}
-}
-/* shop hierarchy: section headings are clearly not products */
-.shop-section{margin:14px 0 4px}
-.section-head{display:flex;align-items:center;gap:10px;padding:10px 4px 8px;margin-bottom:2px;border-bottom:1px solid var(--line, #dbe7e5)}
-.section-head .section-ic{width:34px;height:34px;flex:0 0 34px;border-radius:11px;display:grid;place-items:center;background:var(--card2);color:var(--brand)}
-.section-head h2{font-size:1.02rem;font-weight:800;margin:0;color:var(--ink);line-height:1.5}
-.section-head p{margin:2px 0 0}
-.product-list{display:grid;gap:10px}
-.product-card{border:1px solid var(--line);border-radius:18px;padding:14px;background:var(--card);box-shadow:var(--shadow)}
-.product-card .product-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
-.product-card .product-title{font-size:1.02rem;font-weight:800;margin:0}
-.product-card .product-desc{color:var(--soft);font-size:.8rem;margin:4px 0 0}
-.product-card .product-buy{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;justify-content:space-between}
-.product-card .price{font-size:1.08rem;font-weight:900;color:var(--brand);white-space:nowrap}
-.demo-banner{display:flex;gap:10px;align-items:flex-start;border:1px dashed var(--warn);background:var(--warnBg);color:var(--warn);border-radius:16px;padding:12px 14px;margin-bottom:10px}
-.demo-banner .ic{flex:0 0 auto;display:grid;place-items:center}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-`);
-try { document.adoptedStyleSheets = [css]; }
-catch (_) { const s = document.createElement('style'); s.textContent = css; document.head.append(s); }
+/* Persian/Arabic digits typed into numeric fields must still parse as numbers. */
+const latinDigits = s => String(s).replace(/[۰-۹٠-٩]/g, d => d.charCodeAt(0) & 15);
+document.addEventListener('input', e => {
+  const n = e.target;
+  if (n.inputMode === 'numeric' && /[۰-۹٠-٩]/.test(n.value)) n.value = latinDigits(n.value);
+}, true);
 
 /* ------------------------------------------------------------------ helpers */
 function el(tag, props = {}, ...kids) {
@@ -329,6 +43,19 @@ const T = (tag, text, cls) => el(tag, {textContent: text == null ? '' : String(t
 const card = (...k) => el('div', {className: 'card'}, ...k);
 const money = n => Number(n || 0).toLocaleString('fa-IR') + ' تومان';
 const fa = n => Number(n || 0).toLocaleString('fa-IR');
+/* Digits only, so free text such as "8-12" or "تا ناتوانی" survives. */
+const faText = v => String(v ?? '').replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
+/* Run a loader as the person types, ignoring answers that arrive out of order. */
+function latest(fetcher, paint) {
+  let seq = 0;
+  return async (...args) => {
+    const mine = ++seq;
+    const data = await fetcher(...args);
+    if (mine === seq) paint(data, ...args);
+  };
+}
+const details = (title, iconName, open, ...kids) =>
+  el('details', {className: 'card', open}, el('summary', {}, iconName ? ico(iconName) : null, T('span', title)), ...kids);
 /* one monochrome inline-SVG icon set: 24x24, stroke 1.8, currentColor */
 const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
@@ -417,30 +144,54 @@ function iconBtn(iconName, title, fn, cls = 'iconbtn') {
   b.title = title; b.setAttribute('aria-label', title);
   return b;
 }
+const overlays = [];
+function syncBack() {
+  const show = overlays.length || stack.length > 1;
+  try { show ? tg.BackButton.show() : tg.BackButton.hide(); } catch (_) {}
+}
+function mountOverlay(overlay, onClose) {
+  const close = () => {
+    const i = overlays.indexOf(close);
+    if (i < 0) return;
+    overlays.splice(i, 1);
+    overlay.querySelectorAll('[src^="blob:"]').forEach(n => URL.revokeObjectURL(n.src));
+    overlay.remove();
+    document.body.classList.toggle('modal-open', overlays.length > 0);
+    syncBack();
+    onClose && onClose();
+  };
+  overlays.push(close);
+  overlay.onclick = ev => { if (ev.target === overlay) close(); };
+  document.body.append(overlay); document.body.classList.add('modal-open');
+  syncBack();
+  return close;
+}
+const closeAllOverlays = () => { while (overlays.length) overlays[overlays.length - 1](); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && overlays.length) overlays[overlays.length - 1](); });
+
 function confirmDialog({title = 'تأیید', text = '', confirmText = 'تأیید', cancelText = 'انصراف', danger = false} = {}) {
   return new Promise(resolve => {
-    const done = v => { overlay.remove(); document.body.classList.remove('modal-open'); resolve(v); };
+    let answer = false;
     const ok = el('button', {type: 'button', textContent: confirmText, className: danger ? 'bad' : 'ok'});
-    ok.onclick = () => done(true);
     const cancel = el('button', {type: 'button', textContent: cancelText, className: 'alt'});
-    cancel.onclick = () => done(false);
-    const sheet = el('div', {className: 'sheet'}, T('h3', title), T('p', text, 'small muted'),
+    const sheet = el('div', {className: 'sheet', 'aria-modal': 'true'}, T('h3', title), T('p', text, 'small muted pre'),
       el('div', {className: 'btnrow'}, ok, cancel));
-    const overlay = el('div', {className: 'overlay'}, sheet);
-    overlay.onclick = ev => { if (ev.target === overlay) done(false); };
-    document.body.append(overlay); document.body.classList.add('modal-open');
+    sheet.setAttribute('role', 'dialog');
+    const close = mountOverlay(el('div', {className: 'overlay'}, sheet), () => resolve(answer));
+    ok.onclick = () => { answer = true; close(); };
+    cancel.onclick = () => close();
   });
 }
 function openSheet(build) {
   const overlay = el('div', {className: 'overlay'});
   const sheet = el('div', {className: 'sheet'});
-  const close = () => { overlay.remove(); document.body.classList.remove('modal-open'); };
-  overlay.onclick = ev => { if (ev.target === overlay) close(); };
-  sheet.append(el('div', {className: 'row', style: 'justify-content:space-between;margin-bottom:8px'},
-    T('strong', ''), iconBtn('x', 'بستن', close, 'iconbtn sm close')));
-  const body = el('div');
-  sheet.append(body);
-  overlay.append(sheet); document.body.append(overlay); document.body.classList.add('modal-open');
+  sheet.setAttribute('role', 'dialog');
+  const body = el('div', {className: 'sheet-body'});
+  const bar = el('div', {className: 'sheet-bar'});
+  sheet.append(bar, body);
+  overlay.append(sheet);
+  const close = mountOverlay(overlay);
+  bar.append(iconBtn('x', 'بستن', close));
   Promise.resolve(build(body, close)).catch(x => body.replaceChildren(el('div', {className: 'error-box'}, x.message || String(x))));
   return close;
 }
@@ -496,6 +247,10 @@ const ROLE_LABEL = {coach: 'مربی', admin: 'مدیر', visitor: 'کاربر'}
 const roleKey = () => (TABS[me.role] ? me.role : 'visitor');
 
 function render(frame) {
+  closeAllOverlays();
+  leaveGuard = null;
+  document.body.classList.remove('typing');
+  root.className = '';
   const cur = stack[stack.length - 1];
   const main = el('main');
   main.append(SKELETON());
@@ -504,14 +259,16 @@ function render(frame) {
   if (back) back.setAttribute('aria-label', 'بازگشت');
   const tabs = TABS[roleKey()] || TABS.visitor;
   const navInner = el('div', {className: 'inner'}, ...tabs.map(([k, label, ic]) =>
-    el('button', {type: 'button', className: k === tab ? 'on' : '', title: label, onclick: () => route(k)},
+    el('button', {type: 'button', className: k === tab ? 'on' : '', title: label, onclick: async () => { if (await canLeave()) route(k); }},
       el('span', {className: 'ic'}, ico(ic)), T('span', label))));
   const mark = el('div', {className: 'brandmark'}, 'FC');
-  const h = el('h1', {}, cur.title, cur.subtitle ? T('span', cur.subtitle) : null);
+  const h = el('h1', {}, el('b', {textContent: cur.title}), cur.subtitle ? T('span', cur.subtitle) : null);
   const chip = me ? el('span', {className: 'chip'}, ROLE_LABEL[me.role] || '') : null;
-  root.replaceChildren(el('header', {}, back, mark, h, chip), main, el('nav', {}, navInner));
-  (stack.length > 1 ? tg.BackButton.show.bind(tg.BackButton) : tg.BackButton.hide.bind(tg.BackButton))();
+  root.replaceChildren(el('header', {}, back || mark, h, chip), main, el('nav', {}, navInner));
+  syncBack();
   window.scrollTo(0, 0);
+  const on = navInner.querySelector('.on');
+  if (on && on.scrollIntoView) on.scrollIntoView({inline: 'center', block: 'nearest'});
   /* Build into a detached container. The skeleton is removed only after the page build finishes. */
   const mount = () => {
     const content = el('div', {className: 'page'});
@@ -528,7 +285,15 @@ async function show(page, push = false) {
   if (push) stack.push(page); else { stack = [page]; tab = page.tab; if (page.title) document.title = page.title; }
   render();
 }
-function pop() {
+/* The plan editor registers a check here so typed work is not lost by accident. */
+let leaveGuard = null;
+async function canLeave() {
+  if (!leaveGuard || !leaveGuard()) return true;
+  return confirmDialog({title: 'خروج بدون ذخیره؟', text: 'تغییرات این برنامه ذخیره نشده است.', confirmText: 'خروج', cancelText: 'ادامه‌ی ویرایش', danger: true});
+}
+async function pop() {
+  if (overlays.length) { overlays[overlays.length - 1](); return; }
+  if (!await canLeave()) return;
   if (stack.length > 1) { stack.pop(); render(); } else route(HOME[roleKey()] || 'intro');
 }
 tg.BackButton.onClick(pop);
@@ -544,52 +309,50 @@ async function refreshMe() {
 const reload = async (k) => { await refreshMe(); route(k || tab || HOME[roleKey()]); };
 
 /* ------------------------------------------------------------------ shared components */
+function priceLines(i) {
+  const line = (label, value) => el('div', {className: 'checkout-row'}, T('span', label), T('span', value));
+  return [line('قیمت اصلی', money(i.original)),
+    i.discount_amount ? line('تخفیف', '− ' + money(i.discount_amount)) : null,
+    i.wallet_used ? line('از کیف پول', '− ' + money(i.wallet_used)) : null,
+    i.referral_code ? line('کد معرف', i.referral_code) : null];
+}
 function invoiceCard(i, opts = {}) {
-  const lines = [
-    T('p', `${i.plan}${i.who ? ' · ' + i.who : ''}`, 'muted small'),
-  ];
-  const breakdown = el('div', {className: 'list'},
-    el('div', {className: 'checkout-row'}, T('span', 'قیمت اصلی'), T('span', money(i.original))),
-    i.discount_amount ? el('div', {className: 'checkout-row'}, iclab('ticket', 'تخفیف'), T('span', '− ' + money(i.discount_amount))) : null,
-    i.wallet_used ? el('div', {className: 'checkout-row'}, iclab('wallet', 'از کیف پول'), T('span', '− ' + money(i.wallet_used))) : null,
-    el('div', {className: 'checkout-row total'}, T('span', 'قابل پرداخت'), T('span', money(i.amount))),
-    i.referral_code ? el('div', {className: 'checkout-row'}, iclab('gift', 'کد معرف'), T('span', i.referral_code)) : null);
-  const c = card(T('h3', `فاکتور #${i.id}`), ...lines, breakdown,
-    el('div', {className: 'row'}, T('span', i.status, 'tag ' + STATUS_TAG(i.statusKey)),
-      i.credits ? T('span', `${fa(i.credits)} اعتبار`, 'tag info') : null),
-    T('p', `تاریخ: ${i.created}`, 'muted small'),
-    i.reject_reason ? T('p', 'دلیل: ' + i.reject_reason, 'small') : null);
+  const more = el('details', {}, el('summary', {className: 'muted'}, T('span', `جزئیات · ${i.created}`)),
+    el('div', {}, ...priceLines(i), i.credits ? T('p', `${fa(i.credits)} اعتبار`, 'small') : null));
+  const c = card(
+    el('div', {className: 'row between'}, el('h3', {className: 'grow'}, `فاکتور #${i.id}`), T('span', i.status, 'tag ' + STATUS_TAG(i.statusKey))),
+    el('div', {className: 'row between'}, T('span', `${i.plan}${opts.admin && i.who ? ' · ' + i.who : ''}`, 'grow small'), T('strong', money(i.amount), 'price')),
+    i.duplicate_of ? T('div', `⚠️ تصویر این رسید با فاکتور #${i.duplicate_of} یکسان است.`, 'error-box') : null,
+    opts.admin && i.text ? T('div', 'متن رسید: ' + i.text, 'notice pre') : null,
+    i.reject_reason ? T('p', 'دلیل: ' + i.reject_reason, 'small') : null,
+    more);
   const row = el('div', {className: 'btnrow'});
-  if (i.open && !opts.noPay) row.append(btn('ادامه‌ی پرداخت', async () => {
-    const s = await api('shop');
-    show(PAGES.invoice({...i, card: s.card, card_owner: s.card_owner}), true);
-  }));
-  if (i.open) row.append(btn('لغو فاکتور', async () => {
+  if (i.open && !opts.noPay && !opts.admin) row.append(btn('ادامه‌ی پرداخت', () => show(PAGES.invoice(i), true), 'sm'));
+  if (i.open && !opts.admin) row.append(btn('لغو فاکتور', async () => {
     if (!await confirmDialog({title: 'لغو فاکتور', text: 'فاکتور لغو شود؟ سهم کیف پول برمی‌گردد و کد تخفیف مصرف نمی‌شود.', confirmText: 'بله، لغو'})) return;
     await api(`invoices/${i.id}/cancel`, 'POST'); toast('فاکتور لغو شد.', 'ok'); reload();
-  }, 'alt'));
+  }, 'sm alt'));
   if (opts.admin) {
     if (i.has_receipt) row.append(btn('مشاهده رسید', async () => {
       const url = await apiBlob(`admin/invoices/${i.id}/receipt`);
-      openSheet(body => { body.append(el('img', {src: url, alt: 'رسید', className: 'preview-media'})); body.append(btn('بستن', () => location.reload(), 'alt', 'x')); });
-    }, 'alt', 'image'));
+      openSheet(body => body.append(T('h3', `رسید فاکتور #${i.id}`), el('img', {src: url, alt: 'رسید', className: 'preview-media'})));
+    }, 'sm alt', 'image'));
     if (i.statusKey === 'RECEIPT_SENT') {
+      const reason = el('input', {placeholder: 'دلیل رد (اختیاری)', maxLength: 300});
+      c.append(reason);
       row.append(btn('تأیید', async () => {
         if (!await confirmDialog({title: 'تأیید پرداخت', text: 'پرداخت تأیید شود؟ اعتبار/اشتراک و پاداش معرف فقط پس از این تأیید فعال می‌شود.', confirmText: 'تأیید'})) return;
         await api(`admin/payments/${i.id}/approve`, 'POST'); toast('پرداخت تأیید شد.', 'ok'); reload('pay');
-      }, 'ok', 'check'));
-      const reason = el('input', {placeholder: 'دلیل رد (اختیاری)'});
-      c.append(reason, el('div', {className: 'btnrow'},
-        btn('رد', async () => {
-          if (!await confirmDialog({title: 'رد رسید', text: 'رسید رد شود؟ سهم کیف پول برمی‌گردد و کد تخفیف مصرف نمی‌شود.', confirmText: 'رد', danger: true})) return;
-          await api(`admin/payments/${i.id}/reject`, 'POST', {reason: reason.value}); toast('رد شد.', 'ok'); reload('pay');
-        }, 'bad', 'x')));
+      }, 'sm ok', 'check'), btn('رد', async () => {
+        if (!await confirmDialog({title: 'رد رسید', text: 'رسید رد شود؟ سهم کیف پول برمی‌گردد و کد تخفیف مصرف نمی‌شود.', confirmText: 'رد', danger: true})) return;
+        await api(`admin/payments/${i.id}/reject`, 'POST', {reason: reason.value}); toast('رد شد.', 'ok'); reload('pay');
+      }, 'sm bad', 'x'));
     }
     if (i.statusKey === 'APPROVED') row.append(btn('برگشت وجه', async () => {
       if (!await confirmDialog({title: 'برگشت وجه', text: 'فاکتور برگشت داده شود؟ مزایا، کد تخفیف و پاداش معرف به‌صورت سازگار پس گرفته می‌شوند.', confirmText: 'برگشت وجه', danger: true})) return;
       await api(`admin/invoices/${i.id}/reverse`, 'POST', {reason: 'برگشت توسط ادمین'});
       toast('برگشت وجه ثبت شد.', 'ok'); reload('pay');
-    }, 'alt', 'refresh'));
+    }, 'sm danger-text', 'refresh'));
   }
   if (row.childNodes.length) c.append(row);
   return c;
@@ -632,28 +395,20 @@ async function buildInvoicePage(inv, m) {
 }
 
 function shopSection(icon, title, subtitle, productCards) {
-  return el('section', {className: 'shop-section'},
-    el('div', {className: 'section-head'},
-      el('div', {className: 'section-ic'}, ico(icon)),
-      el('div', {className: 'grow'}, T('h2', title), subtitle ? T('p', subtitle, 'muted small') : null)),
-    el('div', {className: 'product-list'}, ...productCards));
+  return el('section', {className: 'shop-section'}, el('h2', {}, ico(icon), T('span', title)),
+    subtitle ? T('p', subtitle, 'muted') : null, ...productCards);
 }
 
 function productCard({icon, title, desc, price, cta, onBuy}) {
-  return el('div', {className: 'product-card'},
-    el('div', {className: 'product-top'},
-      el('div', {className: 'grow'}, el('div', {className: 'row'},
-        el('span', {className: 'stat-ic'}, ico(icon)), T('h3', title, 'product-title')),
-        desc ? T('p', desc, 'product-desc') : null)),
-    el('div', {className: 'product-buy'},
-      T('span', money(price), 'price'),
-      btn(cta, onBuy, '', 'cart')));
+  return el('div', {className: 'item'}, el('span', {className: 'stat-ic'}, ico(icon)),
+    el('div', {className: 'grow'}, T('div', title, 'nm'), desc ? T('div', desc, 'meta') : null, T('div', money(price), 'price')),
+    btn(cta, onBuy, 'sm'));
 }
 
 async function buildShop(m) {
   const s = await api('shop');
   if (me.role === 'coach' || s.wallet > 0) {
-    m.append(card(el('div', {className: 'row', style: 'justify-content:space-between'},
+    m.append(card(el('div', {className: 'row between'},
       el('div', {className: 'grow'}, T('span', 'موجودی کیف پول', 'muted small'), T('div', money(s.wallet), 'plan-name')),
       T('span', `اعتبار برنامه: ${fa((me.credits || {}).remaining || 0)}`, 'tag'))));
   }
@@ -664,16 +419,13 @@ async function buildShop(m) {
   ];
   const subDesc = p => p.plan === 'YEARLY' ? '۳۶۵ روز دسترسی · ۱۵ اعتبار ساخت برنامه' : '۳۰ روز دسترسی · ۱۵ اعتبار ساخت برنامه';
   m.append(shopSection('star', 'اشتراک مربی', 'دسترسی به همه‌ی امکانات مربی؛ یکی از طرح‌ها را انتخاب کنید.',
-    subs.map(p => productCard({icon: 'star', title: p.title, desc: subDesc(p), price: p.price, cta: 'خرید اشتراک',
+    subs.map(p => productCard({icon: 'star', title: p.title, desc: subDesc(p), price: p.price, cta: 'خرید',
       onBuy: () => openCheckout({plan: p.plan, product_id: p.id, use_wallet: true}, p.title, p.price)}))));
   m.append(shopSection('box', 'بسته‌های اعتبار', 'اعتبار جداگانه برای ساخت و ویرایش برنامه؛ بدون اشتراک هم قابل خرید است.',
-    s.packages.map(p => productCard({icon: 'bolt', title: p.title, desc: `${fa(p.credits)} اعتبار ساخت برنامه`, price: p.price, cta: 'خرید بسته',
+    s.packages.map(p => productCard({icon: 'bolt', title: p.title, desc: `${fa(p.credits)} اعتبار ساخت برنامه`, price: p.price, cta: 'خرید',
       onBuy: () => openCheckout({product_id: p.id, use_wallet: true}, p.title, p.price)}))));
-  m.append(card(el('h3', {}, ico('info'), 'قواعد خرید و اعتبار'),
-    T('p', s.rules, 'small'),
-    T('p', s.walletRules, 'muted small'),
-    T('p', s.referralRules, 'muted small'),
-    T('p', s.retention, 'muted small')));
+  m.append(details('قواعد خرید و اعتبار', 'info', false,
+    T('p', s.rules, 'small'), T('p', s.walletRules, 'muted'), T('p', s.referralRules, 'muted'), T('p', s.retention, 'muted')));
 }
 
 function buildCheckout(params) {
@@ -687,8 +439,8 @@ function buildCheckout(params) {
           el('div', {className: 'checkout-row'}, T('span', 'قیمت اصلی'), T('span', money(params.price)))));
       const dcInput = el('input', {placeholder: 'کد تخفیف (اختیاری)', dir: 'ltr', maxLength: 24});
       const rfInput = el('input', {placeholder: 'کد معرف (اختیاری)', dir: 'ltr', maxLength: 24});
-      const walletToggle = el('input', {type: 'checkbox', checked: st.use_wallet, style: 'width:auto;margin:0'});
-      const walletRow = el('label', {style: 'display:flex;align-items:center;gap:8px;cursor:pointer'},
+      const walletToggle = el('input', {type: 'checkbox', checked: st.use_wallet});
+      const walletRow = el('label', {className: 'check'},
         walletToggle, el('span', {}, `استفاده از موجودی کیف پول (${money(me.wallet || 0)})`));
       const breakdown = el('div');
       const applyBtn = btn('محاسبه‌ی مبلغ نهایی', async () => {
@@ -719,13 +471,20 @@ function buildCheckout(params) {
           breakdown.replaceChildren(el('div', {className: 'error-box'}, x.message || String(x)));
         }
       }
-      walletToggle.onchange = () => { st.use_wallet = walletToggle.checked; };
-      const payBtn = btn('ثبت سفارش و صدور فاکتور', async () => {
-        if (!quote) await refreshQuote();
-        if (!quote) throw new Error('لطفاً ابتدا خطاهای کدها را برطرف کنید.');
+      walletToggle.onchange = () => { st.use_wallet = walletToggle.checked; refreshQuote(); };
+      const readInputs = () => {
         st.discount_code = dcInput.value.trim();
         st.referral_code = rfInput.value.trim();
         st.use_wallet = walletToggle.checked;
+      };
+      dcInput.oninput = rfInput.oninput = () => { quote = null; };   // the shown total is now stale
+      const payBtn = btn('ثبت سفارش و صدور فاکتور', async () => {
+        readInputs();
+        if (!quote) {   // codes changed: show the new total first, never invoice an unseen amount
+          await refreshQuote();
+          if (!quote) throw new Error('لطفاً ابتدا خطاهای کدها را برطرف کنید.');
+          toast('مبلغ به‌روز شد؛ بررسی کنید و دوباره ثبت را بزنید.'); return;
+        }
         const body = {use_wallet: st.use_wallet};
         if (st.plan) body.plan = st.plan;
         if (st.product_id) body.product_id = st.product_id;
@@ -759,7 +518,7 @@ async function buildReferralPage(m, frame, forCoach) {
   if (forCoach) {
     const d = await api('referral');
     m.append(card(el('h3', {}, ico('gift'), 'کد شخصی و معرف شما'), T('p', 'این کد دائمی است و هرگز تغییر نمی‌کند؛ هم شناسه‌ی عمومی شماست و هم دیگران می‌توانند آن را به‌عنوان کد معرف هنگام خرید وارد کنند.', 'muted small'), T('p', d.rules, 'muted small'),
-      el('div', {className: 'row'}, el('input', {value: d.code, readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
+      el('div', {className: 'row'}, el('input', {value: d.code, readOnly: true, dir: 'ltr', className: 'code'}),
         btn('کپی کد', () => copyText(d.code, 'کد معرف کپی شد'), 'alt', 'copy')),
       el('input', {value: d.link, readOnly: true, dir: 'ltr'}),
       el('div', {className: 'btnrow'}, btn('کپی لینک', () => copyText(d.link, 'لینک کپی شد'), '', 'copy'),
@@ -783,7 +542,7 @@ async function buildReferralPage(m, frame, forCoach) {
     const shop = await api('shop');
     if (me.personal_code) m.append(card(el('h3', {}, ico('gift'), 'کد شخصی دائمی شما'),
       T('p', 'این کد دائمی است و هرگز تغییر نمی‌کند. هنگام خرید، دیگران می‌توانند این کد را به‌عنوان معرف وارد کنند.', 'muted small'),
-      el('div', {className: 'row'}, el('input', {value: me.personal_code, readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
+      el('div', {className: 'row'}, el('input', {value: me.personal_code, readOnly: true, dir: 'ltr', className: 'code'}),
         btn('کپی کد', () => copyText(me.personal_code, 'کد شما کپی شد'), 'alt', 'copy'))));
     const st = await api('referral/status');
     if (st.status === 'REWARDED') {
@@ -853,7 +612,7 @@ function openExercisePicker(onConfirm) {
     }
     let group = '';
     let searchTimer;
-    const cats = el('div', {className: 'catgrid'});
+    const cats = el('div', {className: 'scroll-x'});
     const input = el('input', {placeholder: 'جستجوی نام حرکت (اختیاری)'});
     const results = el('div', {className: 'picker-results'});
     const confirmBtn = btn('تأیید و ادامه', () => {}, 'wide', 'check');
@@ -870,47 +629,54 @@ function openExercisePicker(onConfirm) {
         ...groups.map(g => el('button', {type: 'button', className: active === g ? 'on' : '', textContent: g,
           onclick: () => { group = g; drawCats(g); load(); }})));
     }
-    async function load() {
-      results.replaceChildren(SKELETON());
-      try {
-        const q = new URLSearchParams({limit: '40'});
-        if (group) q.set('group', group);
-        if (input.value.trim()) q.set('q', input.value.trim());
-        const d = await api('exercises?' + q.toString());
-        if (!groups.length && d.groups) { groups = d.groups; drawCats(group); }
-        if (!d.items.length) { results.replaceChildren(EMPTY('حرکتی با این فیلتر پیدا نشد.', 'search')); return; }
-        results.replaceChildren(...d.items.map(ex => {
-          const isSelected = selected.has(ex.id);
-          const row = el('div', {className: 'exrow'},
-            el('div', {className: 'grow'}, el('div', {className: 'exname'}, el('span', {}, ex.name), (ex.media || []).length ? mediaIcons(ex.media) : null),
-              T('div', `${ex.group}${ex.equipment ? ' · ' + ex.equipment : ''}`, 'exmeta')));
-          if ((ex.media || []).length) row.append(iconBtn('eye', 'پیش‌نمایش حرکت', () => openExercisePreview(ex), 'iconbtn sm'));
-          const plus = iconBtn(isSelected ? 'check' : 'plus', isSelected ? 'انتخاب شده' : 'افزودن حرکت', () => {
-            const now = !selected.has(ex.id);
-            if (now) selected.set(ex.id, ex); else selected.delete(ex.id);
-            setPlusState(plus, now);
-            updateConfirm();
-          }, 'iconbtn sm picker-plus');
-          plus.setAttribute('data-id', ex.id);
-          setPlusState(plus, isSelected);
-          row.append(plus);
-          return row;
-        }));
-      } catch (x) { results.replaceChildren(el('div', {className: 'error-box'}, x.message || String(x))); }
+    const PAGE = 30;
+    let shown = [], total = 0;
+    function exerciseRow(ex) {
+      const row = el('div', {className: 'exrow'},
+        el('div', {className: 'grow'}, el('div', {className: 'exname'}, el('span', {}, ex.name), (ex.media || []).length ? mediaIcons(ex.media) : null),
+          T('div', `${ex.group}${ex.equipment ? ' · ' + ex.equipment : ''}`, 'exmeta')));
+      if ((ex.media || []).length) row.append(iconBtn('eye', 'پیش‌نمایش حرکت', () => openExercisePreview(ex)));
+      const plus = iconBtn('plus', 'افزودن حرکت', () => {
+        const now = !selected.has(ex.id);
+        if (now) selected.set(ex.id, ex); else selected.delete(ex.id);
+        setPlusState(plus, now);
+        updateConfirm();
+      }, 'iconbtn picker-plus');
+      setPlusState(plus, selected.has(ex.id));
+      row.append(plus);
+      return row;
     }
-    input.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(load, 260); };
+    function paint(d, append) {
+      shown = append ? shown.concat(d.items) : d.items;
+      total = d.total;
+      if (!groups.length && d.groups) { groups = d.groups; drawCats(group); }
+      if (!shown.length) { results.replaceChildren(EMPTY('حرکتی با این فیلتر پیدا نشد.', 'search')); return; }
+      results.replaceChildren(...shown.map(exerciseRow));
+      if (shown.length < total) results.append(btn(`نمایش بیشتر (${fa(total - shown.length)})`, () => load(true), 'alt'));
+    }
+    const fetchPage = latest(async append => {
+      const q = new URLSearchParams({limit: String(PAGE), offset: String(append ? shown.length : 0)});
+      if (group) q.set('group', group);
+      if (input.value.trim()) q.set('q', input.value.trim());
+      return api('exercises?' + q.toString());
+    }, paint);
+    async function load(append = false) {
+      if (append !== true) { append = false; results.replaceChildren(SKELETON()); }
+      try { await fetchPage(append); }
+      catch (x) { results.replaceChildren(el('div', {className: 'error-box'}, x.message || String(x))); }
+    }
+    input.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => load(), 260); };
     confirmBtn.onclick = () => {
       if (!selected.size) return;
       onConfirm(Array.from(selected.values()));
       close();
     };
     body.append(T('h3', 'انتخاب حرکت از کتابخانه'), T('p', 'چند حرکت را پیاپی انتخاب کنید، سپس «تأیید» را بزنید.', 'muted small'),
-      T('label', 'دسته‌بندی‌ها'), cats, input, results);
+      input, cats, results);
     // Sticky confirmation footer (mobile-friendly)
     const sheet = body.parentElement;
     if (sheet) {
       sheet.classList.add('picker-sheet');
-      body.classList.add('picker-body');
       const footer = el('div', {className: 'picker-footer'});
       footer.append(confirmBtn);
       sheet.append(footer);
@@ -971,13 +737,17 @@ async function exportPlan(p, kind) {
 }
 
 function planRowActions(p, refresh) {
-  return el('div', {className: 'actions'},
-    btn('مشاهده', () => show(PAGES.plan(p), true), 'sm alt', 'eye'),
-    btn('ویرایش', () => openEditConfirm(p), 'sm', 'edit'),
-    btn('کپی', () => openCopyFlow(p), 'sm alt', 'copy'),
-    btn('لینک', () => openPlanLinkModal(p, refresh), 'sm alt', 'link'),
-    btn('خروجی', () => show(PAGES.plan(p), true), 'sm alt', 'download'),
-    btn('حذف', () => deletePlanFlow(p, refresh), 'sm bad', 'trash'));
+  const more = () => openSheet((body, close) => {
+    const act = (label, fn, iconName, cls = 'alt') => btn(label, async () => { close(); await fn(); }, cls, iconName);
+    body.append(T('h3', p.title),
+      act('کپی برنامه', () => openCopyFlow(p), 'copy'),
+      act('لینک اشتراک', () => openPlanLinkModal(p, refresh), 'link'),
+      act('حذف برنامه', () => deletePlanFlow(p, refresh), 'trash', 'danger-text'));
+  });
+  return el('div', {className: 'btnrow'},
+    btn('مشاهده و خروجی', () => show(PAGES.plan(p), true), 'sm ghost', 'eye'),
+    btn('ویرایش', () => openEditConfirm(p), 'sm alt', 'edit'),
+    el('button', {type: 'button', className: 'iconbtn', textContent: '⋯', title: 'گزینه‌های بیشتر', 'aria-label': 'گزینه‌های بیشتر', onclick: more}));
 }
 
 function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = null) {
@@ -990,20 +760,21 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
         items: (s.items || []).map(it => ({id: it.exercise_id, name: it.name, sets: it.sets ?? '', reps: it.reps ?? '',
           rest: it.rest ?? '', notes: it.notes ?? ''}))})),
   };
+  const initialState = JSON.stringify([state.title, state.notes, state.sessions]);
+  const isDirty = () => JSON.stringify([state.title, state.notes, state.sessions]) !== initialState;
   return {
     title: mode === 'edit' ? 'ویرایش برنامه' : mode === 'copy' ? 'کپی برنامه' : 'ساخت برنامه‌ی جدید',
     tab: mode === 'new' ? 'new' : 'plans',
-    subtitle: mode === 'edit' ? 'ویرایش موفق = ۱ اعتبار' : `ذخیره = ۱ اعتبار · ${me.retention || ''}`,
+    subtitle: mode === 'edit' ? 'ویرایش موفق = ۱ اعتبار' : 'ذخیره = ۱ اعتبار',
     build: m => {
+      leaveGuard = isDirty;
       const title = el('input', {placeholder: 'نام برنامه', maxLength: 120, value: state.title});
       title.oninput = () => state.title = title.value;
       const pnotes = el('textarea', {placeholder: 'توضیحات برنامه (اختیاری)', maxLength: 1000});
       pnotes.value = state.notes; pnotes.oninput = () => state.notes = pnotes.value;
-      m.append(card(el('h3', {}, ico('clipboard'), 'مشخصات برنامه'), T('label', 'نام برنامه'), title,
-        T('label', 'توضیحات برنامه'), pnotes,
-        T('p', mode === 'edit' ? 'ویرایش این برنامه ۱ اعتبار مصرف می‌کند؛ فقط پس از ذخیره‌ی موفق و یک بار.' :
-          'ساخت یا کپی برنامه ۱ اعتبار مصرف می‌کند.', 'muted small')));
-      const sessionsWrap = el('div');
+      m.append(card(el('h3', {}, ico('clipboard'), 'مشخصات برنامه'), title, pnotes,
+        T('p', mode === 'edit' ? 'ویرایش فقط پس از ذخیره‌ی موفق ۱ اعتبار مصرف می‌کند.' : me.retention || '', 'muted')));
+      const sessionsWrap = el('div', {className: 'page'});
       const renderSessions = () => {
         sessionsWrap.replaceChildren();
         state.sessions.forEach((s, si) => {
@@ -1011,30 +782,37 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
           st.oninput = () => s.title = st.value;
           const sn = el('textarea', {placeholder: 'راهنمای جلسه (اختیاری)', maxLength: 1000, rows: 2});
           sn.value = s.notes; sn.oninput = () => s.notes = sn.value;
-          const itemsWrap = el('div');
+          const itemsWrap = el('div', {className: 'page'});
           const renderItems = () => {
             itemsWrap.replaceChildren();
-            if (!s.items.length) itemsWrap.append(T('p', 'هنوز حرکتی اضافه نشده است.', 'muted small'));
+            if (!s.items.length) itemsWrap.append(T('p', 'هنوز حرکتی اضافه نشده است.', 'muted'));
             s.items.forEach((it, ii) => {
-              const sets = el('input', {placeholder: 'ست', inputMode: 'numeric', value: it.sets}); sets.oninput = () => it.sets = sets.value;
-              const reps = el('input', {placeholder: 'تکرار', value: it.reps}); reps.oninput = () => it.reps = reps.value;
-              const rest = el('input', {placeholder: 'استراحت (ثانیه)', inputMode: 'numeric', value: it.rest}); rest.oninput = () => it.rest = rest.value;
-              const notes = el('input', {placeholder: 'توضیح حرکت (اختیاری)', value: it.notes}); notes.oninput = () => it.notes = notes.value;
-              const row = el('div', {className: 'item'}, el('div', {className: 'grow'},
-                T('div', `${fa(ii + 1)}. ${it.name}`, 'nm'),
-                el('div', {className: 'row'}, sets, reps, rest), notes));
-              row.append(iconBtn('trash', 'حذف حرکت', () => { s.items.splice(ii, 1); renderItems(); }, 'iconbtn'));
+              const field = (label, key, props = {}) => {
+                const input = el('input', {value: it[key], ...props});
+                input.oninput = () => it[key] = input.value;
+                return el('label', {}, label, input);
+              };
+              const notes = el('input', {placeholder: 'توضیح حرکت (اختیاری)', value: it.notes, maxLength: 500}); notes.oninput = () => it.notes = notes.value;
+              const row = el('div', {className: 'item col'},
+                el('div', {className: 'row between'}, T('div', `${fa(ii + 1)}. ${it.name}`, 'nm grow'),
+                  iconBtn('trash', 'حذف حرکت', () => { s.items.splice(ii, 1); renderItems(); })),
+                el('div', {className: 'fields'}, field('ست', 'sets', {inputMode: 'numeric'}), field('تکرار', 'reps', {maxLength: 30}),
+                  field('استراحت (ثانیه)', 'rest', {inputMode: 'numeric'})),
+                notes);
               itemsWrap.append(row);
             });
           };
           renderItems();
-          const head = el('div', {className: 'head'}, T('h4', `جلسه ${fa(si + 1)}`),
+          const head = el('div', {className: 'head'}, T('h3', `جلسه ${fa(si + 1)}`),
             btn('افزودن حرکت', () => openExercisePicker(exs => {
               exs.forEach(ex => s.items.push({id: ex.id, name: ex.name, sets: '', reps: '', rest: '', notes: ''})); renderItems();
             }), 'sm', 'plus'));
           const box = el('div', {className: 'session'}, head, st, sn, itemsWrap);
           if (state.sessions.length > 1) {
-            box.append(btn('حذف جلسه', () => { state.sessions.splice(si, 1); renderSessions(); }, 'sm bad', 'trash'));
+            box.append(btn('حذف جلسه', async () => {
+              if (s.items.length && !await confirmDialog({title: 'حذف جلسه', text: 'این جلسه و حرکاتش حذف شود؟', confirmText: 'حذف', danger: true})) return;
+              state.sessions.splice(si, 1); renderSessions();
+            }, 'sm danger-text', 'trash'));
           }
           sessionsWrap.append(box);
         });
@@ -1042,7 +820,7 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
       renderSessions();
       m.append(sessionsWrap,
         btn('افزودن جلسه‌ی تمرین', () => { state.sessions.push({title: '', notes: '', items: []}); renderSessions(); }, 'alt', 'plus'));
-      m.append(el('div', {className: 'btnrow'},
+      m.append(el('div', {className: 'savebar'},
         btn(mode === 'edit' ? 'ذخیره‌ی تغییرات (۱ اعتبار)' : 'ذخیره‌ی برنامه (۱ اعتبار)', async () => {
           if (!state.title.trim()) throw new Error('نام برنامه را وارد کنید.');
           if (state.sessions.some(s => !s.items.length)) throw new Error('هر جلسه باید حداقل یک حرکت داشته باشد.');
@@ -1060,6 +838,7 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
           const saved = mode === 'edit'
             ? await api(`plans/${planId}`, 'PUT', body)
             : await api('plans', 'POST', mode === 'copy' ? {...body, copy_from: planId} : body);
+          leaveGuard = null;
           await refreshMe();
           toast('برنامه ذخیره شد.', 'ok');
           tab = 'plans';
@@ -1077,11 +856,11 @@ const PAGES = {
       m.append(card(el('h3', {}, ico('dumbbell'), 'برنامه‌ی تمرینی شما'),
         T('p', 'برنامه‌های تمرینی و لینک آن‌ها در ربات تلگرام @imfitcoach_bot در دسترس است. اگر مربی لینک برنامه را برای شما فرستاده، همان لینک را باز کنید.')));
       m.append(card(el('h3', {}, ico('gift'), 'کد شخصی دائمی شما'),
-        el('div', {className: 'row'}, el('input', {value: me.personal_code || '', readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
+        el('div', {className: 'row'}, el('input', {value: me.personal_code || '', readOnly: true, dir: 'ltr', className: 'code'}),
           btn('کپی کد', () => copyText(me.personal_code || '', 'کد شما کپی شد'), 'alt', 'copy'))));
       return;
     }
-    m.append(card(el('div', {className: 'row', style: 'justify-content:space-between'},
+    m.append(card(el('div', {className: 'row between'},
       el('div', {className: 'grow'}, T('span', 'کد شخصی دائمی شما', 'muted small'), T('div', me.personal_code || '', 'plan-name')),
       btn('کپی کد', () => copyText(me.personal_code || '', 'کد شما کپی شد'), 'alt', 'copy'))));
     m.append(el('div', {className: 'card hero'}, T('h2', 'پلتفرم حرفه‌ای مربیگری Fit Coach'),
@@ -1093,9 +872,9 @@ const PAGES = {
       ['wallet', 'کیف پول تومانی', 'پرداخت کامل یا بخشی از خرید، با برگشت خودکار در لغو یا رد'],
       ['gift', 'کد معرف و کد تخفیف', 'قابل استفاده‌ی هم‌زمان با کیف پول در تسویه‌ی خرید'],
       ['download', 'خروجی حرفه‌ای', 'PDF، Excel، TXT و HTML']];
-    m.append(card(el('h3', {}, ico('star'), 'امکانات'), el('div', {className: 'grid'},
-      ...feats.map(([ic, t, d]) => el('div', {className: 'stat'},
-        el('div', {className: 'stat-ic'}, ico(ic)), T('div', t, 'stat-title'), T('div', d, 'l'))))));
+    m.append(card(el('h3', {}, ico('star'), 'امکانات'), ...feats.map(([ic, title, text]) =>
+      el('div', {className: 'feature'}, el('span', {className: 'stat-ic'}, ico(ic)),
+        el('div', {className: 'grow'}, T('h4', title), T('p', text, 'muted'))))));
     m.append(card(el('h3', {}, ico('info'), 'اشتراک چگونه کار می‌کند؟'),
       T('p', 'اشتراک ماهانه یا سالانه تهیه می‌کنید. پس از تأیید پرداخت، حساب مربی فعال و ۱۵ اعتبار اضافه می‌شود. اعتبار باقی‌مانده با تمدید حفظ می‌شود.', 'small'),
       T('p', me.retention, 'muted small')));
@@ -1123,73 +902,60 @@ const PAGES = {
     const refresh = () => reload('plans');
     const draw = () => {
       const text = q.value.trim();
-      const rows = text ? d.filter(p => (p.title || '').includes(text)) : d;
+      const rows = text ? d.filter(p => `${p.title} ${p.athlete || ''}`.includes(text)) : d;
       list.replaceChildren();
       if (!rows.length) {
-        list.append(card(EMPTY('هنوز برنامه‌ای نساخته‌اید.', 'dumbbell', btn('ساخت اولین برنامه', () => route('new'), '', 'plus'))));
+        list.append(card(text ? EMPTY('برنامه‌ای با این نام پیدا نشد.', 'search')
+          : EMPTY('هنوز برنامه‌ای نساخته‌اید.', 'dumbbell', btn('ساخت اولین برنامه', () => route('new'), '', 'plus'))));
         return;
       }
-      const tbody = el('tbody');
-      rows.forEach(p => {
-        const tr = el('tr', {},
-          el('td', {'data-label': 'برنامه'}, T('span', p.title, 'plan-name')),
-          el('td', {'data-label': 'تاریخ ایجاد'}, T('span', p.created)),
-          el('td', {'data-label': 'جلسه‌ها'}, T('span', fa(p.sessions))),
-          el('td', {'data-label': 'حرکات'}, T('span', fa(p.items))),
-          el('td', {'data-label': 'وضعیت'}, T('span', PLAN_STATUS[p.status] || p.status, 'tag ' + STATUS_TAG(p.status))),
-          el('td', {'data-label': 'عملیات', className: 'actions'}));
-        tr.lastChild.append(planRowActions(p, refresh));
-        tbody.append(tr);
-      });
-      const table = el('table', {className: 'ptable'},
-        el('thead', {}, el('tr', {}, ...['برنامه', 'تاریخ ایجاد', 'جلسه‌ها', 'حرکات', 'وضعیت', 'عملیات']
-          .map(h => el('th', {textContent: h})))),
-        tbody);
-      list.append(table);
+      rows.forEach(p => list.append(card(
+        el('div', {className: 'row between'}, el('h3', {className: 'grow'}, p.title),
+          T('span', PLAN_STATUS[p.status] || p.status, 'tag ' + STATUS_TAG(p.status))),
+        T('p', [p.athlete, `${fa(p.sessions)} جلسه`, `${fa(p.items)} حرکت`, p.created].filter(Boolean).join(' · '), 'muted'),
+        planRowActions(p, refresh))));
     };
     q.oninput = draw; draw();
-    m.append(card(el('div', {className: 'row', style: 'justify-content:space-between'},
-      el('div', {className: 'row'}, T('span', `اعتبار باقی‌مانده: ${fa((me.credits || {}).remaining || 0)}`, 'tag'),
-        T('span', `اشتراک: ${me.subscription || 'ندارد'}`, me.subscriptionActive ? 'tag ok' : 'tag bad')),
-      btn('برنامه‌ی جدید', () => route('new'), '', 'plus')),
-      T('p', 'هر ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد و پیش از شروع تأیید گرفته می‌شود.', 'muted small')),
-      q, list);
+    m.append(el('div', {className: 'row'},
+      T('span', `اعتبار: ${fa((me.credits || {}).remaining || 0)}`, 'tag'),
+      T('span', me.subscriptionActive ? `اشتراک تا ${me.subscription}` : 'اشتراک فعال ندارید', me.subscriptionActive ? 'tag ok' : 'tag bad')));
+    if (d.length > 3) m.append(q);
+    m.append(list);
   }}),
 
   plan: p => ({title: p.title, tab: 'plans', subtitle: '', build: async (m, frame) => {
     const d = await api(`plans/${p.id}`);
     const refresh = () => reload('plans');
-    const wrap = card(
-      el('div', {className: 'row', style: 'justify-content:space-between'},
-        el('h3', {}, ico('clipboard'), d.title),
+    m.append(card(
+      el('div', {className: 'row between'}, el('h3', {className: 'grow'}, d.title),
         T('span', PLAN_STATUS[d.status] || d.status, 'tag ' + STATUS_TAG(d.status))),
-      d.notes ? T('p', d.notes, 'muted small') : null,
-      d.retention ? el('p', {className: 'iclab muted small'}, ico('clock'), T('span', `ماندگاری برنامه تا ${d.retention}`)) : null,
+      d.athlete_name ? T('p', [d.athlete_name, d.athlete_weight && faText(d.athlete_weight) + ' کیلو', d.athlete_height && faText(d.athlete_height) + ' سانت'].filter(Boolean).join(' · '), 'small') : null,
+      d.notes ? T('p', d.notes, 'muted pre') : null,
+      d.retention ? el('p', {className: 'iclab muted'}, ico('clock'), T('span', `ماندگاری تا ${d.retention}`)) : null,
       el('div', {className: 'btnrow'},
-        btn('ویرایش برنامه', () => openEditConfirm(p), '', 'edit'),
-        btn('کپی برنامه', () => openCopyFlow(p), 'alt', 'copy'),
-        btn('لینک اشتراک', () => openPlanLinkModal(p, refresh), 'alt', 'link')),
-      el('div', {className: 'btnrow'},
-        ...['pdf', 'xlsx', 'txt', 'html'].map(k => btn(k.toUpperCase(), () => exportPlan(p, k), 'alt sm', 'download')),
-        btn('حذف برنامه', () => deletePlanFlow(p, refresh), 'bad sm', 'trash')));
-    m.append(wrap);
+        btn('ویرایش', () => openEditConfirm(p), 'sm', 'edit'),
+        btn('کپی', () => openCopyFlow(p), 'sm alt', 'copy'),
+        btn('لینک اشتراک', () => openPlanLinkModal(p, refresh), 'sm alt', 'link')),
+      T('h4', 'خروجی در چت ربات'),
+      el('div', {className: 'btnrow'}, ...['pdf', 'xlsx', 'txt', 'html'].map(k => btn(k.toUpperCase(), () => exportPlan(p, k), 'alt sm')))));
     d.sessionsData.forEach(s => {
-      const c = card(T('h3', s.label || 'حرکات'), s.notes ? T('p', s.notes, 'muted small') : null);
-      if (!s.items.length) c.append(T('p', 'بدون حرکت', 'muted small'));
-      s.items.forEach(it => {
+      const c = card(T('h3', s.label || 'حرکات'), s.notes ? T('p', s.notes, 'muted pre') : null);
+      if (!s.items.length) c.append(T('p', 'بدون حرکت', 'muted'));
+      s.items.forEach((it, n) => {
         const parts = [];
         if (it.sets) parts.push(`${fa(it.sets)} ست`);
-        if (it.reps) parts.push(`${fa(it.reps)} تکرار`);
+        if (it.reps) parts.push(`${faText(it.reps)} تکرار`);
         if (it.rest) parts.push(`استراحت ${fa(it.rest)} ثانیه`);
         const row = el('div', {className: 'item'}, el('div', {className: 'grow'},
-          el('div', {className: 'nm'}, el('span', {}, it.name), (it.media || []).length ? mediaIcons(it.media) : null),
+          el('div', {className: 'nm'}, el('span', {}, `${fa(n + 1)}. ${it.name}`), (it.media || []).length ? mediaIcons(it.media) : null),
           parts.length ? T('div', parts.join(' · '), 'meta') : null,
           it.notes ? T('div', it.notes, 'meta') : null));
-        if (it.exercise_id && (it.media || []).length) row.append(iconBtn('eye', 'پیش‌نمایش حرکت', () => openExercisePreview({id: it.exercise_id}), 'iconbtn sm'));
+        if (it.exercise_id && (it.media || []).length) row.append(iconBtn('eye', 'پیش‌نمایش حرکت', () => openExercisePreview({id: it.exercise_id})));
         c.append(row);
       });
       m.append(c);
     });
+    m.append(btn('حذف برنامه', () => deletePlanFlow(p, refresh), 'sm danger-text', 'trash'));
   }}),
 
   new: () => buildPlanEditor({}, 'new'),
@@ -1197,29 +963,24 @@ const PAGES = {
   /* ---------- coach: wallet / account ---------- */
   wallet: () => ({title: 'کیف پول و اعتبار', tab: 'wallet', build: async m => {
     const w = await api('wallet');
-    m.append(card(el('h3', {}, ico('wallet'), 'موجودی کیف پول'), el('div', {className: 'stat', style: 'margin:8px 0'},
-      T('div', money(w.balance), 'n'), T('div', 'قابل استفاده در خریدها', 'l')),
-      T('p', 'در هر خرید می‌توانید هم‌زمان از کیف پول، کد تخفیف و کد معرف استفاده کنید. اگر موجودی کافی نباشد فقط باقی‌مانده را کارت‌به‌کارت می‌کنید.', 'muted small'),
-      el('div', {className: 'btnrow'}, btn('خرید', () => route('shop'), '', 'cart'),
-        btn('کد معرف', () => show(PAGES.referral(), true), 'alt', 'gift'))));
+    m.append(card(el('div', {className: 'row between'}, el('h3', {}, ico('wallet'), 'موجودی کیف پول'), T('strong', money(w.balance), 'price')),
+      T('p', 'کیف پول هنگام خرید خودکار کسر می‌شود و فقط باقی‌مانده را کارت‌به‌کارت می‌کنید.', 'muted'),
+      el('div', {className: 'btnrow'}, btn('خرید', () => route('shop'), 'sm', 'cart'),
+        btn('کد معرف', () => show(PAGES.referral(), true), 'sm alt', 'gift'))));
     const c = w.credits || {};
+    const stat = (value, label) => el('div', {className: 'stat'}, T('div', fa(value), 'n'), T('div', label, 'l'));
     m.append(card(el('h3', {}, ico('bolt'), 'اعتبار ساخت برنامه'),
-      el('div', {className: 'grid'},
-        el('div', {className: 'stat'}, T('div', fa(c.remaining), 'n'), T('div', 'باقی‌مانده', 'l')),
-        el('div', {className: 'stat'}, T('div', fa(c.included), 'n'), T('div', 'از اشتراک', 'l')),
-        el('div', {className: 'stat'}, T('div', fa(c.purchased), 'n'), T('div', 'بسته‌ی خریداری‌شده', 'l')),
-        el('div', {className: 'stat'}, T('div', fa(c.demo || 0), 'n'), T('div', 'اعتبار آزمایشی', 'l')),
-        el('div', {className: 'stat'}, T('div', fa(c.used), 'n'), T('div', 'مصرف‌شده', 'l'))),
-      c.admin ? T('p', `تنظیم ادمین: ${fa(c.admin)}`, 'muted small') : null,
-      T('p', w.creditRules, 'muted small')));
-    const tx = card(el('h3', {}, ico('receipt'), 'تراکنش‌های کیف پول'));
+      el('div', {className: 'grid three'}, stat(c.remaining, 'باقی‌مانده'), stat(c.used, 'مصرف‌شده'), stat(c.included, 'از اشتراک'),
+        stat(c.purchased, 'خریداری‌شده'), c.demo ? stat(c.demo, 'آزمایشی') : null, c.admin ? stat(c.admin, 'تنظیم ادمین') : null),
+      el('details', {}, el('summary', {className: 'muted'}, 'قواعد اعتبار'), T('p', w.creditRules, 'muted'))));
+    const tx = details('تراکنش‌های کیف پول', 'receipt', true);
     if (!w.transactions.length) tx.append(T('p', 'هنوز تراکنشی ندارید.', 'muted center'));
     w.transactions.forEach(t => tx.append(el('div', {className: 'line'},
       el('div', {className: 'grow'}, T('div', (t.amount > 0 ? '+' : '') + money(t.amount), t.amount > 0 ? 'plus' : 'minus'),
         T('div', `${KIND_LABEL[t.kind] || t.kind}${t.description ? ' · ' + t.description : ''}`, 'muted small')),
       el('div', {className: 'muted small'}, T('div', t.created), T('div', `${fa(t.before)} → ${fa(t.after)}`)))));
     m.append(tx);
-    const ch = card(el('h3', {}, ico('clock'), 'تاریخچه‌ی اعتبار'));
+    const ch = details('تاریخچه‌ی اعتبار', 'clock', false);
     if (!w.creditHistory.length) ch.append(T('p', 'هنوز اعتباری ثبت نشده است.', 'muted center'));
     w.creditHistory.slice(0, 30).forEach(e => ch.append(el('div', {className: 'line'},
       el('span', {}, SOURCE_LABEL[e.source] || e.source),
@@ -1237,7 +998,7 @@ const PAGES = {
     m.append(card(el('h3', {}, ico('user'), 'پروفایل مربی'),
       T('p', `نام تلگرام: ${me.name || '—'}${me.username ? ' (@' + me.username + ')' : ''}`, 'muted small'),
       T('h4', 'کد شخصی دائمی'),
-      el('div', {className: 'row'}, el('input', {value: me.personal_code || '', readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
+      el('div', {className: 'row'}, el('input', {value: me.personal_code || '', readOnly: true, dir: 'ltr', className: 'code'}),
         btn('کپی', () => copyText(me.personal_code || '', 'کد شخصی کپی شد'), 'alt', 'copy')),
       T('p', 'این کد هرگز تغییر نمی‌کند؛ هم شناسه‌ی شماست و هم کد معرف شما برای دیگران.', 'muted small'),
       T('label', 'نام نمایشی (برای ورزشکار و خروجی‌ها)'), name,
@@ -1260,10 +1021,8 @@ const PAGES = {
   activity: () => ({title: 'تاریخچه فعالیت', tab: 'account', build: async m => {
     const rows = await api('activity?limit=100');
     if (!rows.length) m.append(card(EMPTY('رویدادی ثبت نشده است.', 'clock')));
-    rows.forEach(r => m.append(card(
-      el('div', {className: 'row', style: 'justify-content:space-between'},
-        T('strong', r.summary || r.type), T('span', r.created, 'muted small')),
-      T('p', r.type, 'muted small'))));
+    if (rows.length) m.append(card(...rows.map(r => el('div', {className: 'line'},
+      T('span', r.summary || r.type, 'grow'), T('span', r.created, 'muted')))));
   }}),
 
   /* ---------- admin ---------- */
@@ -1271,27 +1030,25 @@ const PAGES = {
     const rows = await api('admin/payments');
     if (!rows.length) m.append(card(EMPTY('رسیدی در انتظار بررسی نیست.', 'check')));
     rows.forEach(i => m.append(invoiceCard(i, {admin: true})));
-    const recent = await api('admin/invoices');
-    const rc = card(el('h3', {}, ico('receipt'), 'همه‌ی فاکتورها'));
+    const recent = (await api('admin/invoices')).filter(i => i.statusKey !== 'RECEIPT_SENT');   // those are listed above
+    const rc = details(`سایر فاکتورها (${fa(Math.min(recent.length, 30))})`, 'receipt', !rows.length);
     recent.slice(0, 30).forEach(i => rc.append(invoiceCard(i, {admin: true, noPay: true})));
     m.append(rc);
   }}),
 
   coaches: () => ({title: 'مدیریت مربیان', tab: 'coaches', build: async m => {
     const q = el('input', {placeholder: 'جستجوی نام یا نام کاربری'});
-    const list = el('div');
-    const load = async () => {
-      const rows = await api('admin/coaches?q=' + encodeURIComponent(q.value));
+    const list = el('div', {className: 'page'});
+    const load = latest(() => api('admin/coaches?q=' + encodeURIComponent(q.value)), rows => {
       list.replaceChildren();
       if (!rows.length) list.append(card(EMPTY('مربی‌ای پیدا نشد.', 'users')));
-      rows.forEach(c => list.append(card(
-        el('div', {className: 'row', style: 'justify-content:space-between'},
-          el('div', {className: 'grow'}, T('h3', c.name + (c.active ? '' : ' (غیرفعال)')),
-            T('p', `اشتراک: ${c.until || 'ندارد'} · اعتبار: ${fa(c.credits)} · کیف پول: ${money(c.wallet)}`, 'muted small')),
-          btn('مدیریت', () => show(PAGES.coachDetail(c), true), 'sm alt', 'sliders')))));
-    };
+      rows.forEach(c => list.append(el('div', {className: 'item'},
+        el('div', {className: 'grow'}, T('div', c.name + (c.active ? '' : ' (غیرفعال)'), 'nm'),
+          T('div', `اشتراک: ${c.until || 'ندارد'} · اعتبار: ${fa(c.credits)}\nکیف پول: ${money(c.wallet)}`, 'meta')),
+        btn('مدیریت', () => show(PAGES.coachDetail(c), true), 'sm alt'))));
+    });
     let timer; q.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 280); };
-    m.append(card(q), list); await load();
+    m.append(q, list); await load();
   }}),
 
   coachDetail: c => ({title: c.name, tab: 'coaches', build: async m => {
@@ -1371,7 +1128,7 @@ const PAGES = {
       rows.forEach(dc => {
         const statusCls = !dc.active ? 'bad' : dc.expired ? 'warn' : (dc.max_uses && dc.used_count >= dc.max_uses ? 'bad' : 'ok');
         const statusTxt = !dc.active ? 'غیرفعال' : dc.expired ? 'منقضی' : (dc.max_uses && dc.used_count >= dc.max_uses ? 'پر شده' : 'فعال');
-        const c = card(el('div', {className: 'row', style: 'justify-content:space-between'},
+        const c = card(el('div', {className: 'row between'},
           el('div', {className: 'grow'}, el('h3', {}, ico('ticket'), dc.code),
             T('p', `${dc.kind === 'percent' ? fa(dc.value) + '٪' : money(dc.value)} · سقف: ${dc.max_uses ? `${fa(dc.used_count)}/${fa(dc.max_uses)}` : 'نامحدود'} · ${dc.applies_to === 'credits' ? 'بسته‌های اعتبار' : dc.applies_to === 'subscription' ? 'اشتراک' : 'همه‌ی محصولات'}`, 'muted small')),
           T('span', statusTxt, 'tag ' + statusCls)));
@@ -1391,7 +1148,7 @@ const PAGES = {
     const applies = el('select', {}, el('option', {value: 'all', textContent: 'همه‌ی محصولات'}),
       el('option', {value: 'credits', textContent: 'بسته‌های اعتبار'}), el('option', {value: 'subscription', textContent: 'اشتراک'}));
     const days = el('input', {placeholder: 'اعتبار روزانه (خالی = بدون انقضا)', inputMode: 'numeric'});
-    m.append(card(el('h3', {}, ico('plus'), 'ساخت کد تخفیف جدید'),
+    m.append(details('ساخت کد تخفیف جدید', 'plus', !rows.length,
       T('label', 'کد تخفیف'), code,
       el('div', {className: 'row'}, kind, value),
       T('label', 'سقف تعداد استفاده‌ی موفق (۰ = نامحدود)'), maxUses,
@@ -1411,13 +1168,13 @@ const PAGES = {
 
   products: () => ({title: 'محصولات و بسته‌های اعتبار', tab: 'products', build: async m => {
     const rows = await api('admin/products');
-    const list = el('div');
+    const list = el('div', {className: 'page'});
     rows.forEach(p => {
       const title = el('input', {value: p.title, maxLength: 120});
       const credits = el('input', {value: p.credits, inputMode: 'numeric'});
       const price = el('input', {value: p.price, inputMode: 'numeric'});
-      list.append(card(el('div', {className: 'row', style: 'justify-content:space-between'},
-        T('h3', `${p.code} ${p.active ? '' : '(غیرفعال)'}`), T('span', p.active ? 'فعال' : 'غیرفعال', 'tag ' + (p.active ? 'ok' : 'bad'))),
+      list.append(details(`${p.title} — ${money(p.price)}${p.active ? '' : ' (غیرفعال)'}`, '', false,
+        T('p', p.code, 'muted ltr'),
         T('label', 'نام محصول'), title,
         el('div', {className: 'row'}, el('div', {className: 'grow'}, T('label', 'تعداد اعتبار'), credits),
           el('div', {className: 'grow'}, T('label', 'قیمت (تومان)'), price)),
@@ -1439,7 +1196,7 @@ const PAGES = {
     const ncWrap = el('div', {className: 'grow'}, T('label', 'تعداد اعتبار'), nc);
     const syncKind = () => { ncWrap.style.display = nk.value === 'credits' ? '' : 'none'; };
     nk.onchange = syncKind; syncKind();
-    m.append(card(el('h3', {}, ico('plus'), 'افزودن محصول جدید (مشترک با ربات)'),
+    m.append(details('افزودن محصول جدید (مشترک با ربات)', 'plus', false,
       T('label', 'نوع محصول'), nk, nt, el('div', {className: 'row'}, ncWrap, el('div', {className: 'grow'}, T('label', 'قیمت (تومان)'), np)),
       btn('افزودن محصول', async () => {
         const [kind, plan] = nk.value.split(':');
@@ -1479,7 +1236,7 @@ const PAGES = {
       T('p', `@${u.username || '—'} · شناسه تلگرام: ${u.telegram_id}`, 'muted small'),
       T('p', `نقش: ${u.role_label} · عضویت: ${u.created}`, 'muted small'),
       T('h4', 'کد شخصی دائمی'),
-      el('div', {className: 'row'}, el('input', {value: u.personal_code, readOnly: true, dir: 'ltr', style: 'font-weight:900;letter-spacing:1px'}),
+      el('div', {className: 'row'}, el('input', {value: u.personal_code, readOnly: true, dir: 'ltr', className: 'code'}),
         btn('کپی', () => copyText(u.personal_code, 'کد شخصی کپی شد'), 'alt', 'copy')),
       T('p', `اشتراک: ${u.subscription_active ? (u.subscription_plan || '') + ' فعال تا ' + u.subscription + ' (' + fa(u.subscription_days_left) + ' روز مانده)' : (u.subscription ? 'منقضی از ' + u.subscription : 'ندارد')}`),
       T('p', `دوره آزمایشی: ${demo}`, 'small'),
@@ -1536,38 +1293,23 @@ const PAGES = {
 
   dashboard: () => ({title: 'داشبورد مدیریت', tab: 'dashboard', build: async m => {
     const d = await api('admin/dashboard?days=30');
-    const stat = (label, value, sub = '') => card(el('div', {className: 'stat'}, T('div', String(value), 'n'), T('div', label, 'l')), sub ? T('p', sub, 'muted small') : null);
-    m.append(el('div', {className: 'grid'},
-      stat('مربیان کل', d.users.total_coaches),
-      stat('اشتراک فعال', d.users.paid_active),
-      stat('دوره‌ی آزمایشی', d.users.demo_active),
-      stat('بدون دسترسی', d.users.no_access),
-      stat('اشتراک منقضی', d.users.expired_subscriptions),
-      stat('در حال انقضا', d.users.expiring_soon)));
-    m.append(T('h3', 'مالی'));
-    m.append(el('div', {className: 'grid'},
-      stat('درآمد کل', money(d.finance.revenue_total)),
-      stat('امروز', money(d.finance.revenue_today)),
-      stat('این هفته', money(d.finance.revenue_week)),
-      stat('این ماه', money(d.finance.revenue_month)),
-      stat('پرداخت‌های در انتظار', d.finance.pending_payments),
-      stat('پرداخت‌های تأییدشده', d.finance.confirmed_payments),
-      stat('پرداخت‌های ردشده', d.finance.rejected_payments),
-      stat('موجودی کل کیف پول‌ها', money(d.finance.wallet_total_balance))));
-    m.append(T('h3', 'فعالیت پلتفرم'));
-    m.append(el('div', {className: 'grid'},
-      stat('برنامه‌های کل', d.activity.plans_created),
-      stat('برنامه‌های ۳۰ روز اخیر', d.activity.plans_created_in_range),
-      stat('لینک‌های آنلاین', d.activity.online_links),
-      stat('خروجی‌های آفلاین', d.activity.offline_exports),
-      stat('معرفی‌های موفق', d.activity.successful_referrals),
-      stat('مربیان جدید', d.users.new_coaches)));
-    m.append(T('p', 'موجودی کیف پول‌ها بدهی پلتفرم است، نه درآمد.', 'muted small'));
+    const stats = (cls, ...pairs) => el('div', {className: 'grid ' + cls},
+      ...pairs.map(([label, value]) => el('div', {className: 'stat'}, T('div', typeof value === 'number' ? fa(value) : value, 'n'), T('div', label, 'l'))));
+    m.append(card(T('h3', 'مربیان'), stats('three', ['کل', d.users.total_coaches], ['اشتراک فعال', d.users.paid_active],
+      ['آزمایشی', d.users.demo_active], ['بدون دسترسی', d.users.no_access], ['منقضی', d.users.expired_subscriptions],
+      ['در حال انقضا', d.users.expiring_soon], ['جدید (۳۰ روز)', d.users.new_coaches])));
+    m.append(card(T('h3', 'مالی'),
+      stats('', ['درآمد کل', money(d.finance.revenue_total)], ['امروز', money(d.finance.revenue_today)],
+        ['۷ روز اخیر', money(d.finance.revenue_week)], ['۳۰ روز اخیر', money(d.finance.revenue_month)]),
+      stats('three', ['رسید در انتظار', d.finance.pending_payments], ['تأییدشده', d.finance.confirmed_payments], ['ردشده', d.finance.rejected_payments]),
+      T('p', `موجودی کیف پول‌ها (بدهی پلتفرم، نه درآمد): ${money(d.finance.wallet_total_balance)}`, 'muted')));
+    m.append(card(T('h3', 'فعالیت'), stats('three', ['کل برنامه‌ها', d.activity.plans_created], ['برنامه (۳۰ روز)', d.activity.plans_created_in_range],
+      ['لینک آنلاین', d.activity.online_links], ['خروجی آفلاین', d.activity.offline_exports], ['معرفی موفق', d.activity.successful_referrals])));
   }}),
 
   exercises: () => ({title: 'کتابخانه‌ی حرکات و رسانه', tab: 'exercises', build: async m => {
     const input = el('input', {placeholder: 'جستجوی حرکت'});
-    const list = el('div');
+    const list = el('div', {className: 'page'});
     let group = '';
     const groupSel = el('select', {}, el('option', {value: '', textContent: 'همه‌ی گروه‌ها'}));
     const load = async () => {
@@ -1584,7 +1326,7 @@ const PAGES = {
             const row = el('div', {className: 'item'}, el('div', {className: 'grow'},
               el('div', {className: 'nm'}, el('span', {}, ex.name), (ex.media || []).length ? mediaIcons(ex.media) : null), T('div', ex.group, 'meta')));
             if ((ex.media || []).length) row.append(iconBtn('eye', 'پیش‌نمایش حرکت', () => openExercisePreview(ex), 'iconbtn sm'));
-            row.append(btn('مدیریت', () => show(PAGES.exerciseAdmin(ex), true), 'sm alt', 'sliders'));
+            row.append(btn('مدیریت', () => show(PAGES.exerciseAdmin(ex), true), 'sm alt'));
             return row;
           }));
         if (!d.items.length) list.replaceChildren(card(EMPTY('حرکتی پیدا نشد.', 'search')));
@@ -1594,7 +1336,7 @@ const PAGES = {
     groupSel.onchange = () => { group = groupSel.value; load(); };
     const nt = el('input', {placeholder: 'نام حرکت جدید (فارسی)'});
     const ng = el('select', {}, ...(await api('admin/exercises?limit=1')).groups.map(g => el('option', {value: g, textContent: g})));
-    m.append(card(el('h3', {}, ico('plus'), 'حرکت جدید'), nt, ng, btn('افزودن حرکت', async () => {
+    m.append(details('حرکت جدید', 'plus', false, nt, ng, btn('افزودن حرکت', async () => {
       await api('admin/exercises', 'POST', {name: nt.value, group: ng.value});
       toast('حرکت اضافه شد.', 'ok'); nt.value = ''; load();
     })), input, groupSel, list);

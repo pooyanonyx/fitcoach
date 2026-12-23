@@ -24,21 +24,31 @@ INTERVAL = 60
 _last_orphan_scan = None
 
 
-async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage: LocalStorage) -> None:
+async def _expire_invoices(bot, session, settings, storage, now) -> None:
     for inv in await payment_service.expire_stale(session):
         await safe_send(bot, inv.coach.user.telegram_id,
                         f"⌛ مهلت پرداخت فاکتور #{inv.id} تمام شد. برای ادامه فاکتور جدید بسازید.")
 
-    now = utcnow()
+
+async def _purge_plans(bot, session, settings, storage, now) -> None:
     await cleanup_service.purge_plans(session, now)
+
+
+async def _purge_demos(bot, session, settings, storage, now) -> None:
     for _coach_id, demo_tg in await cleanup_service.purge_expired_demos(session, storage, now):
         await safe_send(bot, demo_tg,
                         "⏰ دوره‌ی آزمایشی ۳ روزه‌ی شما به پایان رسید و داده‌های آزمایشی (برنامه‌ها، ورزشکاران و "
                         "فایل‌های شما) پاک شد. برای ادامه‌ی استفاده از FitCoach اشتراک مربی تهیه کنید.")
+
+
+async def _purge_orphans(bot, session, settings, storage, now) -> None:
     global _last_orphan_scan
     if _last_orphan_scan is None or now - _last_orphan_scan > timedelta(hours=6):
         _last_orphan_scan = now
         await cleanup_service.purge_orphans(session, storage, now)
+
+
+async def _invoice_reminders(bot, session, settings, storage, now) -> None:
     for inv in (await session.execute(select(Invoice).where(
             Invoice.status == InvoiceStatus.PENDING, Invoice.expiry_reminded.is_(False),
             Invoice.expires_at <= now + timedelta(minutes=10), Invoice.expires_at > now))).scalars().all():
@@ -52,6 +62,9 @@ async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage:
         inv.admin_reminded = True
         for admin_id in settings.admin_ids:
             await safe_send(bot, admin_id, f"⏳ رسید فاکتور #{inv.id} بیش از ۳۰ دقیقه است منتظر بررسی است.")
+
+
+async def _subscription_reminders(bot, session, settings, storage, now) -> None:
     subs = (await session.execute(
         select(Subscription).where(Subscription.ends_at <= now + timedelta(days=3),
                                    Subscription.ends_at >= now - timedelta(days=30))
@@ -78,7 +91,25 @@ async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage:
             s.reminded_3d = True
             await safe_send(bot, tg, f"⏰ اشتراک شما تا {fmt_date(end)} اعتبار دارد. برای تمدید به «اشتراک من» بروید.")
 
+
+async def _purge_receipts(bot, session, settings, storage, now) -> None:
     await purge_receipts(session, storage, now)
+
+
+JOBS = (_expire_invoices, _purge_plans, _purge_demos, _purge_orphans, _invoice_reminders,
+        _subscription_reminders, _purge_receipts)
+
+
+async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage: LocalStorage) -> None:
+    """Each job is its own transaction, so one failing job cannot undo (or block) the others."""
+    now = utcnow()
+    for job in JOBS:
+        try:
+            await job(bot, session, settings, storage, now)
+            await session.commit()
+        except Exception:  # noqa: BLE001
+            await session.rollback()
+            log.exception("background job failed: %s", job.__name__)
 
 
 async def purge_receipts(session: AsyncSession, storage: LocalStorage, now) -> None:

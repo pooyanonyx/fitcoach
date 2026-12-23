@@ -10,9 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
     Athlete, Coach, CoachAthlete, Exercise, Invoice, Program, ProgramDay, ProgramItem,
-    Role, User, WorkoutLog,
+    InvoiceStatus, Plan, Role, Subscription, User, WorkoutLog,
 )
-from app.services import plan_links
+from app.services import plan_links, subscription_service
 from app.services.storage import LocalStorage
 from app.utils.dates import as_utc, utcnow
 
@@ -51,6 +51,17 @@ async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=
     )).scalars().all()
     done: list[tuple[int, int]] = []
     for coach in rows:
+        # A real subscription (e.g. granted by an admin before conversion was centralised) makes it permanent.
+        if (await session.execute(select(Subscription.id).where(
+                Subscription.coach_id == coach.id, Subscription.plan != Plan.TRIAL,
+                Subscription.ends_at > now).limit(1))).first():
+            await subscription_service.convert_demo(session, coach.id, via="cleanup")
+            continue
+        # Money paid or waiting for review: keep the data (deleting it cannot be undone).
+        if (await session.execute(select(Invoice.id).where(
+                Invoice.coach_id == coach.id,
+                Invoice.status.in_([InvoiceStatus.RECEIPT_SENT, InvoiceStatus.APPROVED])).limit(1))).first():
+            continue
         claimed = await session.execute(
             update(Coach).where(Coach.id == coach.id, Coach.demo_cleaned_at.is_(None),
                                 Coach.demo_converted_at.is_(None), Coach.demo_expires_at.is_not(None),
@@ -98,7 +109,7 @@ async def purge_orphans(session: AsyncSession, storage: LocalStorage, now=None) 
     """فایلِ بدون ارجاع در دیتابیس و قدیمی‌تر از ۲۴ ساعت. فایل‌های ارجاع‌شده (کتابخانه، رسید) هرگز حذف نمی‌شوند."""
     now = now or utcnow()
     used: set[str] = set()
-    for col in (Invoice.receipt_path, Exercise.gif_path, Exercise.video_path, Exercise.image_path):
+    for col in (Invoice.receipt_path, Exercise.gif_path, Exercise.video_path, Exercise.image_path, Exercise.media_path):
         used |= {r for (r,) in (await session.execute(select(col).where(col.is_not(None)))).all()}
     n = 0
     for folder in FOLDERS:

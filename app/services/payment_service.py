@@ -230,14 +230,6 @@ async def _grant_purchase(session: AsyncSession, inv: Invoice, actor_user_id: in
                            details={"credits": inv.credits, "coach_id": inv.coach_id})
         return None
     if inv.plan in PLAN_DAYS:
-        # خرید اشتراک پیش از پایان دوره‌ی آزمایشی: حساب به مربی دائمی تبدیل می‌شود و پاک‌سازی لغو می‌گردد.
-        if inv.coach.demo_expires_at is not None and inv.coach.demo_converted_at is None:
-            inv.coach.demo_converted_at = utcnow()
-            inv.coach.demo_expires_at = None
-            await record_audit(session, action="demo.converted", actor_user_id=actor_user_id,
-                               target_type="coach", target_id=inv.coach_id,
-                               details={"invoice_id": inv.id, "plan": inv.plan.value})
-            await session.flush()
         return await grant_days(session, inv.coach_id, PLAN_DAYS[inv.plan], inv.plan, invoice_id=inv.id)
     raise PaymentError("طرح این فاکتور نامعتبر است.")
 
@@ -269,7 +261,10 @@ async def quote(session: AsyncSession, settings: Settings, coach_id: int, plan: 
             raise PaymentError("کد معرف معتبر نیست.")
         ref_norm = ref_preview["code"]
     after_discount = max(0, price - discount_amount)
-    bal = await wallet.balance(session, coach_id)
+    # Open invoices are replaced by the next one and give their wallet share back, so count it.
+    held = (await session.execute(select(func.coalesce(func.sum(Invoice.wallet_used), 0)).where(
+        Invoice.coach_id == coach_id, Invoice.status == InvoiceStatus.PENDING))).scalar_one()
+    bal = await wallet.balance(session, coach_id) + int(held)
     wallet_used = min(bal, after_discount) if use_wallet and bal > 0 else 0
     payable = max(0, after_discount - wallet_used)
     return {"plan": plan, "product": product, "price": price, "credits": credits,
@@ -303,7 +298,8 @@ async def create_invoice(session: AsyncSession, settings: Settings, coach_id: in
     for old in (await session.execute(
             select(Invoice).where(Invoice.coach_id == coach_id, Invoice.status == InvoiceStatus.PENDING)
     )).scalars().all():
-        old.status = InvoiceStatus.CANCELLED
+        if not await _close_pending(session, old, InvoiceStatus.CANCELLED):
+            continue
         await _refund_wallet(session, old, f"لغو فاکتور #{old.id} به‌خاطر فاکتور جدید")
     minutes = await cfg.get_value(session, settings, "invoice_minutes")
     coach = await session.get(Coach, coach_id)
@@ -342,6 +338,17 @@ async def create_invoice(session: AsyncSession, settings: Settings, coach_id: in
         inv.wallet_used = wallet_used
         await session.flush()
     return inv
+
+
+async def _close_pending(session: AsyncSession, inv: Invoice, status: InvoiceStatus) -> bool:
+    """PENDING → status, only if a receipt was not submitted in the meantime."""
+    res = await session.execute(update(Invoice).where(
+        Invoice.id == inv.id, Invoice.status == InvoiceStatus.PENDING)
+        .values(status=status).execution_options(synchronize_session=False))
+    if res.rowcount != 1:
+        return False
+    await session.refresh(inv, ["status"])
+    return True
 
 
 def is_expired(inv: Invoice) -> bool:
@@ -493,12 +500,13 @@ async def expire_stale(session: AsyncSession) -> list[Invoice]:
     rows = (await session.execute(
         select(Invoice).where(Invoice.status == InvoiceStatus.PENDING, Invoice.expires_at <= utcnow())
     )).scalars().all()
+    closed = []
     for inv in rows:
-        inv.status = InvoiceStatus.EXPIRED
-        await session.flush()
-        await _refund_wallet(session, inv, f"انقضای فاکتور #{inv.id}")
+        if await _close_pending(session, inv, InvoiceStatus.EXPIRED):
+            await _refund_wallet(session, inv, f"انقضای فاکتور #{inv.id}")
+            closed.append(inv)
     await session.flush()
-    return list(rows)
+    return closed
 
 
 async def coach_for_purchase(session: AsyncSession, user_id: int) -> Coach:

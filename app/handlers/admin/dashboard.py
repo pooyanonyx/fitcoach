@@ -309,7 +309,7 @@ async def payment_reject_finish(message: Message, session: AsyncSession, auth: A
     await safe_send(bot, inv.coach.user.telegram_id,
                     f"❌ رسید فاکتور #{inv.id} رد شد." + (f"\nدلیل: {esc(reason)}" if reason else "")
                     + "\nمی‌توانید دوباره فاکتور بسازید و رسید درست را بفرستید.",
-                    reply_markup=kb([[btn("🔁 فاکتور جدید همین طرح", f"sub:buy:{inv.plan.value}")]]))
+                    reply_markup=kb([[btn("🔁 فاکتور جدید همین طرح", f"sub:pkg:{inv.product_id}" if inv.credits else f"sub:buy:{inv.plan.value}")]]))
     await message.answer(f"❌ فاکتور #{inv.id} رد شد و به خریدار اطلاع داده شد.",
                          reply_markup=menu_for_role(Role.ADMIN))
 

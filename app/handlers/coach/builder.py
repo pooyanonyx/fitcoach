@@ -1129,6 +1129,9 @@ async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, fi
     if p is None or not p.items:
         await cb.answer("برنامه پیدا نشد یا حرکتی ندارد.", show_alert=True)
         return
+    if ps.is_building(p):   # otherwise a draft could be exported without spending a credit
+        await cb.answer("ابتدا برنامه را تأیید و ذخیره کنید.", show_alert=True)
+        return
     if coach.demo_expires_at is not None and coach.demo_converted_at is None:
         await cb.answer("خروجی آفلاین در دوره‌ی آزمایشی در دسترس نیست. برای دریافت خروجی اشتراک تهیه کنید; "
                         "اشتراک‌کردن آنلاین از طریق لینک عمومی آزاد است.", show_alert=True)
@@ -1149,11 +1152,12 @@ async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, fi
         return
     await cb.answer("در حال آماده‌سازی…")
     try:
+        sent = True
         if kind == "htmlsend":
-            await exports.send_html_to_athlete(cb.message, session, files, p)
+            sent = await exports.send_html_to_athlete(cb.message, session, files, p)
         else:
             await exports.deliver(cb.message, session, files, p, kind)
-        await eqs.complete(session, quota)
+        await (eqs.complete if sent else eqs.fail)(session, quota)
     except Exception:
         await eqs.fail(session, quota)
         raise

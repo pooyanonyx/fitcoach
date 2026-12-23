@@ -139,9 +139,10 @@ async def redeem(session: AsyncSession, user: User, raw_code: str, *, admin_ids:
         if (await session.execute(select(Invoice.id).where(
                 Invoice.coach_id == own.id, Invoice.status == InvoiceStatus.RECEIPT_SENT).limit(1))).first():
             raise CodeError("رسید خرید اشتراک شما در انتظار بررسی است؛ تا اعلام نتیجه کد دعوت ثبت نمی‌شود.")
-        await session.execute(update(Invoice).where(
-            Invoice.coach_id == own.id, Invoice.status == InvoiceStatus.PENDING)
-            .values(status=InvoiceStatus.CANCELLED))
+        from app.services import payment_service
+        for invoice_id in (await session.execute(select(Invoice.id).where(
+                Invoice.coach_id == own.id, Invoice.status == InvoiceStatus.PENDING))).scalars().all():
+            await payment_service.cancel(session, invoice_id, coach_id=own.id)   # refunds the wallet share
 
     claimed = await session.execute(
         update(ActivationCode)

@@ -21,28 +21,34 @@ RULES = (
 )
 
 
-async def _converted(session: AsyncSession, coach_id: int) -> bool:
+async def _forfeited(session: AsyncSession, coach_id: int) -> int:
+    """Demo credits still unused when the account became permanent. They expire; used ones stay paid for."""
     coach = await session.get(Coach, coach_id)
-    return bool(coach is not None and coach.demo_converted_at is not None)
+    if coach is None or coach.demo_converted_at is None:
+        return 0
+
+    async def total(*cond) -> int:
+        return int((await session.execute(select(func.coalesce(func.sum(CreditEntry.amount), 0))
+                                          .where(CreditEntry.coach_id == coach_id, *cond))).scalar_one())
+
+    granted = await total(CreditEntry.source == "demo")
+    used_in_demo = -await total(CreditEntry.source == "plan", CreditEntry.created_at <= coach.demo_converted_at)
+    return max(0, granted - used_in_demo)
 
 
 async def balance(session: AsyncSession, coach_id: int) -> int:
     q = select(func.coalesce(func.sum(CreditEntry.amount), 0)).where(CreditEntry.coach_id == coach_id)
-    if await _converted(session, coach_id):
-        q = q.where(CreditEntry.source != "demo")
-    return int((await session.execute(q)).scalar_one())
+    return int((await session.execute(q)).scalar_one()) - await _forfeited(session, coach_id)
 
 
 async def breakdown(session: AsyncSession, coach_id: int) -> dict[str, int]:
     q = (select(CreditEntry.source, func.sum(CreditEntry.amount))
          .where(CreditEntry.coach_id == coach_id).group_by(CreditEntry.source))
-    if await _converted(session, coach_id):
-        q = q.where(CreditEntry.source != "demo")
     rows = dict((await session.execute(q)).all())
     sub = int(rows.get("sub", 0))
     pkg = int(rows.get("pkg", 0))
     admin = int(rows.get("admin", 0))
-    demo = int(rows.get("demo", 0))
+    demo = int(rows.get("demo", 0)) - await _forfeited(session, coach_id)
     used = int(-rows.get("plan", 0))
     return {"included": sub, "purchased": pkg, "admin": admin, "demo": demo, "used": used,
             "remaining": sub + pkg + admin + demo - used}
@@ -75,13 +81,14 @@ async def consume(session: AsyncSession, coach_id: int, ref: str) -> bool:
     if existing is not None:
         return True   # این عملیات قبلاً ثبت شده؛ مصرف دوباره انجام نمی‌شود
     await session.execute(select(Coach.id).where(Coach.id == coach_id).with_for_update())
+    needed = 1 + await _forfeited(session, coach_id)
     have = select(func.coalesce(func.sum(CreditEntry.amount), 0)).where(CreditEntry.coach_id == coach_id)
     try:
         async with session.begin_nested():
             result = await session.execute(insert(CreditEntry).from_select(
                 ["coach_id", "amount", "source", "ref", "created_at"],
                 select(literal(coach_id), literal(-1), literal("plan"), literal(ref),
-                       literal(utcnow(), CreditEntry.created_at.type)).where(have.scalar_subquery() >= 1)))
+                       literal(utcnow(), CreditEntry.created_at.type)).where(have.scalar_subquery() >= needed)))
             return result.rowcount == 1
     except IntegrityError:
         return True   # درخواست هم‌زمان با همان ref؛ آن یکی ثبت کرده است

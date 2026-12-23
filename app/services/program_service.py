@@ -290,8 +290,8 @@ async def _renumber(session: AsyncSession, p: Program) -> None:
 
 
 async def add_exercise(session: AsyncSession, p: Program, exercise: Exercise,
-                       day_id: int | None = None) -> ProgramItem:
-    if exercise.coach_id is not None or exercise.is_archived:
+                       day_id: int | None = None, *, allow_archived: bool = False) -> ProgramItem:
+    if exercise.coach_id is not None or (exercise.is_archived and not allow_archived):
         raise ProgramError("این حرکت در کتابخانه‌ی مرکزی نیست.")
     if p.days:
         day_id = day_of(p, day_id).id if day_id else p.days[0].id

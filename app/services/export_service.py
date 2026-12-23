@@ -75,7 +75,7 @@ def _thumb(storage: LocalStorage, path: str | None) -> bytes | None:
         return None
     try:
         from PIL import Image
-        with Image.open(storage.resolve(path)) as im:
+        with Image.open(storage.resolve(path), formats=("GIF", "JPEG", "PNG")) as im:
             im.seek(0)
             frame = im.convert("RGB")
             frame.thumbnail((160, 160))

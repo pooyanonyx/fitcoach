@@ -42,15 +42,16 @@ def _caption(program: Program, notes: list[str]) -> str:
     return "\n".join([esc(program.title), "فایل را دانلود کنید و با مرورگر (مثلاً Chrome) باز کنید.", *notes])
 
 
-async def send_html_to_athlete(message: Message, session: AsyncSession, files: LocalStorage, program: Program) -> None:
+async def send_html_to_athlete(message: Message, session: AsyncSession, files: LocalStorage, program: Program) -> bool:
     """فراخوان‌کننده باید مالکیت برنامه و رابطه‌ی مربی/ورزشکار را بررسی کرده باشد."""
     document, notes, athlete = await _html_file(message, session, files, program)
     try:
         await message.bot.send_document(athlete.user.telegram_id, document, caption=_caption(program, notes))
     except TelegramAPIError:
         await message.answer("⚠️ ارسال به ورزشکار ناموفق بود؛ شاید ربات را مسدود کرده است.")
-        return
+        return False
     await message.answer("\n".join(["✅ فایل HTML برای ورزشکار ارسال شد.", *notes]))
+    return True
 
 
 async def deliver(message: Message, session: AsyncSession, files: LocalStorage, program: Program, kind: str) -> None:

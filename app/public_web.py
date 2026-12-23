@@ -31,7 +31,7 @@ def create_app(session_factory, storage, bot=None, settings=None) -> web.Applica
                 await session.commit()
         return web.Response(body=body, content_type="text/html", charset="utf-8", headers=HEADERS)
 
-    app = web.Application(client_max_size=12 * 1024 * 1024)
+    app = web.Application(client_max_size=22 * 1024 * 1024)
     if bot is not None and settings is not None:
         add_routes(app, session_factory, storage, bot, settings)
     app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}", plan)
