@@ -247,6 +247,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         base = {"role": role, "name": user.full_name or "", "username": user.username or "",
                 "display_name": coach.display_name if coach else None,
                 "personal_code": personal,
+                "activeReferralCode": getattr(user, "active_referral_code", None),
                 "bot": "imfitcoach_bot",
                 "start": request.query.get("s", "")}
         if role == "admin":
@@ -265,6 +266,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         return base | {
             "subscription": fmt_date(end) if end else None,
             "subscriptionActive": bool(end and end > now),
+            "subscriptionDaysLeft": max(0, (end - now).days) if (end and end > now) else 0,
             "demoActive": demo_active,
             "demoExpiresAt": fmt_date(coach.demo_expires_at, True) if coach.demo_expires_at else None,
             "demoDaysLeft": max(0, (as_utc(coach.demo_expires_at) - now).days) if demo_active else 0,
@@ -645,11 +647,17 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         body = await request.json()
         coach = await pay.coach_for_purchase(s, user.id)
         plan = Plan(body["plan"]) if body.get("plan") else None
+        _ref_raw = str(body.get("referral_code") or "") or None
         q = await pay.quote(s, settings, coach.id, plan,
                             product_id=int(body["product_id"]) if body.get("product_id") else None,
                             use_wallet=bool(body.get("use_wallet", True)),
                             discount_code=str(body.get("discount_code") or "") or None,
-                            referral_code=str(body.get("referral_code") or "") or None)
+                            referral_code=_ref_raw)
+        if q.get("referral_code"):
+            try:
+                await refs.save_active_code(s, user, q["referral_code"])
+            except refs.ReferralError:
+                pass
         return {"price": q["price"], "credits": q["credits"], "discount_amount": q["discount_amount"],
                 "discount_code": q["discount_code"], "wallet_balance": q["wallet_balance"],
                 "wallet_used": q["wallet_used"], "payable": q["payable"],
@@ -748,6 +756,14 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             raise refs.ReferralError("کد معرف را وارد کنید.")
         return {"valid": True, "code": preview["code"], "buyer_reward": refs.BUYER_REWARD,
                 "applied": False, "note": "این کد هنگام ساخت فاکتور خرید اعمال می‌شود."}
+
+    async def activate_referral(request, s, who, _):
+        """ذخیره‌ی کد معرف به‌عنوان کد فعال حساب (سبک Supercell Creator Code)."""
+        user = who if isinstance(who, User) else who.user
+        body = await request.json()
+        code = await refs.save_active_code(s, user, str(body.get("code") or ""))
+        await s.flush()
+        return {"ok": True, "code": code}
 
     async def referral_status(request, s, who, _):
         user = who if isinstance(who, User) else who.user
@@ -1300,6 +1316,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_get("/api/referral", api(referral_info, "coach"))
     r.add_get("/api/referral/status", api(referral_status, "any"))
     r.add_post("/api/referral/apply", api(referral_apply, "any"))
+    r.add_post("/api/referral/activate", api(activate_referral, "any"))
     # admin
     r.add_get("/api/admin/payments", api(admin_payments, "admin"))
     r.add_get("/api/admin/invoices", api(admin_invoices, "admin"))

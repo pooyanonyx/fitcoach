@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot.keyboards import menus as M
 from app.bot.states import CoachStates
 from app.config import Settings
-from app.database.models import Invoice, InvoiceStatus, Plan, Role
+from app.database.models import Invoice, InvoiceStatus, Plan, Role, User
 from app.handlers.helpers import arg, btn, current_coach, kb, show
 from app.security.authorization import AuthContext
 from app.services import payment_service as pay, settings_service as cfg, subscription_service as subs
@@ -230,12 +230,16 @@ async def _checkout_render(target, session: AsyncSession, settings: Settings, st
 @router.callback_query(F.data.startswith(("sub:buy:", "sub:pkg:")))
 async def buy(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, settings: Settings,
               state: FSMContext):
+    from app.database.models import User as _User
+    from app.services import referral_service as _refs
+    _user = await session.get(_User, auth.user_id) if auth.user_id else None
+    _default_ref = (_user.active_referral_code if _user is not None else None) or None
     if cb.data.startswith("sub:pkg:"):
         co = {"plan": None, "product_id": int(cb.data.split(":")[2]), "discount": None,
-              "referral": None, "use_wallet": True}
+              "referral": _default_ref, "use_wallet": True}
     else:
         co = {"plan": cb.data.split(":")[2], "product_id": None, "discount": None,
-              "referral": None, "use_wallet": True}
+              "referral": _default_ref, "use_wallet": True}
     await state.set_state(CoachStates.checkout)
     await state.update_data(co=co)
     try:
@@ -307,6 +311,14 @@ async def checkout_referral_set(message: Message, session: AsyncSession, setting
             q = await pay.quote(session, settings, coach.id, Plan(co["plan"]) if co.get("plan") else None,
                                 product_id=co.get("product_id"), use_wallet=False, referral_code=raw)
             co["referral"] = q["referral_code"]
+            if q["referral_code"]:
+                try:
+                    u = await session.get(User, auth.user_id) if auth.user_id else None
+                    if u is not None:
+                        await referral_service.save_active_code(session, u, q["referral_code"])
+                        await session.commit()
+                except referral_service.ReferralError:
+                    pass
         except pay.PaymentError as exc:
             await message.answer(f"⚠️ {esc(str(exc))}\nدوباره بفرستید یا «⬅️ بازگشت» را بزنید.",
                                  reply_markup=kb([[btn("⬅️ بازگشت", "chk:back")]]))

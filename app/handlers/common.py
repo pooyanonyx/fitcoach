@@ -129,9 +129,16 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
     await state.clear()
     ref_match = re.fullmatch(r"ref_([A-Za-z0-9]{4,24})", command.args or "")
     if ref_match:   # لینک کد معرف: فقط راهنما؛ کد هنگام خرید وارد و اعمال می‌شود (هیچ پاداشی ثبت نمی‌شود)
-        referrer = await refs.find_coach_by_code(session, ref_match.group(1))
+        code = ref_match.group(1)
+        referrer = await refs.find_coach_by_code(session, code)
         if referrer is not None and referrer.user_id != current_user.id:
-            await message.answer("🎁 کد معرف در لینک شما معتبر است.\nکد را هنگام خرید در مرحله‌ی پرداخت وارد کنید؛ "
+            try:
+                await refs.save_active_code(session, current_user, code)
+                await session.commit()
+                saved = " کد به‌عنوان کد معرف فعال شما ذخیره شد."
+            except refs.ReferralError:
+                saved = ""
+            await message.answer("🎁 کد معرف در لینک شما معتبر است." + saved + "\nکد را هنگام خرید در مرحله‌ی پرداخت وارد کنید؛ "
                                  "پاداش فقط پس از تأیید پرداخت به کیف پول هر دو طرف اضافه می‌شود.")
         else:
             await message.answer("⚠️ کد معرف معتبر نیست.")

@@ -25,6 +25,8 @@ class User(Base):
     username: Mapped[str | None] = mapped_column(String(64))
     # کد شخصی دائمی هر کاربر؛ هم شناسه‌ی عمومی و هم کد معرف است.
     personal_code: Mapped[str | None] = mapped_column(String(24), unique=True, index=True)
+    # کد معرف فعال ذخیره‌شده برای خریدهای آینده (سبک Supercell Creator Code).
+    active_referral_code: Mapped[str | None] = mapped_column(String(24), nullable=True, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

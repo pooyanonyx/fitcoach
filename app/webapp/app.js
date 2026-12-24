@@ -598,6 +598,13 @@ async function buildShop(m) {
       T('span', `اعتبار برنامه: ${fa((me.credits || {}).remaining || 0)}`, 'tag'))));
   }
   const openCheckout = (body, title, price) => show(PAGES.checkout({...body, title, price}), true);
+  if (me.subscriptionActive) {
+    m.append(card(T('p', `✅ اشتراک فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}`, 'ok')));
+  } else if (me.subscription) {
+    m.append(card(T('p', `⛔ اشتراک منقضی از ${me.subscription}؛ برای تمدید یکی از طرح‌ها را بخرید.`, 'muted small')));
+  } else {
+    m.append(card(T('p', 'اشتراک فعال ندارید؛ برای دسترسی به همه‌ی امکانات یکی از طرح‌ها را بخرید.', 'muted small')));
+  }
   const subs = s.subscriptions || [];
   const subDesc = p => p.plan === 'YEARLY' ? '۳۶۵ روز دسترسی · ۱۵ اعتبار ساخت برنامه' : '۳۰ روز دسترسی · ۱۵ اعتبار ساخت برنامه';
   if (subs.length) {
@@ -617,7 +624,7 @@ async function buildShop(m) {
 }
 
 function buildCheckout(params) {
-  const st = {...params, discount_code: '', referral_code: '', use_wallet: params.use_wallet !== false};
+  const st = {...params, discount_code: '', referral_code: me.activeReferralCode || '', use_wallet: params.use_wallet !== false};
   let quote = null;
   return {
     title: 'تسویه‌ی خرید', tab: '', subtitle: params.title,
@@ -626,7 +633,7 @@ function buildCheckout(params) {
         el('div', {className: 'list'},
           el('div', {className: 'checkout-row'}, T('span', 'قیمت اصلی'), T('span', money(params.price)))));
       const dcInput = el('input', {placeholder: 'کد تخفیف (اختیاری)', dir: 'ltr', maxLength: 24});
-      const rfInput = el('input', {placeholder: 'کد معرف (اختیاری)', dir: 'ltr', maxLength: 24});
+      const rfInput = el('input', {placeholder: 'کد معرف (اختیاری)', dir: 'ltr', maxLength: 24, value: me.activeReferralCode || ''});
       const walletToggle = el('input', {type: 'checkbox', checked: st.use_wallet});
       const walletRow = el('label', {className: 'check'},
         walletToggle, el('span', {}, `استفاده از موجودی کیف پول (${money(me.wallet || 0)})`));
@@ -1215,7 +1222,7 @@ const PAGES = {
     q.oninput = draw; draw();
     m.append(el('div', {className: 'row'},
       T('span', `اعتبار: ${fa((me.credits || {}).remaining || 0)}`, 'tag'),
-      T('span', me.subscriptionActive ? `اشتراک تا ${me.subscription}` : 'اشتراک فعال ندارید', me.subscriptionActive ? 'tag ok' : 'tag bad')));
+      T('span', me.subscriptionActive ? `اشتراک تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز)' : ''}` : 'اشتراک فعال ندارید', me.subscriptionActive ? 'tag ok' : 'tag bad')));
     if (d.length > 3) m.append(q);
     m.append(list);
   }}),
@@ -1263,6 +1270,8 @@ const PAGES = {
     const w = await api('wallet');
     m.append(card(el('div', {className: 'row between'}, el('h3', {}, ico('wallet'), 'موجودی کیف پول'), T('strong', money(w.balance), 'price')),
       T('p', 'کیف پول هنگام خرید خودکار کسر می‌شود و فقط باقی‌مانده را کارت‌به‌کارت می‌کنید.', 'muted'),
+      me.subscriptionActive ? T('p', `✅ اشتراک فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}`, 'ok small') :
+        me.subscription ? T('p', `⛔ اشتراک منقضی از ${me.subscription}`, 'muted small') : T('p', 'اشتراک فعال ندارید.', 'muted small'),
       el('div', {className: 'btnrow'}, btn('خرید', () => route('shop'), 'sm', 'cart'),
         btn('کد معرف', () => show(PAGES.referral(), true), 'sm alt', 'gift'))));
     const c = w.credits || {};
@@ -1303,9 +1312,24 @@ const PAGES = {
       btn('ذخیره‌ی نام نمایشی', async () => {
         await api('profile', 'POST', {display_name: name.value}); toast('نام ذخیره شد.', 'ok'); reload('account');
       })));
+    const refCodeInput = el('input', {value: me.activeReferralCode || '', placeholder: 'کد معرف (اختیاری)', dir: 'ltr', maxLength: 24});
+    m.append(card(el('h3', {}, ico('gift'), 'کد معرف فعال'),
+      T('p', me.activeReferralCode ? `کد فعال فعلی: ${me.activeReferralCode}` : 'هنوز کد معرفی ذخیره نشده است.', 'muted small'),
+      T('p', 'با ذخیره‌ی یک کد، در خریدهای آینده به‌صورت خودکار اعمال می‌شود. برای تغییر، کد جدید را وارد و ذخیره کنید.', 'muted small'),
+      refCodeInput,
+      btn('ذخیره / تغییر کد معرف', async () => {
+        const code = refCodeInput.value.trim();
+        if (!code) { toast('کد معرف را وارد کنید.', 'err'); return; }
+        try {
+          const r = await api('referral/activate', 'POST', {code});
+          me.activeReferralCode = r.code;
+          toast('کد معرف ذخیره شد.', 'ok');
+          reload('account');
+        } catch (x) { toast(x.message || String(x), 'err'); }
+      }, 'sm', 'gift')));
     m.append(card(el('h3', {}, ico('star'), 'اشتراک من'),
       el('p', {className: 'iclab'}, ico(me.subscriptionActive ? 'check' : 'ban'),
-        T('span', me.subscriptionActive ? `${me.demoActive ? 'دوره‌ی آزمایشی' : 'اشتراک'} فعال تا ${me.subscription}` : (me.subscription ? `منقضی از ${me.subscription}` : 'هنوز اشتراکی ندارید.'))),
+        T('span', me.subscriptionActive ? `${me.demoActive ? 'دوره‌ی آزمایشی' : 'اشتراک'} فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}` : (me.subscription ? `منقضی از ${me.subscription}` : 'هنوز اشتراکی ندارید.'))),
       me.demoConverted ? T('p', 'حساب شما از دوره‌ی آزمایشی به حساب دائمی تبدیل شده است.', 'muted small') : null,
       T('p', me.creditSummary || '', 'muted small'),
       el('div', {className: 'btnrow'}, btn(me.demoActive ? 'تبدیل به حساب دائمی / خرید اشتراک' : 'تمدید / خرید اشتراک', () => route('shop'), '', 'cart'),

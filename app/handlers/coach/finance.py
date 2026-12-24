@@ -11,8 +11,8 @@ from app.bot.keyboards import menus as M
 from app.database.models import Role
 from app.handlers.helpers import btn, current_coach, kb, reusable, show
 from app.security.authorization import AuthContext
-from app.services import credit_service, referral_service as refs, wallet_service as wallet
-from app.utils.dates import fmt_date
+from app.services import credit_service, referral_service as refs, subscription_service as subs, wallet_service as wallet
+from app.utils.dates import fmt_date, utcnow, as_utc
 from app.utils.text import esc, money
 
 router = Router(name="coach_finance")
@@ -39,8 +39,16 @@ async def _home(target, session, auth):
             "موجودی کیف پول هنگام خرید اشتراک یا بسته‌ی اعتبار به‌صورت خودکار (کامل یا بخشی) کسر می‌شود.\n"
             "با کد معرف، پس از اولین خرید تأییدشده‌ی کاربر جدید، هر دو طرف پاداش کیف پول می‌گیرند.")
     if coach:
+        end = await subs.active_until(session, coach.id)
+        sub_line = ""
+        if end and as_utc(end) > utcnow():
+            sub_line = f"\n✅ اشتراک فعال تا <b>{fmt_date(end)}</b> ({(as_utc(end) - utcnow()).days} روز مانده)"
+        elif end:
+            sub_line = f"\n⛔ اشتراک منقضی از {fmt_date(end)}"
+        else:
+            sub_line = "\nاشتراک فعال ندارید."
         text += (f"\n\n👛 موجودی: <b>{money(await wallet.balance(session, coach.id))}</b> تومان"
-                 f"\n{await credit_service.summary(session, coach.id)}")
+                 f"{sub_line}\n{await credit_service.summary(session, coach.id)}")
     await show(target, text, kb(_home_rows()))
 
 
@@ -50,7 +58,10 @@ async def _wallet_screen(target, session, auth):
         return
     bal = await wallet.balance(session, coach.id)
     b = await credit_service.breakdown(session, coach.id)
-    lines = [f"<b>👛 کیف پول</b>\nموجودی: <b>{money(bal)}</b> تومان\n",
+    end = await subs.active_until(session, coach.id)
+    sub_line = (f"✅ اشتراک فعال تا {fmt_date(end)} ({(as_utc(end) - utcnow()).days} روز مانده)"
+                if end and as_utc(end) > utcnow() else (f"⛔ اشتراک منقضی از {fmt_date(end)}" if end else "اشتراک فعال ندارید."))
+    lines = [f"<b>👛 کیف پول</b>\nموجودی: <b>{money(bal)}</b> تومان\nاشتراک: {sub_line}\n",
              "<b>🎯 اعتبار ساخت برنامه</b>",
              f"باقی‌مانده: <b>{b['remaining']}</b> (اشتراک: {b['included']}، بسته: {b['purchased']}، "
              f"ادمین: {b['admin']}، مصرف‌شده: {b['used']})",
@@ -77,7 +88,9 @@ async def _referral_screen(target, session, auth):
     link = refs.referral_link(code)
     qualified = await refs.qualified_count(session, coach.id)
     rows = await refs.list_for_coach(session, coach.id, 10)
+    saved = getattr(coach.user, "active_referral_code", None)
     lines = [f"<b>🎁 کد معرف شما: <code>{code}</code></b>", f"لینک: {esc(link)}",
+             (f"کد معرف فعال ذخیره‌شده برای خریدهای شما: <code>{esc(saved)}</code>" if saved else "هنوز کد معرفی برای خریدهای شما ذخیره نشده است."),
              f"معرفی‌های واجدشرایط: <b>{qualified}</b>", f"<i>{esc(refs.RULES)}</i>", ""]
     if rows:
         lines.append("<b>آخرین معرفی‌ها</b>")
@@ -99,7 +112,10 @@ async def _packages_screen(target, session, settings, auth):
     products = await pay.list_products(session, kind="credits", active_only=True)
     coach = await current_coach(session, auth)
     bal = await wallet.balance(session, coach.id) if coach else 0
-    lines = [f"<b>📦 بسته‌های اعتبار ساخت برنامه</b>\n👛 موجودی کیف پول شما: <b>{money(bal)}</b> تومان\n",
+    end = await subs.active_until(session, coach.id) if coach else None
+    sub_line = (f"✅ اشتراک فعال تا {fmt_date(end)} ({(as_utc(end) - utcnow()).days} روز مانده)\n"
+                if end and as_utc(end) > utcnow() else (f"⛔ اشتراک منقضی از {fmt_date(end)}\n" if end else "اشتراک فعال ندارید.\n"))
+    lines = [f"<b>📦 بسته‌های اعتبار ساخت برنامه</b>\n👛 موجودی کیف پول شما: <b>{money(bal)}</b> تومان\nاشتراک: {sub_line}",
              "با خرید هر بسته، اعتبارها بلافاصله پس از تأیید پرداخت اضافه می‌شوند. "
              "بخشی از مبلغ (یا همه‌ی آن) از کیف پول کسر می‌شود."]
     rows = [[btn(f"{p.title} — {money(p.price)} تومان ({p.credits} اعتبار)", f"sub:pkg:{p.id}")] for p in products]

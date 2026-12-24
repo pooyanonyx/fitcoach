@@ -231,15 +231,25 @@ async def quote(session: AsyncSession, settings: Settings, coach_id: int, plan: 
     coach = await session.get(Coach, coach_id)
     if coach is None:
         raise PaymentError("حساب مربی پیدا نشد.")
+    user = await session.get(User, coach.user_id)
+    if user is None:
+        raise PaymentError("حساب کاربری پیدا نشد.")
+    explicit_ref = bool(referral_code and str(referral_code).strip())
+    if not explicit_ref:
+        referral_code = getattr(user, "active_referral_code", None)
     ref_preview, ref_norm = None, None
     if referral_code and str(referral_code).strip():
         try:
-            ref_preview = await referral_service.preview(session, coach.user, str(referral_code))
+            ref_preview = await referral_service.preview(session, user, str(referral_code))
         except referral_service.ReferralError as exc:
-            raise PaymentError(str(exc))
-        if ref_preview is None:
+            if not explicit_ref:
+                referral_code = None
+            else:
+                raise PaymentError(str(exc))
+        if referral_code and str(referral_code).strip() and ref_preview is None:
             raise PaymentError("کد معرف معتبر نیست.")
-        ref_norm = ref_preview["code"]
+        if ref_preview is not None:
+            ref_norm = ref_preview["code"]
     after_discount = max(0, price - discount_amount)
     # Open invoices are replaced by the next one and give their wallet share back, so count it.
     held = (await session.execute(select(func.coalesce(func.sum(Invoice.wallet_used), 0)).where(
@@ -285,6 +295,12 @@ async def create_invoice(session: AsyncSession, settings: Settings, coach_id: in
     coach = await session.get(Coach, coach_id)
     if coach is None:
         raise PaymentError("حساب مربی پیدا نشد.")
+    user = await session.get(User, coach.user_id)
+    if q.get("referral_code") and user is not None:
+        try:
+            await referral_service.save_active_code(session, user, q["referral_code"])
+        except referral_service.ReferralError:
+            pass
     inv = Invoice(coach_id=coach_id, plan=plan, amount=payable, original_amount=price, wallet_used=0,
                   product_id=product.id if product else None, credits=credits,
                   discount_code_id=dc.id if dc else None, discount_amount=discount_amount,

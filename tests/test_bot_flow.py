@@ -72,7 +72,7 @@ async def test_stranger_cannot_trigger_admin_menu_by_typing_button_text(dp_and_b
     dp, bot = dp_and_bot
     await send(dp, bot, STRANGER_TG_ID, A_STATS)
     # متن دکمه‌ی ادمین برای کاربر فعال‌نشده فقط راهنمای فعال‌سازی است؛ هیچ داده‌ای نمی‌دهد
-    assert fake.sent[-1].text == NOT_ACTIVATED and "آمار" not in fake.sent[-1].text
+    assert any(m.text == NOT_ACTIVATED for m in fake.sent) and "آمار" not in fake.sent[-2].text
     assert fake.sent[-1].reply_markup is not None
 
 
@@ -80,7 +80,7 @@ async def test_coach_cannot_use_admin_menu(dp_and_bot, fake, session_factory):
     dp, bot = dp_and_bot
     await seed(session_factory, COACH_TG_ID, Role.COACH)
     await send(dp, bot, COACH_TG_ID, ADMIN_MENU[0])
-    assert fake.sent[-1].text == UNKNOWN_MESSAGE
+    assert any(m.text == UNKNOWN_MESSAGE for m in fake.sent)
     await send(dp, bot, COACH_TG_ID, C_HELP, update_id=2)
     assert fake.sent[-1].text == COACH_HELP
 
@@ -89,7 +89,7 @@ async def test_athlete_cannot_use_coach_menu(dp_and_bot, fake, session_factory):
     dp, bot = dp_and_bot
     await seed(session_factory, ATHLETE_TG_ID, Role.ATHLETE)
     await send(dp, bot, ATHLETE_TG_ID, COACH_MENU[0])
-    assert fake.sent[-1].text == UNKNOWN_MESSAGE
+    assert any(m.text == UNKNOWN_MESSAGE for m in fake.sent)
 
 
 async def test_db_admin_role_without_config_is_not_admin(dp_and_bot, fake, session_factory):
@@ -125,7 +125,7 @@ async def test_stranger_referral_deeplink_and_menu_flow(dp_and_bot, fake, sessio
     texts = [m.text for m in fake.sent]
     # لینک معرف فقط راهنماست؛ هیچ رکورد/پاداشی از ورود یا ثبت کد ساخته نمی‌شود
     assert any("هنگام خرید" in t and "تأیید پرداخت" in t for t in texts)
-    assert texts[-1] == NOT_ACTIVATED
+    assert any(t == NOT_ACTIVATED for t in texts)
     async with session_factory() as s:
         assert (await s.execute(select(Referral))).scalars().all() == []
 

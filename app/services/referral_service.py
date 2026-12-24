@@ -116,6 +116,49 @@ async def validate_for_purchase(session: AsyncSession, user: User, raw: str | No
     return referrer, code
 
 
+async def get_active_code(session: AsyncSession, user: User) -> str | None:
+    """کد معرف فعال ذخیره‌شده‌ی کاربر (نرمال‌شده) یا None."""
+    code = _normalize(getattr(user, "active_referral_code", None) or "")
+    if not code:
+        return None
+    # اگر کد دیگر به مربی معتبری اشاره نکند، آن را نادیده بگیر.
+    if await find_coach_by_code(session, code) is None:
+        return None
+    return code
+
+
+async def save_active_code(session: AsyncSession, user: User, raw: str | None) -> str:
+    """کد معرف را به‌عنوان کد فعال ذخیره می‌کند (سبک Supercell Creator Code)."""
+    code = _normalize(raw or "")
+    if not code:
+        raise ReferralError("کد معرف را وارد کنید.")
+    referrer = await find_coach_by_code(session, code)
+    if referrer is None:
+        raise ReferralError("کد معرف معتبر نیست.")
+    if referrer.user_id == user.id:
+        raise ReferralError("نمی‌توانید کد معرف خودتان را استفاده کنید.")
+    user.active_referral_code = code
+    await session.flush()
+    return code
+
+
+async def clear_active_code(session: AsyncSession, user: User) -> None:
+    user.active_referral_code = None
+    await session.flush()
+
+
+async def resolve_for_purchase(session: AsyncSession, user: User,
+                              explicit: str | None = None) -> str | None:
+    """کد معتبر برای خرید: اگر صریح داده شد همان، وگرنه کد فعال ذخیره‌شده."""
+    raw = explicit
+    if not raw or not str(raw).strip():
+        raw = await get_active_code(session, user)
+    if not raw:
+        return None
+    await validate_for_purchase(session, user, raw)  # may raise
+    return _normalize(raw)
+
+
 async def preview(session: AsyncSession, user: User, raw: str | None) -> dict | None:
     found = await validate_for_purchase(session, user, raw)
     if found is None:
@@ -140,7 +183,9 @@ async def qualify_for_invoice(session: AsyncSession, invoice: Invoice) -> Referr
     code = _normalize(invoice.referral_code or "")
     if not code:
         return None
-    user = invoice.coach.user
+    user = await session.get(User, invoice.coach.user_id)
+    if user is None:
+        return None
     referrer = await find_coach_by_code(session, code)
     if referrer is None:
         return None
