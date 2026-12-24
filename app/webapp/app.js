@@ -381,6 +381,15 @@ async function refreshMe() {
 const reload = async (k) => { await refreshMe(); route(k || tab || HOME[roleKey()]); };
 
 /* ------------------------------------------------------------------ shared components */
+function subStatus(cls = '', {none = 'اشتراک فعال ندارید.', expiredSuffix = ''} = {}) {
+  const active = !!me.subscriptionActive, demoOnly = !active && !!me.demoActive;
+  const text = active
+    ? `${me.demoActive ? 'دوره‌ی آزمایشی' : 'اشتراک'} فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}`
+    : demoOnly ? `دوره‌ی آزمایشی فعال تا ${me.demoExpiresAt} (${fa(me.demoDaysLeft)} روز مانده)`
+    : me.subscription ? `اشتراک منقضی از ${me.subscription}${expiredSuffix}` : none;
+  return el('p', {className: ('iclab' + (cls ? ' ' + cls : '')).trim()},
+    ico(active || demoOnly ? 'check' : 'ban'), T('span', text));
+}
 function priceLines(i) {
   const line = (label, value) => el('div', {className: 'checkout-row'}, T('span', label), T('span', value));
   return [line('قیمت اصلی', money(i.original)),
@@ -394,7 +403,7 @@ function invoiceCard(i, opts = {}) {
   const c = card(
     el('div', {className: 'row between'}, el('h3', {className: 'grow'}, `فاکتور #${i.id}`), T('span', i.status, 'tag ' + STATUS_TAG(i.statusKey))),
     el('div', {className: 'row between'}, T('span', `${i.plan}${opts.admin && i.who ? ' · ' + i.who : ''}`, 'grow small'), T('strong', money(i.amount), 'price')),
-    i.duplicate_of ? T('div', `⚠️ تصویر این رسید با فاکتور #${i.duplicate_of} یکسان است.`, 'error-box') : null,
+    i.duplicate_of ? T('div', `تصویر این رسید با فاکتور #${i.duplicate_of} یکسان است.`, 'error-box') : null,
     opts.admin && i.text ? T('div', 'متن رسید: ' + i.text, 'notice pre') : null,
     i.reject_reason ? T('p', 'دلیل: ' + i.reject_reason, 'small') : null,
     more);
@@ -598,10 +607,10 @@ async function buildShop(m) {
       T('span', `اعتبار برنامه: ${fa((me.credits || {}).remaining || 0)}`, 'tag'))));
   }
   const openCheckout = (body, title, price) => show(PAGES.checkout({...body, title, price}), true);
-  if (me.subscriptionActive) {
-    m.append(card(T('p', `✅ اشتراک فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}`, 'ok')));
+  if (me.subscriptionActive || me.demoActive) {
+    m.append(card(subStatus()));
   } else if (me.subscription) {
-    m.append(card(T('p', `⛔ اشتراک منقضی از ${me.subscription}؛ برای تمدید یکی از طرح‌ها را بخرید.`, 'muted small')));
+    m.append(card(subStatus('muted', {expiredSuffix: '؛ برای تمدید یکی از طرح‌ها را بخرید.'})));
   } else {
     m.append(card(T('p', 'اشتراک فعال ندارید؛ برای دسترسی به همه‌ی امکانات یکی از طرح‌ها را بخرید.', 'muted small')));
   }
@@ -1236,7 +1245,7 @@ const PAGES = {
       d.athlete_name ? T('p', [d.athlete_name, d.athlete_weight && faText(d.athlete_weight) + ' کیلو', d.athlete_height && faText(d.athlete_height) + ' سانت'].filter(Boolean).join(' · '), 'small') : null,
       d.notes ? T('p', d.notes, 'muted pre') : null,
       d.retention ? el('p', {className: 'iclab muted'}, ico('clock'), T('span', `ماندگاری تا ${d.retention}`)) : null,
-      btn('🔗 اشتراک‌گذاری با لینک عمومی', () => openPlanLinkModal(p, refresh), 'wide', 'link'),
+      btn('اشتراک‌گذاری با لینک عمومی', () => openPlanLinkModal(p, refresh), 'wide', 'link'),
       T('p', 'لینک عمومی گزینه‌ی اصلی اشتراک‌گذاری برنامه است و همیشه آخرین نسخه‌ی ذخیره‌شده را نشان می‌دهد.', 'muted small'),
       el('div', {className: 'btnrow'},
         btn('ویرایش', () => openEditConfirm(p), 'sm alt', 'edit'),
@@ -1270,8 +1279,7 @@ const PAGES = {
     const w = await api('wallet');
     m.append(card(el('div', {className: 'row between'}, el('h3', {}, ico('wallet'), 'موجودی کیف پول'), T('strong', money(w.balance), 'price')),
       T('p', 'کیف پول هنگام خرید خودکار کسر می‌شود و فقط باقی‌مانده را کارت‌به‌کارت می‌کنید.', 'muted'),
-      me.subscriptionActive ? T('p', `✅ اشتراک فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}`, 'ok small') :
-        me.subscription ? T('p', `⛔ اشتراک منقضی از ${me.subscription}`, 'muted small') : T('p', 'اشتراک فعال ندارید.', 'muted small'),
+      subStatus('small'),
       el('div', {className: 'btnrow'}, btn('خرید', () => route('shop'), 'sm', 'cart'),
         btn('کد معرف', () => show(PAGES.referral(), true), 'sm alt', 'gift'))));
     const c = w.credits || {};
@@ -1328,8 +1336,7 @@ const PAGES = {
         } catch (x) { toast(x.message || String(x), 'err'); }
       }, 'sm', 'gift')));
     m.append(card(el('h3', {}, ico('star'), 'اشتراک من'),
-      el('p', {className: 'iclab'}, ico(me.subscriptionActive ? 'check' : 'ban'),
-        T('span', me.subscriptionActive ? `${me.demoActive ? 'دوره‌ی آزمایشی' : 'اشتراک'} فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}` : me.demoActive ? `دوره‌ی آزمایشی فعال تا ${me.demoExpiresAt} (${fa(me.demoDaysLeft)} روز مانده)` : (me.subscription ? `منقضی از ${me.subscription}` : 'هنوز اشتراکی ندارید.'))),
+      subStatus('', {none: 'هنوز اشتراکی ندارید.'}),
       me.demoConverted ? T('p', 'حساب شما از دوره‌ی آزمایشی به حساب دائمی تبدیل شده است.', 'muted small') : null,
       T('p', me.creditSummary || '', 'muted small'),
       el('div', {className: 'btnrow'}, btn(me.demoActive ? 'تبدیل به حساب دائمی / خرید اشتراک' : 'تمدید / خرید اشتراک', () => route('shop'), '', 'cart'),
