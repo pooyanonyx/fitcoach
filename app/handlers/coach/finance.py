@@ -39,14 +39,8 @@ async def _home(target, session, auth):
             "موجودی کیف پول هنگام خرید اشتراک یا بسته‌ی اعتبار به‌صورت خودکار (کامل یا بخشی) کسر می‌شود.\n"
             "با کد معرف، پس از اولین خرید تأییدشده‌ی کاربر جدید، هر دو طرف پاداش کیف پول می‌گیرند.")
     if coach:
-        end = await subs.active_until(session, coach.id)
-        sub_line = ""
-        if end and as_utc(end) > utcnow():
-            sub_line = f"\n✅ اشتراک فعال تا <b>{fmt_date(end)}</b> ({subs.days_left(end)} روز مانده)"
-        elif end:
-            sub_line = f"\n⛔ اشتراک منقضی از {fmt_date(end)}"
-        else:
-            sub_line = "\nاشتراک فعال ندارید."
+        snap = await subs.status_snapshot(session, coach)
+        sub_line = "\n" + subs.status_line(snap)
         text += (f"\n\n👛 موجودی: <b>{money(await wallet.balance(session, coach.id))}</b> تومان"
                  f"{sub_line}\n{await credit_service.summary(session, coach.id)}")
     await show(target, text, kb(_home_rows()))
@@ -58,9 +52,8 @@ async def _wallet_screen(target, session, auth):
         return
     bal = await wallet.balance(session, coach.id)
     b = await credit_service.breakdown(session, coach.id)
-    end = await subs.active_until(session, coach.id)
-    sub_line = (f"✅ اشتراک فعال تا {fmt_date(end)} ({subs.days_left(end)} روز مانده)"
-                if end and as_utc(end) > utcnow() else (f"⛔ اشتراک منقضی از {fmt_date(end)}" if end else "اشتراک فعال ندارید."))
+    snap = await subs.status_snapshot(session, coach)
+    sub_line = subs.status_line(snap)
     lines = [f"<b>👛 کیف پول</b>\nموجودی: <b>{money(bal)}</b> تومان\nاشتراک: {sub_line}\n",
              "<b>🎯 اعتبار ساخت برنامه</b>",
              f"باقی‌مانده: <b>{b['remaining']}</b> (اشتراک: {b['included']}، بسته: {b['purchased']}، "
@@ -112,9 +105,8 @@ async def _packages_screen(target, session, settings, auth):
     products = await pay.list_products(session, kind="credits", active_only=True)
     coach = await current_coach(session, auth)
     bal = await wallet.balance(session, coach.id) if coach else 0
-    end = await subs.active_until(session, coach.id) if coach else None
-    sub_line = (f"✅ اشتراک فعال تا {fmt_date(end)} ({subs.days_left(end)} روز مانده)\n"
-                if end and as_utc(end) > utcnow() else (f"⛔ اشتراک منقضی از {fmt_date(end)}\n" if end else "اشتراک فعال ندارید.\n"))
+    snap = await subs.status_snapshot(session, coach) if coach else None
+    sub_line = (subs.status_line(snap) + "\n") if snap else "اشتراک فعال ندارید.\n"
     lines = [f"<b>📦 بسته‌های اعتبار ساخت برنامه</b>\n👛 موجودی کیف پول شما: <b>{money(bal)}</b> تومان\nاشتراک: {sub_line}",
              "با خرید هر بسته، اعتبارها بلافاصله پس از تأیید پرداخت اضافه می‌شوند. "
              "بخشی از مبلغ (یا همه‌ی آن) از کیف پول کسر می‌شود."]

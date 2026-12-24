@@ -88,25 +88,23 @@ def _minutes_left(inv: Invoice) -> int:
 async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: Settings):
     await pay.ensure_default_products(session)
     coach = await current_coach(session, auth)
-    end = await subs.active_until(session, coach.id) if coach else None
-    if end and end > utcnow():
-        status = f"✅ فعال تا <b>{fmt_date(end)}</b> ({subs.days_left(end)} روز مانده)"
-    elif end:
-        status = (f"⛔ منقضی‌شده در {fmt_date(end)}\nلینک‌های عمومی برنامه‌ها غیرفعال شده‌اند. "
+    snap = await subs.status_snapshot(session, coach) if coach else None
+    if snap and snap["active"]:
+        status = subs.status_line(snap, html=True)
+    elif snap and snap["end"]:
+        status = (f"⛔ منقضی‌شده در {fmt_date(snap['end'])}\nلینک‌های عمومی برنامه‌ها غیرفعال شده‌اند. "
                   "تا ۷ روز برای تمدید فرصت دارید؛ با تمدید، برنامه‌ها و لینک‌ها دوباره فعال می‌شوند. "
                   "در غیر این صورت پس از این مهلت حذف می‌شوند. برنامه‌های قبلی را می‌توانید ببینید و خروجی بگیرید.")
     else:
         status = "طرح را انتخاب کنید؛ پس از تأیید پرداخت حساب مربی خودکار فعال می‌شود."
-    if coach:
+    if coach and snap:
         status += f"\n{await credit_service.summary(session, coach.id)}"
         status += f"\n👛 موجودی کیف پول: <b>{money(await wallet_service.balance(session, coach.id))}</b> تومان"
-        if coach.demo_expires_at is not None and coach.demo_converted_at is None and coach.demo_started_at is not None:
-            if as_utc(coach.demo_expires_at) > utcnow():
-                left = subs.days_left(coach.demo_expires_at)
-                status += (f"\n🎁 <b>دوره‌ی آزمایشی ۳ روزه فعال است</b> — تا {fmt_date(coach.demo_expires_at, True)}"
-                           f" ({left} روز مانده). با خرید اشتراک، حساب شما دائمی می‌شود و داده‌هایتان حفظ می‌شود.")
-            else:
-                status += "\n⌛ دوره‌ی آزمایشی ۳ روزه به پایان رسیده است."
+        if snap["demo_active"]:
+            status += (f"\n{subs.demo_line(snap, html=True)}"
+                       ". با خرید اشتراک، حساب شما دائمی می‌شود و داده‌هایتان حفظ می‌شود.")
+        elif coach.demo_expires_at is not None and coach.demo_converted_at is None:
+            status += "\n⌛ دوره‌ی آزمایشی ۳ روزه به پایان رسیده است."
     status += f"\n<i>{credit_service.RULES}</i>"
     products = await pay.list_products(session, kind="subscription", active_only=True)
     monthly = next((p for p in products if p.plan == Plan.MONTHLY), None)

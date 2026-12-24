@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import Coach, Plan, Program, Subscription
 from app.security.audit import record_audit
 from app.services import credit_service
-from app.utils.dates import as_utc, utcnow
+from app.utils.dates import as_utc, fmt_date, utcnow
 
 PLAN_DAYS = {Plan.MONTHLY: 30, Plan.YEARLY: 365}
 PLAN_LABEL = {Plan.MONTHLY: "ماهانه", Plan.YEARLY: "سالانه", Plan.TRIAL: "آزمایشی",
@@ -53,22 +53,13 @@ def days_left(until: datetime | None, now: datetime | None = None) -> int:
     return max(1, math.ceil(seconds / 86400))
 
 
-async def status_snapshot(session: AsyncSession, coach: Coach, *, now: datetime | None = None) -> dict:
-    """Single source of truth for subscription/demo state shown in the bot and Mini App."""
-    now = as_utc(now) if now is not None else utcnow()
-    end = await active_until(session, coach.id)
-    active = bool(end is not None and as_utc(end) > now)
-    plan = None
-    if end is not None:
-        plan_row = (await session.execute(
-            select(Subscription.plan).where(Subscription.coach_id == coach.id)
-            .order_by(Subscription.ends_at.desc(), Subscription.id.desc()).limit(1)
-        )).scalars().first()
-        plan = plan_row.value if plan_row is not None else None
+def _build_snapshot(coach: Coach, end: datetime | None, plan: str | None, now: datetime) -> dict:
+    end = as_utc(end) if end is not None else None
+    active = bool(end is not None and end > now)
     demo_ends = coach.demo_expires_at
     demo_active = bool(demo_ends is not None and coach.demo_converted_at is None and as_utc(demo_ends) > now)
     return {
-        "end": as_utc(end) if end is not None else None,
+        "end": end,
         "active": active,
         "days_left": days_left(end, now) if active else 0,
         "plan": plan,
@@ -76,6 +67,59 @@ async def status_snapshot(session: AsyncSession, coach: Coach, *, now: datetime 
         "demo_ends_at": demo_ends,
         "demo_days_left": days_left(demo_ends, now) if demo_active else 0,
     }
+
+
+async def status_snapshot(session: AsyncSession, coach: Coach, *, now: datetime | None = None) -> dict:
+    """Single source of truth for subscription/demo state shown in the bot and Mini App."""
+    now = as_utc(now) if now is not None else utcnow()
+    end = await active_until(session, coach.id)
+    plan = None
+    if end is not None:
+        plan_row = (await session.execute(
+            select(Subscription.plan).where(Subscription.coach_id == coach.id)
+            .order_by(Subscription.ends_at.desc(), Subscription.id.desc()).limit(1)
+        )).scalars().first()
+        plan = plan_row.value if plan_row is not None else None
+    return _build_snapshot(coach, end, plan, now)
+
+
+async def status_map(session: AsyncSession, coaches: list[Coach], *, now: datetime | None = None) -> dict[int, dict]:
+    """Bulk version of status_snapshot for coach lists (constant number of queries)."""
+    now = as_utc(now) if now is not None else utcnow()
+    ids = [c.id for c in coaches]
+    ends = await active_until_for(session, ids)
+    plans: dict[int, str] = {}
+    if ids:
+        rows = (await session.execute(
+            select(Subscription.coach_id, Subscription.plan)
+            .where(Subscription.coach_id.in_(ids))
+            .order_by(Subscription.coach_id, Subscription.ends_at.desc(), Subscription.id.desc())
+        )).all()
+        for cid, plan in rows:
+            plans.setdefault(cid, plan.value if hasattr(plan, "value") else plan)
+    return {c.id: _build_snapshot(c, ends.get(c.id), plans.get(c.id), now) for c in coaches}
+
+
+def status_line(snap: dict, *, html: bool = False, none: str = "اشتراک فعال ندارید.") -> str:
+    """Canonical subscription status text shared by bot menus and the Mini App."""
+    if snap["active"]:
+        date = fmt_date(snap["end"])
+        if html:
+            date = f"<b>{date}</b>"
+        return f"✅ اشتراک فعال تا {date} ({snap['days_left']} روز مانده)"
+    if snap["end"]:
+        return f"⛔ اشتراک منقضی از {fmt_date(snap['end'])}"
+    return none
+
+
+def demo_line(snap: dict, *, html: bool = False) -> str:
+    """Canonical active-demo line (empty when the demo is not active)."""
+    if not snap["demo_active"]:
+        return ""
+    date = fmt_date(snap["demo_ends_at"], True)
+    if html:
+        date = f"<b>{date}</b>"
+    return f"🎁 دوره‌ی آزمایشی ۳ روزه فعال است — تا {date} ({snap['demo_days_left']} روز مانده)"
 
 
 async def is_active(session: AsyncSession, coach_id: int) -> bool:

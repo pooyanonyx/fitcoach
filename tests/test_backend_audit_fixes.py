@@ -263,3 +263,71 @@ async def test_purge_receipts_removes_files_only_after_rows_cleared(session, tmp
     await session.flush()
     await scheduler.purge_receipts(session, storage, utcnow())
     assert inv.receipt_path is None and not storage.exists(rel)
+
+
+# ---------------- consistent subscription display everywhere ----------------
+async def test_subscription_status_is_identical_across_coach_and_admin_views(client, session_factory):
+    from app.services import admin_user_service
+    from app.utils.dates import fmt_date
+
+    coach_id, _ = await seed_coach(session_factory)
+    async with session_factory() as s:
+        coach = await s.get(Coach, coach_id)
+        snap = await subs.status_snapshot(s, coach)
+        user = (await s.execute(select(User).where(User.telegram_id == COACH_TG_ID))).scalar_one()
+        overview = await admin_user_service.overview(s, user)
+
+    me = await (await client.get("/api/me", headers=auth(COACH_TG_ID))).json()
+    assert me["subscription"] == overview["subscription"] == fmt_date(snap["end"])
+    assert me["subscriptionDaysLeft"] == overview["subscription_days_left"] == snap["days_left"] == 30
+    assert me["subscriptionPlan"] == overview["subscription_plan"] == snap["plan"]
+    assert subs.status_line(snap) == f"✅ اشتراک فعال تا {fmt_date(snap['end'])} (30 روز مانده)"
+
+    detail = await (await client.get(f"/api/admin/coaches/{coach_id}", headers=auth(ADMIN_TG_ID))).json()
+    assert detail["until"] == fmt_date(snap["end"])
+    assert detail["subscriptionActive"] is True
+    assert detail["subscriptionDaysLeft"] == snap["days_left"]
+    assert detail["subscriptionPlan"] == snap["plan"]
+
+    rows = await (await client.get("/api/admin/coaches", headers=auth(ADMIN_TG_ID))).json()
+    row = next(r for r in rows if r["id"] == coach_id)
+    assert row["until"] == fmt_date(snap["end"])
+    assert row["subscriptionActive"] is True
+    assert row["subscriptionDaysLeft"] == snap["days_left"]
+
+
+async def test_status_map_bulk_matches_status_snapshot(session):
+    now = utcnow()
+    coaches = []
+    for tg in (8811, 8812, 8813):
+        u = User(telegram_id=tg, role=Role.COACH, full_name=f"C{tg}")
+        session.add(u)
+        await session.flush()
+        c = Coach(user_id=u.id)
+        session.add(c)
+        await session.flush()
+        coaches.append(c)
+    await subs.grant_days(session, coaches[0].id, 30, Plan.MONTHLY)
+    await subs.grant_days(session, coaches[1].id, 10, Plan.YEARLY)
+    coaches[2].demo_started_at = now
+    coaches[2].demo_expires_at = now + timedelta(days=3)
+    await session.flush()
+    bulk = await subs.status_map(session, coaches)
+    for c in coaches:
+        assert bulk[c.id] == await subs.status_snapshot(session, c)
+
+
+async def test_active_subscription_is_not_blocked_by_stale_expired_demo(client, session_factory):
+    coach_id, _ = await seed_coach(session_factory)
+    async with session_factory() as s:
+        coach = await s.get(Coach, coach_id)
+        coach.demo_started_at = utcnow() - timedelta(days=5)
+        coach.demo_expires_at = utcnow() - timedelta(days=2)
+        coach.demo_converted_at = None
+        await s.commit()
+    # Paid access is active, so the Mini App must behave like the bot and not return 403.
+    r = await client.get("/api/wallet", headers=auth(COACH_TG_ID))
+    assert r.status == 200, await r.text()
+    me = await (await client.get("/api/me", headers=auth(COACH_TG_ID))).json()
+    assert me["subscriptionActive"] is True and me["subscriptionDaysLeft"] == 30
+    assert me["demoActive"] is False

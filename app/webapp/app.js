@@ -1329,7 +1329,7 @@ const PAGES = {
       }, 'sm', 'gift')));
     m.append(card(el('h3', {}, ico('star'), 'اشتراک من'),
       el('p', {className: 'iclab'}, ico(me.subscriptionActive ? 'check' : 'ban'),
-        T('span', me.subscriptionActive ? `${me.demoActive ? 'دوره‌ی آزمایشی' : 'اشتراک'} فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}` : (me.subscription ? `منقضی از ${me.subscription}` : 'هنوز اشتراکی ندارید.'))),
+        T('span', me.subscriptionActive ? `${me.demoActive ? 'دوره‌ی آزمایشی' : 'اشتراک'} فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}` : me.demoActive ? `دوره‌ی آزمایشی فعال تا ${me.demoExpiresAt} (${fa(me.demoDaysLeft)} روز مانده)` : (me.subscription ? `منقضی از ${me.subscription}` : 'هنوز اشتراکی ندارید.'))),
       me.demoConverted ? T('p', 'حساب شما از دوره‌ی آزمایشی به حساب دائمی تبدیل شده است.', 'muted small') : null,
       T('p', me.creditSummary || '', 'muted small'),
       el('div', {className: 'btnrow'}, btn(me.demoActive ? 'تبدیل به حساب دائمی / خرید اشتراک' : 'تمدید / خرید اشتراک', () => route('shop'), '', 'cart'),
@@ -1366,7 +1366,7 @@ const PAGES = {
       if (!rows.length) list.append(card(EMPTY('مربی‌ای پیدا نشد.', 'users')));
       rows.forEach(c => list.append(el('div', {className: 'item'},
         el('div', {className: 'grow'}, T('div', c.name + (c.active ? '' : ' (غیرفعال)'), 'nm'),
-          T('div', `اشتراک: ${c.until || 'ندارد'} · اعتبار: ${fa(c.credits)}\nکیف پول: ${money(c.wallet)}`, 'meta')),
+          T('div', `اشتراک: ${c.subscriptionActive ? 'فعال تا ' + c.until + (c.subscriptionDaysLeft ? ' (' + fa(c.subscriptionDaysLeft) + ' روز مانده)' : '') : (c.until ? 'منقضی از ' + c.until : 'ندارد')} · اعتبار: ${fa(c.credits)}\nکیف پول: ${money(c.wallet)}`, 'meta')),
         btn('مدیریت', () => show(PAGES.coachDetail(c), true), 'sm alt'))));
     });
     let timer; q.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 280); };
@@ -1379,7 +1379,7 @@ const PAGES = {
     const act = async body => { await api(`admin/coaches/${c.id}`, 'POST', body); toast('اعمال شد.', 'ok'); reload('coaches'); };
     m.append(card(el('h3', {}, ico(d.active ? 'user' : 'ban'), d.name + (d.active ? '' : ' — غیرفعال')),
       T('p', `@${d.username || '—'} · شناسه: ${d.tg}`, 'muted small'),
-      T('p', `اشتراک: ${d.subscriptionActive ? 'فعال تا ' + d.until : (d.until ? 'منقضی از ' + d.until : 'ندارد')}`),
+      T('p', `اشتراک: ${d.subscriptionActive ? 'فعال تا ' + d.until + (d.subscriptionDaysLeft ? ' (' + fa(d.subscriptionDaysLeft) + ' روز مانده)' : '') : (d.until ? 'منقضی از ' + d.until : 'ندارد')}`),
       el('div', {className: 'grid'},
         el('div', {className: 'stat'}, T('div', fa(d.credits.remaining), 'n'), T('div', 'اعتبار باقی‌مانده', 'l')),
         el('div', {className: 'stat'}, T('div', money(d.wallet), 'n'), T('div', 'کیف پول', 'l'))),

@@ -97,14 +97,11 @@ async def _coach_detail(cb: CallbackQuery, session: AsyncSession, coach_id: int,
     if c is None:
         await cb.answer("پیدا نشد.", show_alert=True)
         return
-    end = await subs.active_until(session, c.id)
+    snap = await subs.status_snapshot(session, c)
     n_ath = (await session.execute(select(func.count()).select_from(CoachAthlete).where(CoachAthlete.coach_id == c.id))).scalar_one()
     n_prog = (await session.execute(select(func.count()).select_from(Program).where(Program.coach_id == c.id))).scalar_one()
     used = await storage_used(session, c.id)
-    status = "—"
-    if end:
-        status = (f"فعال تا {fmt_date(end)} ({subs.days_left(end)} روز مانده)" if as_utc(end) > utcnow()
-                  else f"منقضی از {fmt_date(end)}")
+    status = subs.status_line(snap, none="—") if (snap["active"] or snap["end"]) else "—"
     u = c.user
     text = (f"<b>{esc(u.full_name)}</b> (@{esc(u.username or '-')})\nشناسه: <code>{u.telegram_id}</code>\n"
             f"وضعیت حساب: {'فعال' if u.is_active else '⛔ غیرفعال'}\nاشتراک: {status}\n"
@@ -486,7 +483,7 @@ async def _reduce(session: AsyncSession, auth: AuthContext, bot: Bot, coach_id: 
     await record_audit(session, action="subscription.reduced", actor_user_id=auth.user_id,
                        actor_telegram_id=auth.telegram_id, target_type="coach", target_id=c.id,
                        details={"days": days or "all"})
-    result = f"اشتراک تا {fmt_date(end, True)} است." if end > utcnow() else "اشتراک به پایان رسید."
+    result = f"اشتراک تا {fmt_date(end)} است." if end > utcnow() else "اشتراک به پایان رسید."
     await safe_send(bot, c.user.telegram_id,
                     f"ℹ️ مدیر زمان اشتراک شما را تغییر داد. {result}\nتمدید از «اشتراک من» ممکن است.")
     return "✅ " + result

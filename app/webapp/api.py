@@ -112,7 +112,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                     if role == "coach" and (real != Role.COACH or coach is None):
                         return fail(403, "حساب شما هنوز به‌عنوان مربی فعال نشده است؛ ابتدا اشتراک تهیه کنید یا با پشتیبانی تماس بگیرید.")
                     if role == "coach" and coach is not None and coach.demo_expires_at is not None \
-                            and coach.demo_converted_at is None and as_utc(coach.demo_expires_at) <= utcnow():
+                            and coach.demo_converted_at is None and as_utc(coach.demo_expires_at) <= utcnow() \
+                            and not await subs.is_active(s, coach.id):
                         return fail(403, "دوره‌ی آزمایشی ۳ روزه‌ی شما به پایان رسیده است. برای ادامه اشتراک تهیه کنید.")
                     if role == "member" and real not in (Role.ADMIN, Role.COACH):
                         return fail(403, "این بخش برای حساب شما در دسترس نیست.")
@@ -856,15 +857,19 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             stmt = stmt.where(User.full_name.ilike(f"%{q}%") | User.username.ilike(f"%{q}%"))
         rows = (await s.execute(stmt.order_by(Coach.id.desc()).limit(50))).scalars().all()
         ids = [c.id for c in rows]
-        ends = await subs.active_until_for(s, ids)
+        snaps = await subs.status_map(s, rows)
         credits = await credit_service.balances(s, ids)
         wallets = await wallet.balances(s, ids)
         out = []
         for c in rows:
-            end = ends.get(c.id)
+            snap = snaps[c.id]
+            end = snap["end"]
             out.append({"id": c.id, "name": c.user.full_name or str(c.user.telegram_id),
                         "username": c.user.username or "", "tg": c.user.telegram_id,
                         "active": c.user.is_active, "until": fmt_date(end) if end else None,
+                        "subscriptionActive": snap["active"],
+                        "subscriptionDaysLeft": snap["days_left"],
+                        "subscriptionPlan": snap["plan"],
                         "credits": credits.get(c.id, 0),
                         "wallet": wallets.get(c.id, 0),
                         "referral_code": c.referral_code})
@@ -875,7 +880,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         c = await s.get(Coach, cid)
         if c is None:
             raise ps.ProgramError("مربی پیدا نشد.")
-        end = await subs.active_until(s, cid)
+        snap = await subs.status_snapshot(s, c)
+        end = snap["end"]
         invoices = (await s.execute(select(Invoice).where(Invoice.coach_id == cid)
                                     .order_by(Invoice.id.desc()).limit(30))).scalars().all()
         ref_list = await refs.list_for_coach(s, cid)
@@ -887,7 +893,12 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             "id": c.id, "name": c.user.full_name or str(c.user.telegram_id),
             "username": c.user.username or "", "tg": c.user.telegram_id, "active": c.user.is_active,
             "display_name": c.display_name, "until": fmt_date(end) if end else None,
-            "subscriptionActive": bool(end and end > utcnow()),
+            "subscriptionActive": snap["active"],
+            "subscriptionDaysLeft": snap["days_left"],
+            "subscriptionPlan": snap["plan"],
+            "demoActive": snap["demo_active"],
+            "demoExpiresAt": fmt_date(snap["demo_ends_at"], True) if snap["demo_ends_at"] else None,
+            "demoDaysLeft": snap["demo_days_left"],
             "credits": await credit_service.breakdown(s, cid),
             "creditSummary": await credit_service.summary(s, cid),
             "creditHistory": [credit_row(e) for e in await credit_service.history(s, cid)],

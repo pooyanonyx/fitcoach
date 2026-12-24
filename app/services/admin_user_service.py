@@ -48,7 +48,7 @@ async def overview(session: AsyncSession, user: User) -> dict:
     demo_exp = coach.demo_expires_at
     demo_active = snap["demo_active"]
     data |= {
-        "subscription": fmt_date(end, True) if end else None,
+        "subscription": fmt_date(end) if end else None,
         "subscription_plan": snap["plan"],
         "subscription_active": active, "subscription_days_left": days_left,
         "demo_active": demo_active,

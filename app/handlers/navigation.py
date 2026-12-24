@@ -246,20 +246,13 @@ async def account_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext
     await state.clear()
     coach = await current_coach(session, auth)
     code = await refs.get_or_create_code(session, coach)
-    end = await subs.active_until(session, coach.id)
+    snap = await subs.status_snapshot(session, coach)
     demo = ""
-    if coach.demo_expires_at is not None and coach.demo_converted_at is None and coach.demo_started_at is not None:
-        if as_utc(coach.demo_expires_at) > utcnow():
-            demo = f"\n🎁 دوره‌ی آزمایشی فعال تا <b>{fmt_date(coach.demo_expires_at, True)}</b>"
-        else:
-            demo = "\n⌛ دوره‌ی آزمایشی به پایان رسیده است."
-    now = utcnow()
-    if end and as_utc(end) > now:
-        sub_line = f"\n✅ اشتراک فعال تا <b>{fmt_date(end)}</b> ({subs.days_left(end, now)} روز مانده)"
-    elif end:
-        sub_line = f"\n⛔ اشتراک منقضی از {fmt_date(end)}"
-    else:
-        sub_line = ""
+    if snap["demo_active"]:
+        demo = "\n" + subs.demo_line(snap, html=True)
+    elif coach.demo_expires_at is not None and coach.demo_converted_at is None:
+        demo = "\n⌛ دوره‌ی آزمایشی به پایان رسیده است."
+    sub_line = ("\n" + subs.status_line(snap, html=True)) if (snap["active"] or snap["end"]) else ""
     bal = await wallet.balance(session, coach.id)
     text = (f"<b>👤 حساب کاربری</b>\nنام نمایشی: <b>{esc(coach.display_name or coach.user.full_name)}</b>"
             f"\n🪪 کد شخصی دائمی (کد معرف): <code>{code}</code>"
