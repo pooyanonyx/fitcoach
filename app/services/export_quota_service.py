@@ -4,14 +4,18 @@
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import ExportQuota
-from app.utils.dates import TEHRAN, utcnow
+from app.utils.dates import TEHRAN, as_utc, utcnow
+
+# A pending row older than this came from a crashed/interrupted export and must
+# not block the coach's daily quota for the rest of the day.
+STALE_PENDING = timedelta(minutes=10)
 
 
 class ExportQuotaError(Exception):
@@ -21,6 +25,22 @@ class ExportQuotaError(Exception):
 async def _today() -> date:
     """Daily quota resets at local (Tehran) midnight, like the admin dashboard."""
     return utcnow().astimezone(TEHRAN).date()
+
+
+async def _claim(session: AsyncSession, row: ExportQuota, kind: str) -> ExportQuota:
+    if row.status == "completed":
+        raise ExportQuotaError("امروز یک خروجی آفلاین گرفته‌اید؛ سهمیه فردا تجدید می‌شود.")
+    if row.status == "pending":
+        started = as_utc(row.created_at) if row.created_at is not None else None
+        if started is not None and utcnow() - started < STALE_PENDING:
+            raise ExportQuotaError("یک خروجی در حال آماده‌سازی است؛ کمی صبر کنید.")
+        # Stale pending (e.g. process crashed mid-export) or failed: reuse the row.
+    row.status = "pending"
+    row.kind = kind
+    row.completed_at = None
+    row.created_at = utcnow()
+    await session.flush()
+    return row
 
 
 async def reserve(session: AsyncSession, coach_id: int, kind: str) -> ExportQuota:
@@ -34,16 +54,7 @@ async def reserve(session: AsyncSession, coach_id: int, kind: str) -> ExportQuot
         .with_for_update()
     )).scalar_one_or_none()
     if row is not None:
-        if row.status == "completed":
-            raise ExportQuotaError("امروز یک خروجی آفلاین گرفته‌اید؛ سهمیه فردا تجدید می‌شود.")
-        if row.status == "pending":
-            raise ExportQuotaError("یک خروجی در حال آماده‌سازی است؛ کمی صبر کنید.")
-        # failed/expired: reuse the row
-        row.status = "pending"
-        row.kind = kind
-        row.completed_at = None
-        await session.flush()
-        return row
+        return await _claim(session, row, kind)
     try:
         async with session.begin_nested():
             row = ExportQuota(coach_id=coach_id, day=day, status="pending", kind=kind, created_at=utcnow())
@@ -56,15 +67,7 @@ async def reserve(session: AsyncSession, coach_id: int, kind: str) -> ExportQuot
             select(ExportQuota).where(ExportQuota.coach_id == coach_id, ExportQuota.day == day)
             .with_for_update()
         )).scalar_one()
-        if row.status == "completed":
-            raise ExportQuotaError("امروز یک خروجی آفلاین گرفته‌اید؛ سهمیه فردا تجدید می‌شود.")
-        if row.status == "pending":
-            raise ExportQuotaError("یک خروجی در حال آماده‌سازی است؛ کمی صبر کنید.")
-        row.status = "pending"
-        row.kind = kind
-        row.completed_at = None
-        await session.flush()
-        return row
+        return await _claim(session, row, kind)
 
 
 async def complete(session: AsyncSession, row: ExportQuota) -> None:

@@ -216,7 +216,8 @@ async def _grant_purchase(session: AsyncSession, inv: Invoice, actor_user_id: in
 
 async def quote(session: AsyncSession, settings: Settings, coach_id: int, plan: Plan | None = None,
                 *, product_id: int | None = None, use_wallet: bool = True,
-                discount_code: str | None = None, referral_code: str | None = None) -> dict:
+                discount_code: str | None = None, referral_code: str | None = None,
+                use_saved_referral: bool = True) -> dict:
     """محاسبه‌ی کامل قیمت بدون ساخت فاکتور: قیمت اصلی، تخفیف، کیف پول، قابل پرداخت و مزیت معرف."""
     plan, price, credits, product = await _resolve_purchase(session, settings, plan, product_id)
     kind = "credits" if plan == Plan.CREDITS else "subscription"
@@ -235,7 +236,7 @@ async def quote(session: AsyncSession, settings: Settings, coach_id: int, plan: 
     if user is None:
         raise PaymentError("حساب کاربری پیدا نشد.")
     explicit_ref = bool(referral_code and str(referral_code).strip())
-    if not explicit_ref:
+    if not explicit_ref and use_saved_referral:
         referral_code = getattr(user, "active_referral_code", None)
     ref_preview, ref_norm = None, None
     if referral_code and str(referral_code).strip():
@@ -266,10 +267,12 @@ async def quote(session: AsyncSession, settings: Settings, coach_id: int, plan: 
 
 async def create_invoice(session: AsyncSession, settings: Settings, coach_id: int, plan: Plan | None = None,
                          *, product_id: int | None = None, use_wallet: bool = True,
-                         discount_code: str | None = None, referral_code: str | None = None) -> Invoice:
+                         discount_code: str | None = None, referral_code: str | None = None,
+                         use_saved_referral: bool = True) -> Invoice:
     try:
         q = await quote(session, settings, coach_id, plan, product_id=product_id, use_wallet=use_wallet,
-                        discount_code=discount_code, referral_code=referral_code)
+                        discount_code=discount_code, referral_code=referral_code,
+                        use_saved_referral=use_saved_referral)
     except discount_service.DiscountError as exc:
         raise PaymentError(str(exc))
     plan, price, credits, product = q["plan"], q["price"], q["credits"], q["product"]

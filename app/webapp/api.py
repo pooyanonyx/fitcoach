@@ -247,7 +247,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         base = {"role": role, "name": user.full_name or "", "username": user.username or "",
                 "display_name": coach.display_name if coach else None,
                 "personal_code": personal,
-                "activeReferralCode": getattr(user, "active_referral_code", None),
+                "activeReferralCode": await refs.get_active_code(s, user),
                 "bot": "imfitcoach_bot",
                 "start": request.query.get("s", "")}
         if role == "admin":
@@ -255,25 +255,22 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             return base | {"pending": 1 if pending else 0}
         if role != "coach":
             refer = await refs.get_for_user(s, user.id)
-            return base | {"referral": ({"status": refer.status, "reward": refer.reward_amount} if refer else None)}
-        end = await subs.active_until(s, coach.id)
+            return base | {"referral": ({"status": refer.status,
+                                         "reward": refer.referred_reward or refs.BUYER_REWARD} if refer else None)}
+        snap = await subs.status_snapshot(s, coach)
+        end = snap["end"]
         rows, _total = await ps.list_for_coach(s, coach.id, limit=100)
         plans = [await plan_summary(s, p, end) for p in rows]
         code = await refs.get_or_create_code(s, coach)
-        now = utcnow()
-        demo_active = bool(coach.demo_expires_at and coach.demo_converted_at is None
-                           and as_utc(coach.demo_expires_at) > now)
         return base | {
             "subscription": fmt_date(end) if end else None,
-            "subscriptionActive": bool(end and end > now),
-            "subscriptionDaysLeft": max(0, (end - now).days) if (end and end > now) else 0,
-            "demoActive": demo_active,
-            "demoExpiresAt": fmt_date(coach.demo_expires_at, True) if coach.demo_expires_at else None,
-            "demoDaysLeft": max(0, (as_utc(coach.demo_expires_at) - now).days) if demo_active else 0,
+            "subscriptionActive": snap["active"],
+            "subscriptionDaysLeft": snap["days_left"],
+            "demoActive": snap["demo_active"],
+            "demoExpiresAt": fmt_date(snap["demo_ends_at"], True) if snap["demo_ends_at"] else None,
+            "demoDaysLeft": snap["demo_days_left"],
             "demoConverted": coach.demo_converted_at is not None,
-            "subscriptionPlan": (await s.execute(
-                select(subs.Subscription.plan).where(subs.Subscription.coach_id == coach.id)
-                .order_by(subs.Subscription.id.desc()))).scalars().first().value if end else None,
+            "subscriptionPlan": snap["plan"],
             "credits": await credit_service.breakdown(s, coach.id),
             "creditSummary": await credit_service.summary(s, coach.id),
             "rules": credit_service.RULES, "linkRules": plan_links.RULES,
@@ -338,7 +335,12 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             if not isinstance(items, list) or len(items) > ps.MAX_ITEMS:
                 raise ps.ProgramError(f"تعداد حرکات هر جلسه حداکثر {ps.MAX_ITEMS} است.")
             for it in items:
-                ex_id = int(it.get("id") or it.get("exercise_id") or 0)
+                if not isinstance(it, dict):
+                    raise ps.ProgramError("ساختار حرکت نامعتبر است.")
+                try:
+                    ex_id = int(it.get("id") or it.get("exercise_id") or 0)
+                except (TypeError, ValueError):
+                    raise ps.ProgramError("شناسه‌ی حرکت نامعتبر است.")
                 ex = await es.get_central(s, ex_id) or kept.get(ex_id)
                 if ex is None:
                     raise ps.ProgramError("یکی از حرکات دیگر در کتابخانه نیست.")
@@ -478,13 +480,15 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 if not p.items:
                     raise ps.ProgramError("برنامه باید حداقل یک حرکت داشته باشد.")
                 if was_confirmed:
-                    token = edit_id
-                    # Replaying an id is free only if nothing changes; new changes are a new paid edit.
                     after = plan_state(p)
-                    if edit_id and after != before and (await s.execute(select(CreditEntry.id).where(
-                            CreditEntry.ref == f"edit:{p.id}:{edit_id}"[:60]))).first():
-                        token = digest({"id": edit_id, "state": after})
-                    await ps.charge_edit(s, p, token)
+                    # A request that changes nothing (no-op or an identical retry) is free.
+                    if after != before:
+                        token = edit_id
+                        # Replaying an id for different content is a new paid edit.
+                        if edit_id and (await s.execute(select(CreditEntry.id).where(
+                                CreditEntry.ref == f"edit:{p.id}:{edit_id}"[:60]))).first():
+                            token = digest({"id": edit_id, "state": after})
+                        await ps.charge_edit(s, p, token)
             if p.confirmed_at is not None:
                 plan_links.touch(p)
             await s.commit()
@@ -771,7 +775,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         if ref is None:
             return {"status": None}
         referrer = await s.get(Coach, ref.referrer_coach_id)
-        return {"status": ref.status, "reward": ref.reward_amount,
+        # Buyer sees the fixed buyer reward, not the referrer's tiered reward.
+        return {"status": ref.status, "reward": ref.referred_reward or refs.BUYER_REWARD,
                 "referrer": (referrer.display_name or referrer.user.full_name) if referrer else None}
 
     # ---------------- admin: payments / invoices ----------------
@@ -891,8 +896,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             "referral_code": code,
             "referrals": [{"id": r.id, "name": ref_names.get(r.referred_user_id, "—"), "status": r.status,
                            "reward": r.reward_amount, "created": fmt_date(r.created_at)} for r in ref_list],
-            "referred_by": ({"status": as_referred.status, "reward": as_referred.reward_amount}
-                            if as_referred else None),
+            "referred_by": ({"status": as_referred.status,
+                              "reward": as_referred.referred_reward or refs.BUYER_REWARD}
+                             if as_referred else None),
             "invoices": [inv_json(i) for i in invoices],
             "rules": credit_service.RULES,
         }

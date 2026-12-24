@@ -42,7 +42,7 @@ async def _home(target, session, auth):
         end = await subs.active_until(session, coach.id)
         sub_line = ""
         if end and as_utc(end) > utcnow():
-            sub_line = f"\n✅ اشتراک فعال تا <b>{fmt_date(end)}</b> ({(as_utc(end) - utcnow()).days} روز مانده)"
+            sub_line = f"\n✅ اشتراک فعال تا <b>{fmt_date(end)}</b> ({subs.days_left(end)} روز مانده)"
         elif end:
             sub_line = f"\n⛔ اشتراک منقضی از {fmt_date(end)}"
         else:
@@ -59,7 +59,7 @@ async def _wallet_screen(target, session, auth):
     bal = await wallet.balance(session, coach.id)
     b = await credit_service.breakdown(session, coach.id)
     end = await subs.active_until(session, coach.id)
-    sub_line = (f"✅ اشتراک فعال تا {fmt_date(end)} ({(as_utc(end) - utcnow()).days} روز مانده)"
+    sub_line = (f"✅ اشتراک فعال تا {fmt_date(end)} ({subs.days_left(end)} روز مانده)"
                 if end and as_utc(end) > utcnow() else (f"⛔ اشتراک منقضی از {fmt_date(end)}" if end else "اشتراک فعال ندارید."))
     lines = [f"<b>👛 کیف پول</b>\nموجودی: <b>{money(bal)}</b> تومان\nاشتراک: {sub_line}\n",
              "<b>🎯 اعتبار ساخت برنامه</b>",
@@ -113,7 +113,7 @@ async def _packages_screen(target, session, settings, auth):
     coach = await current_coach(session, auth)
     bal = await wallet.balance(session, coach.id) if coach else 0
     end = await subs.active_until(session, coach.id) if coach else None
-    sub_line = (f"✅ اشتراک فعال تا {fmt_date(end)} ({(as_utc(end) - utcnow()).days} روز مانده)\n"
+    sub_line = (f"✅ اشتراک فعال تا {fmt_date(end)} ({subs.days_left(end)} روز مانده)\n"
                 if end and as_utc(end) > utcnow() else (f"⛔ اشتراک منقضی از {fmt_date(end)}\n" if end else "اشتراک فعال ندارید.\n"))
     lines = [f"<b>📦 بسته‌های اعتبار ساخت برنامه</b>\n👛 موجودی کیف پول شما: <b>{money(bal)}</b> تومان\nاشتراک: {sub_line}",
              "با خرید هر بسته، اعتبارها بلافاصله پس از تأیید پرداخت اضافه می‌شوند. "

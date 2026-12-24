@@ -40,21 +40,20 @@ async def overview(session: AsyncSession, user: User) -> dict:
     }
     if coach is None:
         return data
-    end = await subs.active_until(session, coach.id)
+    snap = await subs.status_snapshot(session, coach)
+    end = snap["end"]
     now = utcnow()
-    active = bool(end and end > now)
-    days_left = max(0, (as_utc(end) - now).days) if active else 0
+    active = snap["active"]
+    days_left = snap["days_left"]
     demo_exp = coach.demo_expires_at
-    demo_active = bool(demo_exp and as_utc(demo_exp) > now and coach.demo_converted_at is None)
+    demo_active = snap["demo_active"]
     data |= {
         "subscription": fmt_date(end, True) if end else None,
-        "subscription_plan": (await session.execute(
-            select(Subscription.plan).where(Subscription.coach_id == coach.id).order_by(Subscription.id.desc())
-        )).scalars().first().value if end else None,
+        "subscription_plan": snap["plan"],
         "subscription_active": active, "subscription_days_left": days_left,
         "demo_active": demo_active,
         "demo_expires_at": fmt_date(demo_exp, True) if demo_exp else None,
-        "demo_days_left": max(0, (as_utc(demo_exp) - now).days) if demo_active else 0,
+        "demo_days_left": snap["demo_days_left"],
         "demo_cleaned": coach.demo_cleaned_at is not None,
         "demo_expired": bool(coach.demo_converted_at is None and coach.demo_started_at is not None and
                              (coach.demo_cleaned_at is not None or coach.demo_expires_at is None

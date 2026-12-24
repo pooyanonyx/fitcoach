@@ -103,7 +103,7 @@ async def _coach_detail(cb: CallbackQuery, session: AsyncSession, coach_id: int,
     used = await storage_used(session, c.id)
     status = "—"
     if end:
-        status = (f"فعال تا {fmt_date(end)} ({(end - utcnow()).days} روز مانده)" if end > utcnow()
+        status = (f"فعال تا {fmt_date(end)} ({subs.days_left(end)} روز مانده)" if as_utc(end) > utcnow()
                   else f"منقضی از {fmt_date(end)}")
     u = c.user
     text = (f"<b>{esc(u.full_name)}</b> (@{esc(u.username or '-')})\nشناسه: <code>{u.telegram_id}</code>\n"

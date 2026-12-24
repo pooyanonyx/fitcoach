@@ -71,6 +71,7 @@ async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=
                             Coach.demo_cleaned_at.is_(None), Coach.demo_converted_at.is_(None))
     )).scalars().all()
     done: list[tuple[int, int]] = []
+    files_to_delete: list[str] = []
     for coach in rows:
         # A real subscription (e.g. granted by an admin before conversion was centralised) makes it permanent.
         if (await session.execute(select(Subscription.id).where(
@@ -119,10 +120,16 @@ async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=
         for ex in own:
             for rel in (ex.gif_path, ex.video_path, ex.image_path, ex.media_path):
                 if rel:
-                    storage.delete(rel)
+                    files_to_delete.append(rel)
             await session.delete(ex)
         await session.flush()
         done.append((coach.id, coach.user.telegram_id))
+    if done:
+        # Commit the database changes first: a failed commit must never leave
+        # rows pointing at deleted media files.
+        await session.commit()
+        for rel in files_to_delete:
+            storage.delete(rel)
     return done
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, update
@@ -35,6 +36,46 @@ async def active_until_for(session: AsyncSession, coach_ids: list[int]) -> dict[
         .where(Subscription.coach_id.in_(coach_ids)).group_by(Subscription.coach_id)
     )
     return {cid: as_utc(end) for cid, end in rows.all()}
+
+
+def days_left(until: datetime | None, now: datetime | None = None) -> int:
+    """Whole days remaining, counting a partial day as a full day (consistent everywhere).
+
+    A freshly granted 30-day subscription shows 30 days, not 29; a trial shows 3, not 2.
+    Returns 0 for a missing or elapsed end time.
+    """
+    if until is None:
+        return 0
+    current = as_utc(now) if now is not None else utcnow()
+    seconds = (as_utc(until) - current).total_seconds()
+    if seconds <= 0:
+        return 0
+    return max(1, math.ceil(seconds / 86400))
+
+
+async def status_snapshot(session: AsyncSession, coach: Coach, *, now: datetime | None = None) -> dict:
+    """Single source of truth for subscription/demo state shown in the bot and Mini App."""
+    now = as_utc(now) if now is not None else utcnow()
+    end = await active_until(session, coach.id)
+    active = bool(end is not None and as_utc(end) > now)
+    plan = None
+    if end is not None:
+        plan_row = (await session.execute(
+            select(Subscription.plan).where(Subscription.coach_id == coach.id)
+            .order_by(Subscription.ends_at.desc(), Subscription.id.desc()).limit(1)
+        )).scalars().first()
+        plan = plan_row.value if plan_row is not None else None
+    demo_ends = coach.demo_expires_at
+    demo_active = bool(demo_ends is not None and coach.demo_converted_at is None and as_utc(demo_ends) > now)
+    return {
+        "end": as_utc(end) if end is not None else None,
+        "active": active,
+        "days_left": days_left(end, now) if active else 0,
+        "plan": plan,
+        "demo_active": demo_active,
+        "demo_ends_at": demo_ends,
+        "demo_days_left": days_left(demo_ends, now) if demo_active else 0,
+    }
 
 
 async def is_active(session: AsyncSession, coach_id: int) -> bool:

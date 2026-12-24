@@ -115,13 +115,20 @@ async def run_once(bot: Bot, session: AsyncSession, settings: Settings, storage:
 
 async def purge_receipts(session: AsyncSession, storage: LocalStorage, now) -> None:
     """۲۴ ساعت پس از تأیید/رد: عکس و متن رسید پاک می‌شود؛ سابقه‌ی پرداخت (و hash ضدتکرار) می‌ماند."""
+    paths: list[str] = []
     for inv in (await session.execute(select(Invoice).where(
             Invoice.status.in_([InvoiceStatus.APPROVED, InvoiceStatus.REJECTED, InvoiceStatus.REFUNDED]),
             Invoice.reviewed_at <= now - timedelta(hours=24),
             or_(Invoice.receipt_path.is_not(None), Invoice.receipt_file_id.is_not(None),
                 Invoice.receipt_text.is_not(None))))).scalars().all():
-        storage.delete(inv.receipt_path)
+        if inv.receipt_path:
+            paths.append(inv.receipt_path)
         inv.receipt_path = inv.receipt_file_id = inv.receipt_text = None
+    if paths:
+        # Commit before removing files so a failed commit never loses a receipt.
+        await session.commit()
+        for rel in paths:
+            storage.delete(rel)
 
 
 async def run_forever(bot: Bot, session_factory: async_sessionmaker[AsyncSession], settings: Settings,

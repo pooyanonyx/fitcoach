@@ -101,13 +101,23 @@ async def apply(session: AsyncSession, coach_id: int, amount: int, kind: str, *,
 async def try_debit_capped(session: AsyncSession, coach_id: int, max_amount: int, kind: str, *,
                            ref: str, description: str = "", referral_id: int | None = None,
                            actor_user_id: int | None = None) -> WalletTransaction | None:
-    """کاهش تا سقف موجودی (بدون منفی‌شدن)؛ برای برگشت پاداش‌ها."""
-    have = await balance(session, coach_id)
-    amount = min(max(max_amount, 0), max(have, 0))
-    if amount <= 0:
-        return None
-    return await apply(session, coach_id, -amount, kind, ref=ref, description=description,
-                       referral_id=referral_id, actor_user_id=actor_user_id)
+    """کاهش تا سقف موجودی (بدون منفی‌شدن)؛ برای برگشت پاداش‌ها.
+
+    If a concurrent debit reduces the balance between the read and the update,
+    retry with the new balance instead of failing the whole reversal.
+    """
+    cap = max(max_amount, 0)
+    for _ in range(5):
+        have = await balance(session, coach_id)
+        amount = min(cap, max(have, 0))
+        if amount <= 0:
+            return None
+        try:
+            return await apply(session, coach_id, -amount, kind, ref=ref, description=description,
+                               referral_id=referral_id, actor_user_id=actor_user_id)
+        except WalletError:
+            continue
+    return None
 
 
 async def history(session: AsyncSession, coach_id: int, limit: int = 50) -> list[WalletTransaction]:

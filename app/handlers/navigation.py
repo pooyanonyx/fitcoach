@@ -253,10 +253,17 @@ async def account_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext
             demo = f"\n🎁 دوره‌ی آزمایشی فعال تا <b>{fmt_date(coach.demo_expires_at, True)}</b>"
         else:
             demo = "\n⌛ دوره‌ی آزمایشی به پایان رسیده است."
+    now = utcnow()
+    if end and as_utc(end) > now:
+        sub_line = f"\n✅ اشتراک فعال تا <b>{fmt_date(end)}</b> ({subs.days_left(end, now)} روز مانده)"
+    elif end:
+        sub_line = f"\n⛔ اشتراک منقضی از {fmt_date(end)}"
+    else:
+        sub_line = ""
     bal = await wallet.balance(session, coach.id)
     text = (f"<b>👤 حساب کاربری</b>\nنام نمایشی: <b>{esc(coach.display_name or coach.user.full_name)}</b>"
             f"\n🪪 کد شخصی دائمی (کد معرف): <code>{code}</code>"
-            f"\n👛 موجودی کیف پول: <b>{bal:,}</b> تومان{demo}"
+            f"\n👛 موجودی کیف پول: <b>{bal:,}</b> تومان{sub_line}{demo}"
             f"\n{esc(await credit_service.summary(session, coach.id))}")
     await show(cb, text, kb([[btn("✏️ تغییر نام نمایشی", "acc:name")],
                              [btn("⬅️ بازگشت", "nv:c:account"), _home_row()]]))

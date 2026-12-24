@@ -90,7 +90,7 @@ async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: 
     coach = await current_coach(session, auth)
     end = await subs.active_until(session, coach.id) if coach else None
     if end and end > utcnow():
-        status = f"✅ فعال تا <b>{fmt_date(end)}</b> ({(end - utcnow()).days} روز مانده)"
+        status = f"✅ فعال تا <b>{fmt_date(end)}</b> ({subs.days_left(end)} روز مانده)"
     elif end:
         status = (f"⛔ منقضی‌شده در {fmt_date(end)}\nلینک‌های عمومی برنامه‌ها غیرفعال شده‌اند. "
                   "تا ۷ روز برای تمدید فرصت دارید؛ با تمدید، برنامه‌ها و لینک‌ها دوباره فعال می‌شوند. "
@@ -102,7 +102,7 @@ async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: 
         status += f"\n👛 موجودی کیف پول: <b>{money(await wallet_service.balance(session, coach.id))}</b> تومان"
         if coach.demo_expires_at is not None and coach.demo_converted_at is None and coach.demo_started_at is not None:
             if as_utc(coach.demo_expires_at) > utcnow():
-                left = max(0, (as_utc(coach.demo_expires_at) - utcnow()).days)
+                left = subs.days_left(coach.demo_expires_at)
                 status += (f"\n🎁 <b>دوره‌ی آزمایشی ۳ روزه فعال است</b> — تا {fmt_date(coach.demo_expires_at, True)}"
                            f" ({left} روز مانده). با خرید اشتراک، حساب شما دائمی می‌شود و داده‌هایتان حفظ می‌شود.")
             else:
@@ -187,14 +187,16 @@ async def _checkout_render(target, session: AsyncSession, settings: Settings, st
     try:
         q = await pay.quote(session, settings, coach.id, plan, product_id=co.get("product_id"),
                             use_wallet=co.get("use_wallet", True),
-                            discount_code=co.get("discount"), referral_code=co.get("referral"))
+                            discount_code=co.get("discount"), referral_code=co.get("referral"),
+                            use_saved_referral=not co.get("ref_off"))
     except (pay.PaymentError, ValueError) as exc:
         # کد ذخیره‌شده دیگر معتبر نیست؛ پاک و دوباره محاسبه می‌شود
         if co.get("discount") or co.get("referral"):
             co["discount"], co["referral"] = None, None
             await state.update_data(co=co)
             q = await pay.quote(session, settings, coach.id, plan, product_id=co.get("product_id"),
-                                use_wallet=co.get("use_wallet", True))
+                                use_wallet=co.get("use_wallet", True),
+                                use_saved_referral=not co.get("ref_off"))
             notice = "⚠️ " + str(exc)
         else:
             raise
@@ -233,7 +235,10 @@ async def buy(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, setti
     from app.database.models import User as _User
     from app.services import referral_service as _refs
     _user = await session.get(_User, auth.user_id) if auth.user_id else None
-    _default_ref = (_user.active_referral_code if _user is not None else None) or None
+    try:
+        _default_ref = (await _refs.resolve_for_purchase(session, _user)) if _user is not None else None
+    except _refs.ReferralError:
+        _default_ref = None   # saved code cannot be used by this buyer (e.g. already rewarded)
     if cb.data.startswith("sub:pkg:"):
         co = {"plan": None, "product_id": int(cb.data.split(":")[2]), "discount": None,
               "referral": _default_ref, "use_wallet": True}
@@ -305,12 +310,12 @@ async def checkout_referral_set(message: Message, session: AsyncSession, setting
     coach = await pay.coach_for_purchase(session, auth.user_id)
     raw = " ".join((message.text or "").split())[:24]
     if raw in ("-", "حذف", "بدون کد"):
-        co["referral"] = None
+        co["referral"], co["ref_off"] = None, True
     else:
         try:
             q = await pay.quote(session, settings, coach.id, Plan(co["plan"]) if co.get("plan") else None,
                                 product_id=co.get("product_id"), use_wallet=False, referral_code=raw)
-            co["referral"] = q["referral_code"]
+            co["referral"], co["ref_off"] = q["referral_code"], False
             if q["referral_code"]:
                 try:
                     u = await session.get(User, auth.user_id) if auth.user_id else None
@@ -346,7 +351,7 @@ async def checkout_actions(cb: CallbackQuery, session: AsyncSession, settings: S
         co["discount"] = None
         await state.update_data(co=co)
     elif cb.data == "chk:xr":
-        co["referral"] = None
+        co["referral"], co["ref_off"] = None, True
         await state.update_data(co=co)
     elif cb.data == "chk:w":
         co["use_wallet"] = not co.get("use_wallet", True)
@@ -357,7 +362,8 @@ async def checkout_actions(cb: CallbackQuery, session: AsyncSession, settings: S
             inv = await pay.create_invoice(
                 session, settings, coach.id, Plan(co["plan"]) if co.get("plan") else None,
                 product_id=co.get("product_id"), use_wallet=co.get("use_wallet", True),
-                discount_code=co.get("discount"), referral_code=co.get("referral"))
+                discount_code=co.get("discount"), referral_code=co.get("referral"),
+                use_saved_referral=not co.get("ref_off"))
         except (pay.PaymentError, ValueError) as exc:
             await session.rollback()
             await show(cb, f"⚠️ {esc(str(exc))}", kb([[btn("⬅️ بازگشت به پرداخت", "chk:back")]]))
