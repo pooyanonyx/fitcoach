@@ -286,7 +286,7 @@ def backup_postgres_database(database_url: str, backup_dir: Path, keep: int = 10
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     dest = backup_dir / f"db-before-migrate-{stamp}.dump"
-    cmd = [pg_dump, "-Fc", "--no-owner", "--no-privileges"]
+    cmd = [pg_dump, "-Fc", "--no-owner", "--no-privileges", "-f", str(dest)]
     if url.host:
         cmd += ["-h", str(url.host)]
     if url.port:
@@ -299,7 +299,7 @@ def backup_postgres_database(database_url: str, backup_dir: Path, keep: int = 10
     if url.password:
         env["PGPASSWORD"] = str(url.password)
     try:
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=1800)
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace", timeout=1800)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise MigrationSafetyError(f"PostgreSQL backup (pg_dump) failed: {exc}") from exc
     if proc.returncode != 0:
@@ -309,6 +309,8 @@ def backup_postgres_database(database_url: str, backup_dir: Path, keep: int = 10
             pass
         detail = (proc.stderr or "").strip()[-500:]
         raise MigrationSafetyError(f"PostgreSQL backup (pg_dump) failed: {detail}")
+    if not dest.is_file() or dest.stat().st_size == 0:
+        raise MigrationSafetyError("PostgreSQL backup (pg_dump) produced no file")
     for old in sorted(backup_dir.glob("db-before-migrate-*.dump"))[:-keep]:
         old.unlink()
     return dest

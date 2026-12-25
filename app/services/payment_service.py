@@ -17,8 +17,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.database.locks import lock_coaches
 from app.database.models import (
-    Coach, Invoice, InvoiceStatus, Plan, Product, Role, Subscription, User,
+    Coach, Invoice, InvoiceStatus, Plan, Product, Referral, Role, Subscription, User,
 )
 from app.security.audit import record_audit
 from app.services import (
@@ -265,10 +266,22 @@ async def quote(session: AsyncSession, settings: Settings, coach_id: int, plan: 
             "wallet_balance": bal, "wallet_used": wallet_used, "payable": payable}
 
 
+async def _lock_purchase(session: AsyncSession, coach_id: int, referral_code: str | None) -> None:
+    """Lock the buyer and (if any) the referrer together, in one fixed order."""
+    if not referral_code:
+        referral_code = (await session.execute(
+            select(User.active_referral_code).join(Coach, Coach.user_id == User.id).where(Coach.id == coach_id)
+        )).scalar_one_or_none()
+    referrer = await referral_service.find_coach_by_code(session, referral_code) if referral_code else None
+    await lock_coaches(session, coach_id, *([referrer.id] if referrer else []))
+
+
 async def create_invoice(session: AsyncSession, settings: Settings, coach_id: int, plan: Plan | None = None,
                          *, product_id: int | None = None, use_wallet: bool = True,
                          discount_code: str | None = None, referral_code: str | None = None,
                          use_saved_referral: bool = True) -> Invoice:
+    # Lock before pricing: parallel requests must not leave two open invoices or price with a stale wallet.
+    await _lock_purchase(session, coach_id, referral_code)
     try:
         q = await quote(session, settings, coach_id, plan, product_id=product_id, use_wallet=use_wallet,
                         discount_code=discount_code, referral_code=referral_code,
@@ -396,6 +409,8 @@ async def approve(session: AsyncSession, invoice_id: int, admin_user_id: int) ->
     pending = await session.get(Invoice, invoice_id)
     if pending is not None and pending.coach.user.role == Role.ATHLETE:   # پیش از هر تغییری
         raise PaymentError("این کاربر ورزشکار است و نمی‌تواند هم‌زمان مربی شود؛ فاکتور را رد کنید.")
+    if pending is not None:
+        await _lock_purchase(session, pending.coach_id, pending.referral_code)
     res = await session.execute(
         update(Invoice).where(Invoice.id == invoice_id, Invoice.status == InvoiceStatus.RECEIPT_SENT)
         .values(status=InvoiceStatus.APPROVED, reviewed_by_user_id=admin_user_id, reviewed_at=utcnow())
@@ -455,6 +470,12 @@ async def cancel(session: AsyncSession, invoice_id: int, coach_id: int | None = 
 async def reverse_invoice(session: AsyncSession, invoice_id: int, admin_user_id: int,
                           reason: str | None = None) -> Invoice:
     """برگشت وجه فاکتور تأییدشده: مزایا و پاداش معرفی به‌صورت سازگار پس گرفته می‌شوند."""
+    # Same lock order as purchases (coaches first, then wallet/invoice rows), otherwise the two can deadlock.
+    buyer_id = (await session.execute(select(Invoice.coach_id).where(Invoice.id == invoice_id))).scalar_one_or_none()
+    if buyer_id is not None:
+        referrers = (await session.execute(
+            select(Referral.referrer_coach_id).where(Referral.first_invoice_id == invoice_id))).scalars().all()
+        await lock_coaches(session, buyer_id, *referrers)
     res = await session.execute(
         update(Invoice).where(Invoice.id == invoice_id, Invoice.status == InvoiceStatus.APPROVED)
         .values(status=InvoiceStatus.REFUNDED, reject_reason=(reason or None)[:300] if reason else None)

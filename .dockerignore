@@ -1,7 +1,13 @@
 .env
+.env.*
 .venv
 *.db
 storage
 backups
 tests
 __pycache__
+**/__pycache__
+.git
+.freebuff
+.pytest_cache
+*.sqlite3

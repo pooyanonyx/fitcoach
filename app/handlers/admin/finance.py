@@ -142,6 +142,7 @@ async def wallet_adjust_reason(message: Message, session: AsyncSession, auth: Au
                        actor_telegram_id=auth.telegram_id, target_type="coach", target_id=coach_id,
                        details={"amount": amount, "reason": reason})
     c = await session.get(Coach, coach_id)
+    await session.commit()
     if c:
         note = f"ℹ️ موجودی کیف پول شما توسط مدیر تغییر کرد: {'+' if amount > 0 else '−'}{money(abs(amount))} تومان"
         from app.services.notification_service import safe_send

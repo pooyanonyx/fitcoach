@@ -956,7 +956,6 @@ async function openCopyFlow(p) {
   show(buildPlanEditor({...full, title: full.title + ' (کپی)'}, 'copy', p.id, null), true);
 }
 async function exportPlan(p, kind) {
-  if (kind === 'html' && !await confirmDialog({title: 'خروجی HTML', text: 'خروجی HTML شامل تصاویر حرکات است. ساخته شود؟', confirmText: 'بساز'})) return;
   await api(`plans/${p.id}/${kind}`, 'POST');
   toast(kind === 'txt' ? 'متن برنامه به چت ربات ارسال شد.' : 'فایل به چت ربات شما ارسال شد.', 'ok');
 }
@@ -1177,14 +1176,14 @@ const PAGES = {
       el('div', {className: 'grow'}, T('span', 'کد شخصی دائمی شما', 'muted small'), T('div', me.personal_code || '', 'plan-name')),
       btn('کپی کد', () => copyText(me.personal_code || '', 'کد شما کپی شد'), 'alt', 'copy'))));
     m.append(el('div', {className: 'card hero'}, T('h2', 'پلتفرم حرفه‌ای مربیگری Fit Coach'),
-      T('p', 'برنامه‌ی تمرینی چندجلسه‌ای بسازید، با لینک اختصاصی و همیشه‌به‌روز بفرستید و خروجی PDF، Excel، TXT و HTML بگیرید.')));
+      T('p', 'برنامه‌ی تمرینی چندجلسه‌ای بسازید، با لینک اختصاصی و همیشه‌به‌روز بفرستید و خروجی PDF، Excel و TXT بگیرید.')));
     const feats = [
       ['dumbbell', 'ساخت و ویرایش برنامه', 'کتابخانه‌ی حرکات با دسته‌بندی و پیش‌نمایش واقعی GIF و ویدئو'],
       ['link', 'لینک پویا برای ورزشکار', 'بدون ثبت‌نام، همیشه آخرین نسخه‌ی ذخیره‌شده'],
       ['bolt', 'اعتبار ساخت برنامه', '۱۵ اعتبار در هر اشتراک + بسته‌های ۵/۱۰/۱۵ اعتباری'],
       ['wallet', 'کیف پول تومانی', 'پرداخت کامل یا بخشی از خرید، با برگشت خودکار در لغو یا رد'],
       ['gift', 'کد معرف و کد تخفیف', 'قابل استفاده‌ی هم‌زمان با کیف پول در تسویه‌ی خرید'],
-      ['download', 'خروجی حرفه‌ای', 'PDF، Excel، TXT و HTML']];
+      ['download', 'خروجی حرفه‌ای', 'PDF، Excel و TXT']];
     m.append(card(el('h3', {}, ico('star'), 'امکانات'), ...feats.map(([ic, title, text]) =>
       el('div', {className: 'feature'}, el('span', {className: 'stat-ic'}, ico(ic)),
         el('div', {className: 'grow'}, T('h4', title), T('p', text, 'muted'))))));
@@ -1251,7 +1250,7 @@ const PAGES = {
         btn('ویرایش', () => openEditConfirm(p), 'sm alt', 'edit'),
         btn('کپی', () => openCopyFlow(p), 'sm alt', 'copy')),
       T('h4', 'خروجی در چت ربات (گزینه‌ی فرعی)'),
-      el('div', {className: 'btnrow'}, ...['pdf', 'xlsx', 'txt', 'html'].map(k => btn(k.toUpperCase(), () => exportPlan(p, k), 'alt sm')))));
+      el('div', {className: 'btnrow'}, ...['pdf', 'xlsx', 'txt'].map(k => btn(k.toUpperCase(), () => exportPlan(p, k), 'alt sm')))));
     d.sessionsData.forEach(s => {
       const c = card(T('h3', s.label || 'حرکات'), s.notes ? T('p', s.notes, 'muted pre') : null);
       if (!s.items.length) c.append(T('p', 'بدون حرکت', 'muted'));

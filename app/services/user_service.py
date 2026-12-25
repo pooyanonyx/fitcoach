@@ -3,10 +3,13 @@ from __future__ import annotations
 import secrets
 
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import Coach, Role, User
+from app.database.models import (
+    Athlete, Coach, CreditEntry, Invoice, InvoiceStatus, Role, Subscription, User,
+)
 from app.security.audit import record_audit
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -66,6 +69,23 @@ async def _get_by_telegram_id(session: AsyncSession, telegram_id: int) -> User |
     ).scalar_one_or_none()
 
 
+async def _role_from_data(session: AsyncSession, user: User) -> Role | None:
+    """نقش حساب پس از حذف از مدیران. ردیف مربیِ تنها با فاکتورِ پرداخت‌نشده دسترسی نمی‌دهد."""
+    coach_id = (await session.execute(select(Coach.id).where(Coach.user_id == user.id))).scalar_one_or_none()
+    if coach_id is not None:
+        evidence = (   # هر چیزی که فقط برای مربیِ فعال‌شده ثبت می‌شود
+            select(Subscription.id).where(Subscription.coach_id == coach_id),
+            select(CreditEntry.id).where(CreditEntry.coach_id == coach_id),
+            select(Invoice.id).where(Invoice.coach_id == coach_id, Invoice.status == InvoiceStatus.APPROVED),
+        )
+        for query in evidence:
+            if (await session.execute(query.limit(1))).first():
+                return Role.COACH
+    if (await session.execute(select(Athlete.id).where(Athlete.user_id == user.id))).first():
+        return Role.ATHLETE
+    return None
+
+
 async def get_or_create_user(
     session: AsyncSession,
     *,
@@ -84,24 +104,19 @@ async def get_or_create_user(
 
     user = await _get_by_telegram_id(session, telegram_id)
     if user is None:
+        insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
         for _ in range(5):
-            user = User(
+            # ON CONFLICT: دو درخواست هم‌زمان از یک کاربر جدید خطا نمی‌دهند و تراکنش فراخوان‌کننده دست‌نخورده می‌ماند.
+            await session.execute(insert(User).values(
                 telegram_id=telegram_id,
                 role=Role.ADMIN if telegram_id in admin_ids else None,
                 full_name=full_name,
                 username=username,
                 personal_code=await _new_unique_code(session),
-            )
-            session.add(user)
-            try:
-                await session.flush()
+            ).on_conflict_do_nothing())
+            user = await _get_by_telegram_id(session, telegram_id)
+            if user is not None:
                 break
-            except IntegrityError:
-                # دو درخواست هم‌زمان از یک کاربر جدید؛ دیگری زودتر ساخته است.
-                await session.rollback()
-                user = await _get_by_telegram_id(session, telegram_id)
-                if user is not None:
-                    break
         else:  # pragma: no cover
             raise RuntimeError("creating user failed")
 
@@ -118,7 +133,7 @@ async def get_or_create_user(
             actor_telegram_id=telegram_id, target_type="user", target_id=user.id,
         )
     elif telegram_id not in admin_ids and user.role == Role.ADMIN:
-        user.role = None
+        user.role = await _role_from_data(session, user)
         await record_audit(
             session, action="admin.revoked", actor_user_id=user.id,
             actor_telegram_id=telegram_id, target_type="user", target_id=user.id,

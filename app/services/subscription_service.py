@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database.locks import lock_coaches
 from app.database.models import Coach, Plan, Program, Subscription
 from app.security.audit import record_audit
 from app.services import credit_service
@@ -135,6 +136,7 @@ async def require_active(session: AsyncSession, coach_id: int) -> None:
 async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan,
                      invoice_id: int | None = None) -> Subscription:
     """تمدید از max(اکنون، پایان فعلی) تا روزهای باقی‌مانده از دست نروند."""
+    await lock_coaches(session, coach_id)   # two grants at once must add up, not overlap
     if plan != Plan.TRIAL:   # purchases AND admin grants
         await convert_demo(session, coach_id, plan=plan.value, invoice_id=invoice_id)
     now = utcnow()
@@ -184,6 +186,7 @@ async def reduce_time(session: AsyncSession, coach_id: int, days: int | None) ->
 
     خروجی: پایان تازه، یا None اگر اشتراک فعالی نبود.
     """
+    await lock_coaches(session, coach_id)
     now = utcnow()
     end = await active_until(session, coach_id)
     if end is None or end <= now:

@@ -107,7 +107,7 @@ async def _coach_detail(cb: CallbackQuery, session: AsyncSession, coach_id: int,
             f"وضعیت حساب: {'فعال' if u.is_active else '⛔ غیرفعال'}\nاشتراک: {status}\n"
             f"برنامه‌ها: {n_prog}\nفضای رسانه: {used / 1048576:.1f} MB")
     markup = kb([
-        [btn("🔒 غیرفعال‌سازی" if u.is_active else "🔓 فعال‌سازی", f"adm:ct:{c.id}:{page}")],
+        [btn("🔒 غیرفعال‌سازی" if u.is_active else "🔓 فعال‌سازی", f"adm:ct:{c.id}:{page}:{0 if u.is_active else 1}")],
         [btn("➕ ۳۰ روز اشتراک", f"adm:cg:{c.id}:30:{page}"), btn("➕ ۳۶۵ روز", f"adm:cg:{c.id}:365:{page}")],
         [btn("➖ ۷ روز", f"adm:sr:{c.id}:7:{page}"), btn("➖ ۳۰ روز", f"adm:sr:{c.id}:30:{page}"),
          btn("➖ تعداد دلخواه", f"adm:sc:{c.id}")],
@@ -128,7 +128,8 @@ async def coach_detail(cb: CallbackQuery, session: AsyncSession):
 async def coach_toggle(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
     c = await session.get(Coach, arg(cb, 2))
     if c:
-        c.user.is_active = not c.user.is_active
+        parts = cb.data.split(":")   # دکمه‌های قدیمی وضعیت مقصد ندارند
+        c.user.is_active = bool(int(parts[4])) if len(parts) > 4 else not c.user.is_active
         await record_audit(session, action="coach.toggled", actor_user_id=auth.user_id,
                            actor_telegram_id=auth.telegram_id, target_type="coach", target_id=c.id,
                            details={"is_active": c.user.is_active})
@@ -148,6 +149,7 @@ async def coach_grant(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
         await record_audit(session, action="subscription.granted", actor_user_id=auth.user_id,
                            actor_telegram_id=auth.telegram_id, target_type="coach", target_id=c.id,
                            details={"days": days})
+        await session.commit()
         await safe_send(bot, c.user.telegram_id, f"🎁 اشتراک شما تا {fmt_date(sub.ends_at)} تمدید شد.")
     await _coach_detail(cb, session, arg(cb, 2), arg(cb, 4))
 
@@ -280,6 +282,7 @@ async def payment_approve(cb: CallbackQuery, session: AsyncSession, auth: AuthCo
             pass
         return
     inv = await session.get(Invoice, arg(cb, 2))
+    await session.commit()   # هرگز تأییدِ ثبت‌نشده را اعلام نکن، و قفل را حین ارسال نگه ندار
     if sub is not None:
         note = (f"✅ پرداخت شما تأیید شد.\nاشتراک {subs.PLAN_LABEL[inv.plan]} تا "
                 f"<b>{fmt_date(sub.ends_at)}</b> فعال است.")
@@ -313,6 +316,7 @@ async def payment_reject_finish(message: Message, session: AsyncSession, auth: A
     except payment_service.PaymentError as exc:
         await message.answer(f"⚠️ {esc(str(exc))}", reply_markup=menu_for_role(Role.ADMIN))
         return
+    await session.commit()
     await safe_send(bot, inv.coach.user.telegram_id,
                     f"❌ رسید فاکتور #{inv.id} رد شد." + (f"\nدلیل: {esc(reason)}" if reason else "")
                     + "\nمی‌توانید دوباره فاکتور بسازید و رسید درست را بفرستید.",
@@ -483,6 +487,7 @@ async def _reduce(session: AsyncSession, auth: AuthContext, bot: Bot, coach_id: 
     await record_audit(session, action="subscription.reduced", actor_user_id=auth.user_id,
                        actor_telegram_id=auth.telegram_id, target_type="coach", target_id=c.id,
                        details={"days": days or "all"})
+    await session.commit()
     result = f"اشتراک تا {fmt_date(end)} است." if end > utcnow() else "اشتراک به پایان رسید."
     await safe_send(bot, c.user.telegram_id,
                     f"ℹ️ مدیر زمان اشتراک شما را تغییر داد. {result}\nتمدید از «اشتراک من» ممکن است.")

@@ -22,7 +22,7 @@ from app.database.models import Athlete, Program, ProgramStatus
 from app.handlers import exports
 from app.handlers.helpers import PER_PAGE, arg, btn, current_coach, kb, pager, reusable, show
 from app.handlers.render import STATUS_LABEL, details_text, items_block, media_marks, program_text
-from app.security.authorization import AuthContext, coach_can_access_athlete
+from app.security.authorization import AuthContext
 from app.services import plan_links
 from app.services import credit_service, entitlement_service as ents, exercise_service as es, export_quota_service as eqs, program_service as ps, subscription_service as subs
 from app.services.notification_service import safe_send, send_exercise_media
@@ -913,13 +913,13 @@ async def confirm(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, s
 
 
 async def _export_screen(target, session, p: Program):
-    rows = exports.export_rows("exp", p.id, p.athlete_id is not None)
+    rows = exports.export_rows("exp", p.id)
     if p.athlete_id is not None and p.status == ProgramStatus.DRAFT:
         rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{p.id}")])
     rows.append([btn("⏭ فعلاً خروجی نمی‌خواهم", f"bld:o:{p.id}:0")])
     await show(target, f"✅ برنامه‌ی <b>{esc(p.title)}</b> ذخیره شد ({f'{len(p.days)} جلسه، ' if p.days else ''}{len(p.items)} حرکت).\n⏳ برنامه تا پایان اشتراک فعال است؛ اگر ۱۰ روز بازدید نشود یا اشتراک بدون تمدید تمام شود (۷ روز مهلت تمدید)، برای همیشه حذف می‌شود.\n\n"
                        "🔗 <b>گزینه‌ی اصلی:</b> «اشتراک‌گذاری با لینک عمومی» را بزنید؛ لینک همیشه آخرین نسخه‌ی برنامه را نشان می‌دهد.\n"
-                       "📄 خروجی PDF / Excel / TXT / HTML گزینه‌های فرعی هستند.\n"
+                       "📄 خروجی PDF / Excel / TXT گزینه‌های فرعی هستند.\n"
                        "<i>هر زمان خواستید از «برنامه‌های من» هم به لینک و خروجی‌ها دسترسی دارید.</i>", kb(rows))
 
 
@@ -1107,7 +1107,7 @@ async def _render_programs(target, session, coach_id, athlete_id, mode, page):
     text = (f"<b>برنامه‌ها</b> ({total})\n"
             f"<pre>{esc(chr(10).join(lines))}</pre>\n"
             "👁 مشاهده · ✏️ ویرایش · 📄 کپی · 🔗 لینک · 🗑 حذف\n"
-            "<i>خروجی PDF/Excel/TXT/HTML از صفحه‌ی مشاهده‌ی هر برنامه در دسترس است.</i>")
+            "<i>خروجی PDF/Excel/TXT از صفحه‌ی مشاهده‌ی هر برنامه در دسترس است.</i>")
     await show(target, text, kb(chips + [b for b in buttons if b]))
 
 
@@ -1138,7 +1138,7 @@ async def program_view(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
     plan_links.touch(p)
     n, page = len(p.items), arg(cb, 3)
     page = min(max(page, 0), max(0, math.ceil(n / ITEMS_PER_PAGE) - 1))
-    rows = [pager(f"prg:v:{p.id}", page, n, ITEMS_PER_PAGE)] + exports.export_rows("exp", p.id, p.athlete_id is not None)
+    rows = [pager(f"prg:v:{p.id}", page, n, ITEMS_PER_PAGE)] + exports.export_rows("exp", p.id)
     if p.status != ProgramStatus.ARCHIVED:
         rows.append([btn("✏️ ویرایش", f"bld:ed:{p.id}"), btn("📄 کپی", f"bld:cp:{p.id}"),
                      btn("🔗 لینک", f"lnk:menu:{p.id}")])
@@ -1146,7 +1146,7 @@ async def program_view(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
     await show(cb, program_text(p, page=page, per=ITEMS_PER_PAGE), kb([r for r in rows if r]))
 
 
-@router.callback_query(F.data.regexp(r"^exp:(pdf|xlsx|txt|msg|html|htmlsend):\d+$"))
+@router.callback_query(F.data.regexp(r"^exp:(pdf|xlsx|txt|msg):\d+$"))
 async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, files: LocalStorage):
     """خروجی آفلاین فقط برای مربی پولی و حداکثر یک بار در روز."""
     kind = cb.data.split(":")[1]
@@ -1165,27 +1165,20 @@ async def export(cb: CallbackQuery, session: AsyncSession, auth: AuthContext, fi
     if not (await ents.for_coach(session, coach)).can_create_plan:
         await cb.answer("برای خروجی آفلاین اشتراک فعال لازم است.", show_alert=True)
         return
-    if kind == "htmlsend":
-        athlete = await session.get(Athlete, p.athlete_id) if p.athlete_id is not None else None
-        if (athlete is None or not athlete.user.is_active
-                or not await coach_can_access_athlete(session, auth.user_id, athlete.id)):
-            await cb.answer("ارسال به این ورزشکار ممکن نیست.", show_alert=True)
-            return
     try:
         quota = await eqs.reserve(session, coach.id, kind)
     except eqs.ExportQuotaError as exc:
         await cb.answer(str(exc), show_alert=True)
         return
+    await session.commit()   # visible to parallel taps, and no lock held while uploading
+    quota_id = quota.id
     await cb.answer("در حال آماده‌سازی…")
     try:
-        sent = True
-        if kind == "htmlsend":
-            sent = await exports.send_html_to_athlete(cb.message, session, files, p)
-        else:
-            await exports.deliver(cb.message, session, files, p, kind)
-        await (eqs.complete if sent else eqs.fail)(session, quota)
+        await exports.deliver(cb.message, session, files, p, kind)
+        await eqs.complete(session, quota)
     except Exception:
-        await eqs.fail(session, quota)
+        await session.rollback()
+        await eqs.release(session, quota_id)
         raise
 
 

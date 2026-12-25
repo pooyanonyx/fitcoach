@@ -25,7 +25,9 @@ _last_orphan_scan = None
 
 
 async def _expire_invoices(bot, session, settings, storage, now) -> None:
-    for inv in await payment_service.expire_stale(session):
+    expired = await payment_service.expire_stale(session)
+    await session.commit()
+    for inv in expired:
         await safe_send(bot, inv.coach.user.telegram_id,
                         f"⌛ مهلت پرداخت فاکتور #{inv.id} تمام شد. برای ادامه فاکتور جدید بسازید.")
 
@@ -48,23 +50,33 @@ async def _purge_orphans(bot, session, settings, storage, now) -> None:
         await cleanup_service.purge_orphans(session, storage, now)
 
 
+async def _deliver(bot, session, outbox: list[tuple[int, str]]) -> None:
+    """Commit the "already reminded" flags first: a failed commit must not repeat messages every minute."""
+    await session.commit()
+    for chat_id, text in outbox:
+        await safe_send(bot, chat_id, text)
+
+
 async def _invoice_reminders(bot, session, settings, storage, now) -> None:
+    outbox: list[tuple[int, str]] = []
     for inv in (await session.execute(select(Invoice).where(
             Invoice.status == InvoiceStatus.PENDING, Invoice.expiry_reminded.is_(False),
             Invoice.expires_at <= now + timedelta(minutes=10), Invoice.expires_at > now))).scalars().all():
         inv.expiry_reminded = True
-        await safe_send(bot, inv.coach.user.telegram_id,
-                        f"⏰ کمتر از ۱۰ دقیقه تا پایان مهلت فاکتور #{inv.id} مانده است. "
-                        "اگر واریز کرده‌اید رسید را بفرستید.")
+        outbox.append((inv.coach.user.telegram_id,
+                       f"⏰ کمتر از ۱۰ دقیقه تا پایان مهلت فاکتور #{inv.id} مانده است. "
+                        "اگر واریز کرده‌اید رسید را بفرستید."))
     for inv in (await session.execute(select(Invoice).where(
             Invoice.status == InvoiceStatus.RECEIPT_SENT, Invoice.admin_reminded.is_(False),
             Invoice.receipt_sent_at <= now - timedelta(minutes=30)))).scalars().all():
         inv.admin_reminded = True
         for admin_id in settings.admin_ids:
-            await safe_send(bot, admin_id, f"⏳ رسید فاکتور #{inv.id} بیش از ۳۰ دقیقه است منتظر بررسی است.")
+            outbox.append((admin_id, f"⏳ رسید فاکتور #{inv.id} بیش از ۳۰ دقیقه است منتظر بررسی است."))
+    await _deliver(bot, session, outbox)
 
 
 async def _subscription_reminders(bot, session, settings, storage, now) -> None:
+    outbox: list[tuple[int, str]] = []
     subs = (await session.execute(
         select(Subscription).where(Subscription.ends_at <= now + timedelta(days=3),
                                    Subscription.ends_at >= now - timedelta(days=30))
@@ -81,16 +93,17 @@ async def _subscription_reminders(bot, session, settings, storage, now) -> None:
         if end <= now:
             if not s.expired_notified:
                 s.expired_notified = True
-                await safe_send(bot, tg, "⛔ اشتراک شما تمام شد.\nلینک‌های عمومی برنامه‌ها غیرفعال شدند. "
+                outbox.append((tg, "⛔ اشتراک شما تمام شد.\nلینک‌های عمومی برنامه‌ها غیرفعال شدند. "
                                          "تا ۷ روز برای تمدید فرصت دارید؛ با تمدید، برنامه‌ها و لینک‌ها دوباره فعال می‌شوند. "
-                                         "در غیر این صورت پس از این مهلت برنامه‌ها برای همیشه حذف می‌شوند.")
+                                         "در غیر این صورت پس از این مهلت برنامه‌ها برای همیشه حذف می‌شوند."))
         elif left <= timedelta(days=1):
             if not s.reminded_1d:
                 s.reminded_1d = s.reminded_3d = True
-                await safe_send(bot, tg, f"⏰ اشتراک شما تا کمتر از یک روز دیگر ({fmt_date(end, True)}) تمام می‌شود.")
+                outbox.append((tg, f"⏰ اشتراک شما تا کمتر از یک روز دیگر ({fmt_date(end, True)}) تمام می‌شود."))
         elif not s.reminded_3d:
             s.reminded_3d = True
-            await safe_send(bot, tg, f"⏰ اشتراک شما تا {fmt_date(end)} اعتبار دارد. برای تمدید به «اشتراک من» بروید.")
+            outbox.append((tg, f"⏰ اشتراک شما تا {fmt_date(end)} اعتبار دارد. برای تمدید به «اشتراک من» بروید."))
+    await _deliver(bot, session, outbox)
 
 
 async def _purge_receipts(bot, session, settings, storage, now) -> None:

@@ -204,6 +204,7 @@ async def user_action_go(cb: CallbackQuery, session: AsyncSession, auth: AuthCon
     try:
         await aus.apply_action(session, u, body, actor_user_id=auth.user_id, actor_telegram_id=auth.telegram_id)
     except aus.AdminUserError as exc:
+        await session.rollback()   # مثلاً ردیف مربیِ نیمه‌ساخته ذخیره نشود
         await cb.answer(str(exc), show_alert=True)
         return
     await session.flush()
@@ -329,6 +330,7 @@ async def user_wallet_confirm(cb: CallbackQuery, session: AsyncSession, auth: Au
         await aus.apply_action(session, u, {"type": "wallet", "value": amount, "reason": reason},
                                actor_user_id=auth.user_id, actor_telegram_id=auth.telegram_id)
     except aus.AdminUserError as exc:
+        await session.rollback()   # مثلاً ردیف مربیِ نیمه‌ساخته ذخیره نشود
         await cb.answer(str(exc), show_alert=True)
         return
     await session.flush()

@@ -10,6 +10,7 @@ from datetime import datetime
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Coach, DiscountCode, DiscountRedemption, Invoice
@@ -87,7 +88,11 @@ async def create_code(session: AsyncSession, *, code: str, kind: str, value: int
                       applies_to=_clean_applies(applies_to), active=bool(active),
                       expires_at=expires_at, created_by_user_id=created_by_user_id)
     session.add(dc)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError:   # ادمین دیگری هم‌زمان همین کد را ساخت
+        await session.rollback()
+        raise DiscountError("این کد تخفیف قبلاً ثبت شده است.") from None
     await record_audit(session, action="discount.created", actor_user_id=created_by_user_id,
                        target_type="discount", target_id=dc.id,
                        details={"code": dc.code, "kind": dc.kind, "value": dc.value,

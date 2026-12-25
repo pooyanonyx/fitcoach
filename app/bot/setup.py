@@ -9,6 +9,7 @@ from aiogram.types import ErrorEvent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.middlewares.auth import AuthMiddleware
+from app.bot.middlewares.dedupe import DuplicateTapMiddleware
 from app.bot.middlewares.db_session import DbSessionMiddleware
 from app.bot.middlewares.menu_reset import MenuResetMiddleware
 from app.bot.middlewares.throttle import ThrottleMiddleware
@@ -45,8 +46,10 @@ def create_dispatcher(
     dp = Dispatcher(settings=settings, files=files or LocalStorage(settings.storage_root))
 
     # middleware بیرونی: قبل از فیلترها اجرا می‌شود، چون RoleFilter به نقش نیاز دارد.
+    dedupe = DuplicateTapMiddleware()
     for observer in (dp.message, dp.callback_query):
         observer.outer_middleware(ThrottleMiddleware())
+        observer.outer_middleware(dedupe)
         observer.outer_middleware(DbSessionMiddleware(session_factory))
         observer.outer_middleware(AuthMiddleware(settings.admin_ids))
     dp.message.outer_middleware(MenuResetMiddleware())

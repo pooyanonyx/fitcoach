@@ -42,9 +42,14 @@ async def send_review(bot: Bot, chat_id: int, inv: Invoice, duplicate: Invoice |
         if inv.receipt_file_id:
             await bot.send_photo(chat_id, inv.receipt_file_id, caption=cap, reply_markup=markup)
         else:
-            await bot.send_message(chat_id, cap + ("" if inv.receipt_text else "\n(رسید تصویری ندارد)"), reply_markup=markup)
+            missing = ("\n(تصویر رسید را در پنل مدیریت ببینید)" if inv.receipt_path
+                       else "" if inv.receipt_text else "\n(رسید تصویری ندارد)")
+            await bot.send_message(chat_id, cap + missing, reply_markup=markup)
         return True
-    except TelegramAPIError:
+    except TelegramAPIError as first_error:
+        if not inv.receipt_file_id:   # چیزی برای ارسال دوباره به‌صورت سند نیست
+            log.warning("ارسال رسید به ادمین ناموفق | admin=%s | %s", chat_id, first_error)
+            return False
         try:  # شاید فایل سند باشد نه عکس
             await bot.send_document(chat_id, inv.receipt_file_id, caption=cap, reply_markup=markup)
             return True

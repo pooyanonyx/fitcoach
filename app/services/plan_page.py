@@ -1,14 +1,14 @@
-"""خروجی HTML مستقل (تک‌فایل) از برنامه‌ی تمرینی؛ فارسی/راست‌به‌چپ، آفلاین و بدون جاوااسکریپت.
+"""صفحه‌ی وب فقط‌خواندنیِ لینک عمومی برنامه (/p/<token>)؛ فارسی/راست‌به‌چپ و بدون جاوااسکریپت.
 
-رسانه‌ها و فونت داخل خود فایل‌اند (data URI) و بدون تغییر کیفیت (همان بایت‌های اصلی).
-فقط اطلاعات همین برنامه نوشته می‌شود؛ هیچ شناسه، توکن یا داده‌ی کاربر دیگری در فایل نیست.
+فایل دانلودی ساخته نمی‌شود: فونت و رسانه‌ها از همان وب‌سرور و فقط در چارچوب همین لینک سرو می‌شوند.
+شناسه‌ی دیتابیس، توکن حرکت یا داده‌ی کاربر دیگری در صفحه نیست.
 """
 from __future__ import annotations
 
-import asyncio
-import base64
 import io
 import logging
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from html import escape
 from itertools import groupby
@@ -22,8 +22,6 @@ from app.services.storage import LocalStorage
 
 log = logging.getLogger(__name__)
 
-# سقف ارسال فایل توسط ربات ۵۰ مگابایت است؛ کمی حاشیه برای متن و فونت می‌ماند.
-MEDIA_BUDGET = 45 * 1024 * 1024
 MIME = {"gif": "image/gif", "mp4": "video/mp4", "jpg": "image/jpeg", "png": "image/png"}
 
 
@@ -32,14 +30,6 @@ class Media:
     kind: str     # gif | mp4 | jpg | png
     data: bytes
 
-
-@dataclass
-class HtmlExport:
-    content: bytes
-    missing: int     # حرکت‌هایی که رسانه داشتند ولی در دسترس نبود
-    too_large: int   # رسانه‌هایی که به‌خاطر حجم گنجانده نشدند
-
-
 def _valid(raw: bytes | None) -> Media | None:
     kind = es.detect_file_type(raw) if raw else None
     if kind not in MIME or (kind == "gif" and gif.inspect(raw) is None):
@@ -47,7 +37,7 @@ def _valid(raw: bytes | None) -> Media | None:
     return Media(kind, raw)
 
 
-async def load_media(ex: Exercise, storage: LocalStorage, bot: Bot | None,
+async def _load_media(ex: Exercise, storage: LocalStorage, bot: Bot | None,
                      fetch: library_service.Fetch = library_service.http_fetch) -> Media | None:
     """بهترین رسانه‌ی حرکت: GIF (فایل محلی، آدرس کتابخانه، تلگرام)، سپس MP4 و در آخر تصویر."""
 
@@ -75,17 +65,59 @@ async def load_media(ex: Exercise, storage: LocalStorage, bot: Bot | None,
             if found := _valid(await fetch(ex.gif_source_url)):
                 return found
         except Exception as exc:  # noqa: BLE001
-            log.warning("دانلود GIF برای خروجی HTML ناموفق | ex=%s | %s", ex.id, type(exc).__name__)
+            log.warning("دانلود GIF برای صفحه‌ی برنامه ناموفق | ex=%s | %s", ex.id, type(exc).__name__)
     return (await telegram(ex.gif_file_id) or local(ex.video_path) or await telegram(ex.video_file_id)
             or local(ex.image_path) or await telegram(ex.image_file_id))
 
 
-def _data(mime: str, raw: bytes) -> str:
-    return f"data:{mime};base64,{base64.b64encode(raw).decode()}"
+# رسانه‌ی راه دور (آدرس کتابخانه/تلگرام) کوتاه‌مدت نگه داشته می‌شود تا هر بازدید و هر درخواست Range دوباره دانلود نکند.
+CACHE_BYTES = 64 * 1024 * 1024
+CACHE_SECONDS = 600
+_cache: OrderedDict[tuple, tuple[float, Media]] = OrderedDict()
 
 
-def _fa(value) -> str:
-    return escape(ex_svc._fa(value))
+def _cache_key(ex: Exercise, storage: LocalStorage) -> tuple:
+    return (str(storage.root), ex.id, ex.gif_path, ex.gif_source_url, ex.gif_file_id,
+            ex.video_path, ex.video_file_id, ex.image_path, ex.image_file_id)
+
+
+async def load_media(ex: Exercise, storage: LocalStorage, bot: Bot | None,
+                     fetch: library_service.Fetch = library_service.http_fetch) -> Media | None:
+    key, now = _cache_key(ex, storage), time.monotonic()
+    if (hit := _cache.get(key)) and now - hit[0] < CACHE_SECONDS:
+        _cache.move_to_end(key)
+        return hit[1]
+    found = await _load_media(ex, storage, bot, fetch)
+    if found and len(found.data) <= CACHE_BYTES // 4:
+        _cache[key] = (now, found)
+        _cache.move_to_end(key)
+        while sum(len(m.data) for _, m in _cache.values()) > CACHE_BYTES:
+            _cache.popitem(last=False)
+    return found
+
+
+async def media_kind(ex: Exercise, storage: LocalStorage, bot: Bot | None) -> str | None:
+    """نوع رسانه برای ساخت تگ؛ برای فایل محلی فقط سرآیند خوانده می‌شود."""
+    def sniff(rel: str | None) -> str | None:
+        try:
+            if not (rel and storage.exists(rel)):
+                return None
+            with storage.resolve(rel).open("rb") as fh:
+                return es.detect_file_type(fh.read(16))
+        except (OSError, ValueError):
+            return None
+
+    if kind := sniff(ex.gif_path):
+        return kind
+    if ex.gif_source_url and not (ex.gif_file_id or ex.has_mp4 or ex.has_image):
+        return "gif"     # بدون جایگزین: نیازی به دانلود برای تشخیص نوع نیست
+    if not (ex.gif_file_id or ex.gif_source_url):
+        if kind := sniff(ex.video_path):
+            return kind
+        if not ex.video_file_id and (kind := sniff(ex.image_path)):
+            return kind
+    found = await load_media(ex, storage, bot)     # رسانه‌ی راه دور؛ نوع واقعی از روی محتوا
+    return found.kind if found else None
 
 
 CSS = """
@@ -127,14 +159,8 @@ footer{text-align:center;color:var(--soft);padding:20px 0 30px;font-size:.85rem}
 """
 
 
-def _fonts() -> str:
-    faces = []
-    for weight, name in ((400, "Vazirmatn-Regular.ttf"), (700, "Vazirmatn-Bold.ttf")):
-        path = ex_svc.FONT_DIR / name
-        if path.is_file():
-            faces.append(f"@font-face{{font-family:Vazirmatn;font-weight:{weight};"
-                         f"src:url({_data('font/ttf', path.read_bytes())}) format('truetype')}}")
-    return "".join(faces)
+def _fa(value) -> str:
+    return escape(ex_svc._fa(value))
 
 
 def _exercise(n: int, item: ex_svc.ItemView, ex: Exercise | None, media_html: str) -> str:
@@ -163,43 +189,35 @@ def _exercise(n: int, item: ex_svc.ItemView, ex: Exercise | None, media_html: st
     return "".join(out)
 
 
-def _demo(name: str, media: Media) -> str:
-    src = _data(MIME[media.kind], media.data)
-    tag = (f'<video src="{src}" autoplay loop muted playsinline controls preload="metadata"></video>'
-           if media.kind == "mp4" else f'<img src="{src}" alt="{escape(name)}">')
-    what = "تصویر" if media.kind in ("jpg", "png") else "حرکت"
+def _demo(name: str, src: str, kind: str) -> str:
+    tag = (f'<video src="{src}" autoplay loop muted playsinline controls preload="none"></video>'
+           if kind == "mp4" else f'<img src="{src}" alt="{escape(name)}" loading="lazy">')
+    what = "تصویر" if kind in ("jpg", "png") else "حرکت"
     return (f'<details class="demo"><summary><span class="show">▶ نمایش {what}</span>'
             f'<span class="hide">بستن</span></summary><div class="stage">{tag}</div></details>')
 
 
-async def build_html(session: AsyncSession, storage: LocalStorage, program: Program, bot: Bot | None = None,
-                     fetch: library_service.Fetch = library_service.http_fetch,
-                     budget: int = MEDIA_BUDGET) -> HtmlExport:
+def _font_faces() -> str:
+    return "".join(
+        f"@font-face{{font-family:Vazirmatn;font-weight:{weight};font-display:swap;"
+        f"src:url(fonts/{name}) format('truetype')}}"
+        for weight, name in ((400, "Vazirmatn-Regular.ttf"), (700, "Vazirmatn-Bold.ttf")))
+
+
+async def render(session: AsyncSession, storage: LocalStorage, program: Program, token: str,
+                 bot: Bot | None = None) -> str:
     view = await ex_svc.build_view(session, storage, program)
     exercises = [i.source.exercise for i in view.items]
-    unique = {e.id: e for e in exercises if e is not None}
-    limit = asyncio.Semaphore(4)
-
-    async def load(e: Exercise):
-        async with limit:
-            return e.id, await load_media(e, storage, bot, fetch)
-
-    media = dict(await asyncio.gather(*(load(e) for e in unique.values())))
-
-    used = missing = too_large = 0
+    kinds: dict[int, str | None] = {}
     cards = []
-    for item, ex in zip(view.items, exercises):
-        found = media.get(ex.id) if ex else None
-        if found is None:
-            expected = bool(ex and (ex.has_gif or ex.has_mp4 or ex.has_image))
-            missing += expected
-            block = '<p class="missing">نمایش حرکت برای این تمرین در دسترس نیست.</p>'
-        elif used + (size := len(found.data) * 4 // 3) > budget:
-            too_large += 1
-            block = '<p class="missing">نمایش این حرکت به‌خاطر حجم زیاد فایل گنجانده نشد.</p>'
-        else:
-            used += size
-            block = _demo(item.name, found)
+    for index, (item, ex) in enumerate(zip(view.items, exercises), 1):
+        kind = None
+        if ex:
+            if ex.id not in kinds:
+                kinds[ex.id] = await media_kind(ex, storage, bot)
+            kind = kinds[ex.id]
+        block = (_demo(item.name, f"{token}/m/{index}", kind) if kind
+                 else '<p class="missing">نمایش حرکت برای این تمرین در دسترس نیست.</p>')
         cards.append((item, _exercise(item.number, item, ex, block)))
 
     parts = []
@@ -209,20 +227,18 @@ async def build_html(session: AsyncSession, storage: LocalStorage, program: Prog
         note = f'<p class="plan-note" dir="auto">{escape(first.group_notes)}</p>' if first.group_notes else ""
         parts.append(f'<section><h2 dir="auto">{escape(first.group or "حرکات تمرین")}</h2>{note}'
                      + "".join(c for _, c in rows) + "</section>")
-    sections = "".join(parts)
     meta = [f"مربی: {view.coach_name}"] + ([f"ورزشکار: {view.athlete_name}"] if view.athlete_name else [])
     if view.athlete_details:
         meta.append(f"مشخصات: {view.athlete_details}")
     meta.append(f"تاریخ: {ex_svc._fa(view.date)}")
-    page = (
+    return (
         '<!doctype html>\n<html lang="fa" dir="rtl"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; "
-        "media-src data:; font-src data:; style-src 'unsafe-inline'\">"
-        f"<title>{escape(view.title)}</title><style>{_fonts()}{CSS}</style></head><body>"
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self'; "
+        "media-src 'self'; font-src 'self'; style-src 'unsafe-inline'; base-uri 'none'\">"
+        f"<title>{escape(view.title)}</title><style>{_font_faces()}{CSS}</style></head><body>"
         '<header class="head"><div><div class="logo">FitCoach</div>'
         f'<h1 dir="auto">{escape(view.title)}</h1><ul class="meta">'
         + "".join(f"<li>{escape(m)}</li>" for m in meta) + "</ul></div></header><main>"
         + (f'<p class="plan-note" dir="auto">{escape(view.notes)}</p>' if view.notes else "")
-        + sections + "</main><footer>ساخته‌شده با FitCoach</footer></body></html>")
-    return HtmlExport(page.encode("utf-8"), missing, too_large)
+        + "".join(parts) + "</main><footer>ساخته‌شده با FitCoach</footer></body></html>")

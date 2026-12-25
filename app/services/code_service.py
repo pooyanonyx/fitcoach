@@ -10,6 +10,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database.locks import lock_user
 from app.database.models import (
     ActivationCode, Athlete, CodeAttempt, CodeKind, CodeStatus, Coach, CoachAthlete,
     Invoice, InvoiceStatus, Plan, Role, User,
@@ -101,6 +102,9 @@ async def redeem(session: AsyncSession, user: User, raw_code: str, *,
 
     مصرف اتمی است: UPDATE شرطی روی status=ACTIVE؛ دو درخواست هم‌زمان نمی‌توانند هر دو موفق شوند.
     """
+    # Lock and re-read: the same person redeeming two codes at once must not get both.
+    await lock_user(session, user.id)
+    await session.refresh(user, ["role", "is_active"])
     if user.telegram_id in admin_ids:
         raise CodeError("ادمین نیازی به کد ندارد.")
     if user.role is not None:

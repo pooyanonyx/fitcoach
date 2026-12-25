@@ -421,8 +421,9 @@ def test_postgres_backup_uses_pg_dump_and_fails_closed(tmp_path, monkeypatch):
 
     calls = []
 
-    def fake_ok(cmd, env=None, capture_output=None, text=None, timeout=None):
+    def fake_ok(cmd, env=None, **kw):
         calls.append((cmd, env))
+        Path(cmd[cmd.index("-f") + 1]).write_bytes(b"PGDMP")   # like pg_dump -f
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(guard.shutil, "which", lambda name: "pg_dump")
@@ -435,6 +436,11 @@ def test_postgres_backup_uses_pg_dump_and_fails_closed(tmp_path, monkeypatch):
     assert "fitcoach" in cmd
     assert env["PGPASSWORD"] == "secret"
     assert "secret" not in " ".join(cmd)
+
+    # exit code 0 without a file is not a backup
+    monkeypatch.setattr(guard.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
+    with pytest.raises(guard.MigrationSafetyError):
+        guard.backup_postgres_database(url, tmp_path / "empty")
 
     def fake_fail(cmd, env=None, **kw):
         return subprocess.CompletedProcess(cmd, 1, "", "connection refused")

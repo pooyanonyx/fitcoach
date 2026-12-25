@@ -13,6 +13,7 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 
+from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile
 from aiohttp import web
 from sqlalchemy import and_, case, func, select
@@ -25,19 +26,21 @@ from app.security.audit import record_audit
 from app.security.authorization import AuthContext
 from app.services import (
     activity_service, admin_user_service, cleanup_service, credit_service, discount_service as disc, entitlement_service, exercise_service as es,
-    export_quota_service as eqs, export_service as ex_svc, gif, html_export, payment_service as pay, plan_links,
+    export_quota_service as eqs, export_service as ex_svc, gif, payment_service as pay, plan_links,
     program_service as ps, referral_service as refs, settings_service as cfg, subscription_service as subs,
     user_service, wallet_service as wallet,
 )
 from app.services.notification_service import safe_send
 from app.services.payment_notify import review_caption, review_keyboard, send_review
 from app.services.storage import LocalStorage
-from datetime import timedelta
+from datetime import timedelta, timezone
 from app.utils.dates import TEHRAN, as_utc, fmt_date, utcnow
 from app.utils.text import clean_text, format_card
 from app.webapp.auth import validate
 
 STATIC = Path(__file__).parent
+REQUEST_REPLAY_SECONDS = 24 * 3600
+MAX_ROW_ID = 2**31 - 1
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; object-src 'none'; "
        "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; style-src 'self' 'unsafe-inline'")
 HEAD = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
@@ -46,8 +49,8 @@ MEDIA_TYPES = {"gif": "image/gif", "mp4": "video/mp4", "jpg": "image/jpeg", "png
 _UNSET = object()
 log = logging.getLogger(__name__)
 ALLOWED_ERRORS = (ps.ProgramError, pay.PaymentError, wallet.WalletError, refs.ReferralError,
-                  disc.DiscountError, es.ExerciseError, admin_user_service.AdminUserError,
-                  ValueError, KeyError, TypeError)
+                  disc.DiscountError, es.ExerciseError, admin_user_service.AdminUserError, eqs.ExportQuotaError,
+                  ValueError, KeyError, TypeError, OverflowError)
 
 
 def fail(status: int, text: str, code: str | None = None):
@@ -79,10 +82,18 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     def digest(body: dict) -> str:
         return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
 
+    in_flight: set[tuple] = set()
+
     def lock_for(key) -> asyncio.Lock:
         if key not in locks:
             locks[key] = asyncio.Lock()
         return locks[key]
+
+    async def json_body(request) -> dict:
+        body = await request.json()   # malformed JSON raises ValueError -> 400
+        if not isinstance(body, dict):
+            raise ValueError("JSON object expected")
+        return body
 
     def api(handler, role="coach"):
         """هویت (initData) و مجوز (نقش از دیتابیس/ADMIN_IDS) جدا بررسی می‌شوند.
@@ -94,14 +105,24 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             if ident is None:
                 return fail(401, "نشست معتبر نیست؛ Mini App را از داخل ربات دوباره باز کنید.")
             tg_id = ident["id"]
+            row_id = request.match_info.get("id")
+            if row_id is not None and int(row_id) > MAX_ROW_ID:   # would overflow the database integer
+                return fail(404, "پیدا نشد.")
             if request.method == "POST" and request.path in LIMITED and too_many(tg_id):
                 return fail(429, "درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید.")
+            busy = None
+            # آپلود فایل (multipart) خوانده نمی‌شود: بدنه‌اش جریانی است و جایگزینی رسانه تکرارپذیر است.
+            if role == "admin" and request.method == "POST" and not request.content_type.startswith("multipart/"):
+                busy = (tg_id, request.path, hashlib.sha256(await request.read()).digest())
+                if busy in in_flight:
+                    return fail(409, "همین درخواست در حال انجام است.")
+                in_flight.add(busy)
             try:
                 async with session_factory() as s:
                     user = await user_service.get_or_create_user(
                         s, telegram_id=tg_id, full_name=ident["name"], username=ident["username"],
                         admin_ids=settings.admin_ids)
-                    if not user.is_active:
+                    if not user.is_active and tg_id not in settings.admin_ids:
                         return fail(403, "دسترسی شما به ربات غیرفعال شده است.")
                     real = Role.ADMIN if tg_id in settings.admin_ids else user.role
                     coach = None
@@ -130,13 +151,14 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                         await s.rollback()
                         known = isinstance(exc, (ps.ProgramError, pay.PaymentError, wallet.WalletError,
                                                  refs.ReferralError, disc.DiscountError, es.ExerciseError,
-                                                 admin_user_service.AdminUserError))
+                                                 admin_user_service.AdminUserError, eqs.ExportQuotaError))
                         if isinstance(exc, ps.InsufficientCreditError):
                             return fail(400, str(exc), code="insufficient_credit")
                         return fail(400, str(exc) if known else "ورودی نامعتبر است.")
                 return web.json_response(out, headers=HEAD)
-            except web.HTTPException:
-                raise
+            finally:
+                if busy:
+                    in_flight.discard(busy)
         run.role = role
         return run
 
@@ -284,7 +306,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def profile(request, s, who, _):
         if not isinstance(who, Coach):
             raise ps.ProgramError("فقط مربی می‌تواند پروفایل را تغییر دهد.")
-        body = await request.json()
+        body = await json_body(request)
         name = clean_text(body.get("display_name") or "", 100)
         if len(name) < 2:
             raise ps.ProgramError("نام نمایشی خیلی کوتاه است.")
@@ -365,7 +387,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         return name, weight, height, notes
 
     async def create_plan(request, s, coach, _):
-        body = await request.json()
+        body = await json_body(request)
         if not isinstance(body, dict):
             raise ps.ProgramError("ساختار درخواست نامعتبر است.")
         async with lock_for(coach.id):
@@ -388,7 +410,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                     nv = ev.new_value or {}
                     if nv.get("request_id") != request_id or nv.get("request") != request_hash:
                         continue
-                    if (now - as_utc(ev.created_at)).total_seconds() >= 40:
+                    if (now - as_utc(ev.created_at)).total_seconds() >= REQUEST_REPLAY_SECONDS:
                         break
                     done = await ps.get_for_coach(s, coach.id, int(ev.entity_id), fresh=True)
                     if done is not None:
@@ -449,7 +471,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                  for _, d, items in ps.sessions(p, with_empty=True)]]
 
     async def edit_plan(request, s, coach, _):
-        body = await request.json()
+        body = await json_body(request)
         async with lock_for(coach.id):
             p = await owned(request, s, coach)
             await need_sub(s, coach)
@@ -523,27 +545,25 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         if ps.is_building(p):
             raise ps.ProgramError("ابتدا برنامه را تأیید و ذخیره کنید.")
         quota = await eqs.reserve(s, coach.id, kind)
+        # Commit now: a parallel request must see the reservation, and no lock may be held during the upload.
+        await s.commit()
         try:
-            if kind == "html":
-                data = (await html_export.build_html(s, storage, p, bot)).content
+            view = await ex_svc.build_view(s, storage, p, (await bot.me()).username)
+            if kind == "txt":
+                for text in ex_svc.build_messages(view):
+                    await bot.send_message(tg_id, text, parse_mode=None)
             else:
-                view = await ex_svc.build_view(s, storage, p, (await bot.me()).username)
-                if kind == "txt":
-                    for text in ex_svc.build_messages(view):
-                        await bot.send_message(tg_id, text, parse_mode=None)
-                    await eqs.complete(s, quota)
-                    await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
-                                                 event_type="export.generated", entity_type="program", entity_id=str(p.id),
-                                                 summary=f"خروجی {kind} ساخته شد")
-                    return {}
-                data = (ex_svc.build_pdf if kind == "pdf" else ex_svc.build_xlsx)(view)
-            await bot.send_document(tg_id, BufferedInputFile(data, ex_svc.safe_filename(p.title, kind)))
+                data = await ex_svc.build_file(kind, view)
+                await bot.send_document(tg_id, BufferedInputFile(data, ex_svc.safe_filename(p.title, kind)))
             await eqs.complete(s, quota)
             await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
                                          event_type="export.generated", entity_type="program", entity_id=str(p.id),
                                          summary=f"خروجی {kind} ساخته شد")
-        except Exception:
-            await eqs.fail(s, quota)
+        except Exception as exc:
+            await s.rollback()
+            await eqs.release(s, quota.id)
+            if isinstance(exc, TelegramAPIError):
+                raise ps.ProgramError("ارسال فایل در تلگرام ناموفق بود؛ دوباره تلاش کنید.") from exc
             raise
         return {}
 
@@ -649,7 +669,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
 
     async def checkout_quote(request, s, who, _):
         user = who if isinstance(who, User) else who.user
-        body = await request.json()
+        body = await json_body(request)
         coach = await pay.coach_for_purchase(s, user.id)
         plan = Plan(body["plan"]) if body.get("plan") else None
         _ref_raw = str(body.get("referral_code") or "") or None
@@ -679,7 +699,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
 
     async def new_invoice(request, s, who, _):
         user = who if isinstance(who, User) else who.user
-        body = await request.json()
+        body = await json_body(request)
         async with lock_for(("invoice", user.id)):
             coach = await pay.coach_for_purchase(s, user.id)
             plan = Plan(body["plan"]) if body.get("plan") else None
@@ -755,7 +775,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def referral_apply(request, s, who, _):
         """اعتبارسنجی کد معرف بدون ثبت/پاداش؛ اعمال واقعی هنگام ساخت فاکتور خرید است."""
         user = who if isinstance(who, User) else who.user
-        body = await request.json()
+        body = await json_body(request)
         preview = await refs.preview(s, user, str(body.get("code") or ""))
         if preview is None:
             raise refs.ReferralError("کد معرف را وارد کنید.")
@@ -765,7 +785,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def activate_referral(request, s, who, _):
         """ذخیره‌ی کد معرف به‌عنوان کد فعال حساب (سبک Supercell Creator Code)."""
         user = who if isinstance(who, User) else who.user
-        body = await request.json()
+        body = await json_body(request)
         code = await refs.save_active_code(s, user, str(body.get("code") or ""))
         await s.flush()
         return {"ok": True, "code": code}
@@ -825,7 +845,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                    f"✅ پرداخت شما تأیید شد؛ اشتراک مربی شما فعال است."
                    + (f" تا {fmt_date(sub.ends_at)}." if sub else ""))
         else:
-            reason = str((await request.json()).get("reason") or "").strip()[:300] or None
+            reason = str((await json_body(request)).get("reason") or "").strip()[:300] or None
             await pay.reject(s, iid, admin.id, reason)
             inv = await s.get(Invoice, iid)
             await activity_service.record(s, actor_user_id=admin.id, target_coach_id=inv.coach_id,
@@ -839,7 +859,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
 
     async def admin_reverse_invoice(request, s, admin, tg_id):
         iid = int(request.match_info["id"])
-        body = await request.json()
+        body = await json_body(request)
         inv = await pay.reverse_invoice(s, iid, admin.id, str(body.get("reason") or "")[:300] or None)
         await activity_service.record(s, actor_user_id=admin.id, target_coach_id=inv.coach_id,
                                      event_type="payment.reversed", entity_type="invoice", entity_id=str(iid),
@@ -918,7 +938,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         c = await s.get(Coach, int(request.match_info["id"]))
         if c is None:
             raise ps.ProgramError("مربی پیدا نشد.")
-        body = await request.json()
+        body = await json_body(request)
         kind = str(body.get("type") or "")
         value = int(body.get("value") or 0)
         reason = clean_text(body.get("reason") or "", 200)
@@ -958,7 +978,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             return [{"id": p.id, "code": p.code, "kind": p.kind,
                      "plan": p.plan.value if p.plan else None, "title": p.title, "credits": p.credits,
                      "price": p.price, "active": p.active, "sort": p.sort} for p in await pay.list_products(s, active_only=False)]
-        body = await request.json()
+        body = await json_body(request)
         kind = str(body.get("kind") or "credits")
         plan = None
         if kind == "subscription":
@@ -982,7 +1002,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         p = await s.get(Product, int(request.match_info["id"]))
         if p is None:
             raise ps.ProgramError("محصول پیدا نشد.")
-        body = await request.json()
+        body = await json_body(request)
         fields = {k: body[k] for k in ("title", "credits", "price", "active", "sort") if k in body}
         await pay.update_product(s, p, **fields)
         await activity_service.record(s, actor_user_id=admin.id, target_coach_id=None,
@@ -1015,7 +1035,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             raise admin_user_service.AdminUserError("کاربر پیدا نشد.")
         if u.telegram_id in settings.admin_ids:
             raise admin_user_service.AdminUserError("حساب مدیران از این بخش قابل تغییر نیست.")
-        body = await request.json()
+        body = await json_body(request)
         await admin_user_service.apply_action(s, u, body, actor_user_id=admin.id, actor_telegram_id=tg_id)
         await s.flush()
         return await admin_user_service.overview(s, u)
@@ -1025,7 +1045,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         days = int(request.query.get("days", "30") or 30)
         days = max(1, min(days, 365))
         since = utcnow() - timedelta(days=days)
-        since_today = utcnow().astimezone(TEHRAN).replace(hour=0, minute=0, second=0, microsecond=0)
+        since_today = utcnow().astimezone(TEHRAN).replace(
+            hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
         since_week = utcnow() - timedelta(days=7)
         since_month = utcnow() - timedelta(days=30)
         coaches = (await s.execute(select(Coach).join(User, User.id == Coach.user_id)
@@ -1170,7 +1191,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             for dc in await disc.list_codes(s):
                 out.append(discount_json(dc, await disc.redemptions(s, dc.id, limit=100)))
             return out
-        body = await request.json()
+        body = await json_body(request)
         expires_at = None
         if body.get("expires_at"):
             try:
@@ -1193,7 +1214,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         dc = await disc.get_by_id(s, int(request.match_info["id"]))
         if dc is None:
             raise disc.DiscountError("کد تخفیف پیدا نشد.")
-        body = await request.json()
+        body = await json_body(request)
         expires_at = "keep"
         if "expires_at" in body:
             if body.get("expires_at"):
@@ -1225,7 +1246,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             rows, total = await es.search(s, group=group, query=q or None, offset=offset, limit=limit)
             return {"items": [ex_summary(e, admin=True) for e in rows], "total": total,
                     "stats": await es.stats(s), "groups": es.MUSCLE_GROUPS, "kinds": list(es.KINDS)}
-        body = await request.json()
+        body = await json_body(request)
         ctx = await admin_ctx(s, admin, tg_id)
         ex = await es.create(s, ctx, str(body.get("name") or ""), str(body.get("group") or ""))
         return ex_summary(ex, admin=True)
@@ -1235,7 +1256,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         ex = await es.get_central(s, int(request.match_info["id"]))
         if ex is None:
             raise ps.ProgramError("حرکت پیدا نشد.")
-        body = await request.json()
+        body = await json_body(request)
         if body.get("name"):
             await es.rename(s, ctx, ex, str(body["name"]))
         if body.get("group"):
@@ -1315,7 +1336,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_put(r"/api/plans/{id:\d+}", api(edit_plan, "coach"))
     r.add_delete(r"/api/plans/{id:\d+}", api(delete_plan, "coach"))
     r.add_route("*", r"/api/plans/{id:\d+}/link", api(link, "coach"))
-    r.add_post(r"/api/plans/{id:\d+}/{kind:pdf|xlsx|txt|html}", api(export, "coach"))
+    r.add_post(r"/api/plans/{id:\d+}/{kind:pdf|xlsx|txt}", api(export, "coach"))
     # exercises (coach + admin preview)
     r.add_get("/api/exercises", api(exercises, "member"))
     r.add_get(r"/api/exercises/{id:\d+}", api(exercise_detail, "member"))

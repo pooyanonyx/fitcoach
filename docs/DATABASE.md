@@ -92,6 +92,13 @@ a new revision instead.
 
 ## Backups and recovery
 
+- Docker: the image ships `pg_dump`, so a pending migration first writes
+  `./storage/backups/db-before-migrate-*.dump`; if that fails, the bot does not
+  start. Restore with `pg_restore --clean --if-exists -d <database> <file>`.
+  These dumps contain user data and sit on the same disk; copy them elsewhere.
+- The container starts as root only to give the `bot` user (uid 1000)
+  ownership of `./storage`, then drops privileges.
+
 ### SQLite (development / small installs)
 
 - Before auto-upgrade: automatic copy in `STORAGE_ROOT/backups/`.
