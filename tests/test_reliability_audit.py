@@ -53,7 +53,8 @@ class DocSession(FakeTelegramSession):
 
 @pytest_asyncio.fixture
 async def cfactory(tmp_path):
-    url = os.environ.get("TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{tmp_path}/c.db"
+    url = os.environ.get(
+        "TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{tmp_path}/c.db"
     engine = create_engine(url)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
@@ -89,7 +90,8 @@ async def make_coach(factory, tg=COACH_TG_ID, days=30):
 @pytest_asyncio.fixture
 async def api(cfactory, tmp_path):
     tg = DocSession(delay=0.3)
-    app = create_app(cfactory, LocalStorage(tmp_path / "files"), create_bot(SETTINGS, session=tg), SETTINGS)
+    app = create_app(cfactory, LocalStorage(tmp_path / "files"),
+                     create_bot(SETTINGS, session=tg), SETTINGS)
     async with TestClient(TestServer(app)) as c:
         c.tg = tg
         yield c
@@ -120,8 +122,10 @@ async def test_concurrent_exports_deliver_exactly_one_file(api, cfactory):
 
 
 def _view(**kw):
-    item = ex_svc.ItemView(kw.pop("name", "Squat"), 3, kw.pop("reps", "10"), 60, kw.pop("item_notes", None))
-    base = dict(title="P", coach_name="C", athlete_name=None, date="1405/01/01", notes=None, items=[item])
+    item = ex_svc.ItemView(kw.pop("name", "Squat"), 3, kw.pop(
+        "reps", "10"), 60, kw.pop("item_notes", None))
+    base = dict(title="P", coach_name="C", athlete_name=None,
+                date="1405/01/01", notes=None, items=[item])
     base.update(kw)
     return ex_svc.ProgramView(**base)
 
@@ -132,13 +136,15 @@ def test_xlsx_user_text_is_never_a_formula_and_control_characters_do_not_crash()
     data = ex_svc.build_xlsx(_view(title=evil, coach_name=evil, athlete_name=evil, notes="a\x0bb\x00c",
                                    name=evil, reps="=1+1", item_notes=evil, athlete_details=evil))
     ws = load_workbook(io.BytesIO(data)).active
-    assert not [c.coordinate for row in ws.iter_rows() for c in row if c.data_type == "f"]
+    assert not [c.coordinate for row in ws.iter_rows()
+                for c in row if c.data_type == "f"]
     assert ws["A1"].value == evil
 
 
 def test_pdf_survives_the_longest_allowed_texts():
     long = "توضیحات بسیار طولانی " * 60
-    v = _view(title="ع" * 120, notes=long[:1000], athlete_details=long[:1000], item_notes=long[:500], name="ح" * 120)
+    v = _view(title="ع" * 120, notes=long[:1000],
+              athlete_details=long[:1000], item_notes=long[:500], name="ح" * 120)
     assert ex_svc.build_pdf(v).startswith(b"%PDF")
     v = _view(item_notes="x\n" * 250, notes="y\n" * 500)
     assert ex_svc.build_pdf(v).startswith(b"%PDF")
@@ -166,7 +172,8 @@ async def test_huge_numbers_are_rejected_not_a_server_error(api, cfactory):
 # ---------------- dashboard ----------------
 async def test_revenue_today_includes_a_payment_just_after_tehran_midnight(api, cfactory, monkeypatch):
     cid, _ = await make_coach(cfactory)
-    midnight = utcnow().astimezone(TEHRAN).replace(hour=0, minute=0, second=0, microsecond=0)
+    midnight = utcnow().astimezone(TEHRAN).replace(
+        hour=0, minute=0, second=0, microsecond=0)
     async with cfactory() as s:
         for when, amount in ((midnight + timedelta(seconds=1), 700), (midnight - timedelta(seconds=1), 11)):
             s.add(Invoice(coach_id=cid, plan=Plan.MONTHLY, amount=amount, status=InvoiceStatus.APPROVED,
@@ -515,10 +522,12 @@ async def test_late_retry_of_a_plan_save_does_not_charge_again(api, cfactory, mo
     from app.webapp import api as api_module
 
     coach_id, ex_id = await make_coach(cfactory)
-    body = {"title": "PP", "request_id": "r-1", "sessions": [{"items": [{"id": ex_id}]}]}
+    body = {"title": "PP", "request_id": "r-1",
+            "sessions": [{"items": [{"id": ex_id}]}]}
     first = await api.post("/api/plans", headers=auth(COACH_TG_ID), json=body)
     real_now = api_module.utcnow
-    monkeypatch.setattr(api_module, "utcnow", lambda: real_now() + timedelta(minutes=10))
+    monkeypatch.setattr(api_module, "utcnow",
+                        lambda: real_now() + timedelta(minutes=10))
     again = await api.post("/api/plans", headers=auth(COACH_TG_ID), json=body)
     assert first.status == again.status == 200
     assert (await first.json())["id"] == (await again.json())["id"]
@@ -571,14 +580,16 @@ def test_public_rate_limit_is_per_client_and_never_shared_behind_an_unknown_prox
     for _ in range(2):
         allow(request("8.8.8.8"))
     with pytest.raises(web.HTTPTooManyRequests):
-        allow(request("8.8.8.8", "1.1.1.1"))       # سرآیند جعلی سقف کاربر مستقیم را دور نمی‌زند
+        # سرآیند جعلی سقف کاربر مستقیم را دور نمی‌زند
+        allow(request("8.8.8.8", "1.1.1.1"))
     allow(request("9.9.9.9"))
     for _ in range(2):
         allow(request("127.0.0.1", "5.5.5.5, 7.7.7.7"))
     with pytest.raises(web.HTTPTooManyRequests):
         allow(request("127.0.0.1", "6.6.6.6, 7.7.7.7"))
     for _ in range(50):
-        allow(request("172.17.0.1"))               # NAT داکر: کاربر قابل تشخیص نیست
+        # NAT داکر: کاربر قابل تشخیص نیست
+        allow(request("172.17.0.1"))
 
 
 async def test_export_build_does_not_block_the_event_loop(monkeypatch):
@@ -586,7 +597,8 @@ async def test_export_build_does_not_block_the_event_loop(monkeypatch):
 
     from app.services import export_service
 
-    monkeypatch.setattr(export_service, "build_pdf", lambda v: (clock.sleep(0.3), b"x")[1])
+    monkeypatch.setattr(export_service, "build_pdf",
+                        lambda v: (clock.sleep(0.3), b"x")[1])
     ticks = 0
 
     async def tick():
@@ -608,9 +620,11 @@ def test_postgres_pre_migration_backup_writes_a_restorable_file(tmp_path):
 
     from app.database import migration_guard
 
-    dest = migration_guard.backup_postgres_database(os.environ["TEST_DATABASE_URL"], tmp_path)
+    dest = migration_guard.backup_postgres_database(
+        os.environ["TEST_DATABASE_URL"], tmp_path)
     assert dest and dest.stat().st_size > 0
-    listing = subprocess.run(["pg_restore", "-l", str(dest)], capture_output=True, text=True, check=True)
+    listing = subprocess.run(
+        ["pg_restore", "-l", str(dest)], capture_output=True, text=True, check=True)
     assert "Archive created at" in listing.stdout
 
 
@@ -621,7 +635,8 @@ async def test_admin_media_upload_still_reads_its_multipart_body(api, cfactory):
 
     _, ex_id = await make_coach(cfactory)
     form = aiohttp.FormData()
-    form.add_field("file", make_gif(), filename="a.gif", content_type="image/gif")
+    form.add_field("file", make_gif(), filename="a.gif",
+                   content_type="image/gif")
     r = await api.post(f"/api/admin/exercises/{ex_id}/media/gif",
                        headers=auth(next(iter(SETTINGS.admin_ids))), data=form)
     assert r.status == 200, await r.text()
@@ -640,7 +655,8 @@ async def test_double_tap_on_coach_card_grant_applies_once(cfactory, button, exp
     await asyncio.gather(dp.feed_update(bot, tap), dp.feed_update(bot, tap))
     async with cfactory() as s:
         left = as_utc(await subs.active_until(s, coach_id)) - utcnow()
-    assert timedelta(days=expected_days - 1) < left <= timedelta(days=expected_days)
+    assert timedelta(days=expected_days -
+                     1) < left <= timedelta(days=expected_days)
 
 
 async def test_removed_admin_with_only_credits_stays_a_coach(cfactory):
