@@ -5,6 +5,29 @@ import re
 import uuid
 from pathlib import Path
 
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+
+_PENDING = "delete_after_commit"
+
+
+def delete_after_commit(session, storage: "LocalStorage", rel: str | None) -> None:
+    """Remove a file once the transaction that stops referencing it has committed (never on rollback)."""
+    if rel:
+        session.info.setdefault(_PENDING, []).append((storage, rel))
+
+
+@event.listens_for(Session, "after_commit")
+def _delete_committed(session) -> None:
+    for storage, rel in session.info.pop(_PENDING, []):
+        storage.delete(rel)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _keep_rolled_back(session, previous_transaction) -> None:
+    if not previous_transaction.nested:
+        session.info.pop(_PENDING, None)
+
 
 class LocalStorage:
     def __init__(self, root: Path) -> None:

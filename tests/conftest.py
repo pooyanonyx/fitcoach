@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timezone
 
 import pytest_asyncio
@@ -26,8 +27,13 @@ def make_settings(**overrides) -> Settings:
 
 @pytest_asyncio.fixture
 async def engine():
-    eng = create_engine("sqlite+aiosqlite:///:memory:")
+    # TEST_DATABASE_URL=postgresql+asyncpg://... runs the suite on PostgreSQL (use a disposable database:
+    # its tables are dropped before every test).
+    url = os.environ.get("TEST_DATABASE_URL") or "sqlite+aiosqlite:///:memory:"
+    eng = create_engine(url)
     async with eng.begin() as conn:
+        if ":memory:" not in url:
+            await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     yield eng
     await eng.dispose()

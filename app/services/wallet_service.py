@@ -36,9 +36,13 @@ async def ensure_wallet(session: AsyncSession, coach_id: int) -> Wallet:
         return wallet
 
 
+MAX_AMOUNT = 10**12   # تومان؛ far above any real amount, far below the BIGINT limit
+
+
 async def balance(session: AsyncSession, coach_id: int) -> int:
-    wallet = await session.get(Wallet, coach_id)
-    return int(wallet.balance) if wallet else 0
+    # Always read the column: a Wallet object cached in this session may be stale.
+    value = (await session.execute(select(Wallet.balance).where(Wallet.coach_id == coach_id))).scalar_one_or_none()
+    return int(value or 0)
 
 
 async def balances(session: AsyncSession, coach_ids: list[int]) -> dict[int, int]:
@@ -66,6 +70,8 @@ async def apply(session: AsyncSession, coach_id: int, amount: int, kind: str, *,
     """
     if amount == 0:
         raise WalletError("مبلغ تراکنش نمی‌تواند صفر باشد.")
+    if abs(amount) > MAX_AMOUNT:
+        raise WalletError("مبلغ نامعتبر است.")
     if ref:
         existing = await get_tx_by_ref(session, ref)
         if existing is not None:

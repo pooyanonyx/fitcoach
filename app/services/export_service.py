@@ -4,13 +4,14 @@ from __future__ import annotations
 import io
 import re
 import html as _html
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from itertools import groupby
 from pathlib import Path
 
 import arabic_reshaper
 from bidi.algorithm import get_display
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
@@ -256,7 +257,8 @@ def build_pdf(v: ProgramView) -> bytes:
             cells["demo"] = demo or ""
             rows.append([cells[k] for k, _, _ in spec])
 
-        t = Table(rows, colWidths=cw, repeatRows=1)
+        # splitInRow: a very long note may be taller than a page
+        t = Table(rows, colWidths=cw, repeatRows=1, splitInRow=1)
         style = [
             ("BACKGROUND", (0, 0), (-1, 0), navy),
             ("LINEBELOW", (0, 0), (-1, -1), 0.4, colors.HexColor("#d5dbdf")),
@@ -280,10 +282,22 @@ def build_pdf(v: ProgramView) -> bytes:
 
 
 # ---------------- Excel ----------------
+def _xlsx_text(value):
+    return ILLEGAL_CHARACTERS_RE.sub("", value) if isinstance(value, str) else value
+
+
+def _xlsx_safe(v: ProgramView) -> ProgramView:
+    """Control characters pasted into a note would otherwise abort the whole export."""
+    clean = lambda obj: replace(obj, **{f.name: _xlsx_text(getattr(obj, f.name)) for f in fields(obj)  # noqa: E731
+                                        if f.name != "items"})
+    return replace(clean(v), items=[clean(i) for i in v.items])
+
+
 def build_xlsx(v: ProgramView) -> bytes:
     """یک برگه‌ی قابل‌ویرایش: اطلاعات برنامه + جدول حرکات. ستون آموزش: 👁 با لینک واقعی (نه آدرس خام)."""
     from openpyxl.drawing.image import Image as XLImage
 
+    v = _xlsx_safe(v)
     wb = Workbook()
     ws = wb.active
     ws.title = "برنامه"
@@ -359,6 +373,11 @@ def build_xlsx(v: ProgramView) -> bytes:
         ws.column_dimensions[col].width = w
     if hrow:
         ws.freeze_panes = ws.cell(row=hrow + 1, column=1)
+    # User text is data: a value starting with "=" must never be stored as a formula.
+    for row in ws.iter_rows():
+        for cell in row:
+            if cell.data_type == "f":
+                cell.data_type = "s"
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()

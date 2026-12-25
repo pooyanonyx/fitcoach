@@ -3,7 +3,8 @@ from __future__ import annotations
 import secrets
 
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Coach, Role, User
@@ -84,24 +85,19 @@ async def get_or_create_user(
 
     user = await _get_by_telegram_id(session, telegram_id)
     if user is None:
+        insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
         for _ in range(5):
-            user = User(
+            # ON CONFLICT: دو درخواست هم‌زمان از یک کاربر جدید خطا نمی‌دهند و تراکنش فراخوان‌کننده دست‌نخورده می‌ماند.
+            await session.execute(insert(User).values(
                 telegram_id=telegram_id,
                 role=Role.ADMIN if telegram_id in admin_ids else None,
                 full_name=full_name,
                 username=username,
                 personal_code=await _new_unique_code(session),
-            )
-            session.add(user)
-            try:
-                await session.flush()
+            ).on_conflict_do_nothing())
+            user = await _get_by_telegram_id(session, telegram_id)
+            if user is not None:
                 break
-            except IntegrityError:
-                # دو درخواست هم‌زمان از یک کاربر جدید؛ دیگری زودتر ساخته است.
-                await session.rollback()
-                user = await _get_by_telegram_id(session, telegram_id)
-                if user is not None:
-                    break
         else:  # pragma: no cover
             raise RuntimeError("creating user failed")
 

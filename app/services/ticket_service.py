@@ -4,6 +4,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database.locks import lock_user
 from app.database.models import Ticket, TicketMessage
 from app.utils.dates import utcnow
 
@@ -16,6 +17,7 @@ async def open_ticket(session: AsyncSession, user_id: int) -> Ticket | None:
 
 
 async def get_or_open(session: AsyncSession, user_id: int) -> Ticket:
+    await lock_user(session, user_id)   # parallel messages share one ticket
     ticket = await open_ticket(session, user_id)
     if ticket is None:
         ticket = Ticket(user_id=user_id)

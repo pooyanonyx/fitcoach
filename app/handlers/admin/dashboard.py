@@ -280,6 +280,7 @@ async def payment_approve(cb: CallbackQuery, session: AsyncSession, auth: AuthCo
             pass
         return
     inv = await session.get(Invoice, arg(cb, 2))
+    await session.commit()   # هرگز تأییدِ ثبت‌نشده را اعلام نکن، و قفل را حین ارسال نگه ندار
     if sub is not None:
         note = (f"✅ پرداخت شما تأیید شد.\nاشتراک {subs.PLAN_LABEL[inv.plan]} تا "
                 f"<b>{fmt_date(sub.ends_at)}</b> فعال است.")
@@ -313,6 +314,7 @@ async def payment_reject_finish(message: Message, session: AsyncSession, auth: A
     except payment_service.PaymentError as exc:
         await message.answer(f"⚠️ {esc(str(exc))}", reply_markup=menu_for_role(Role.ADMIN))
         return
+    await session.commit()
     await safe_send(bot, inv.coach.user.telegram_id,
                     f"❌ رسید فاکتور #{inv.id} رد شد." + (f"\nدلیل: {esc(reason)}" if reason else "")
                     + "\nمی‌توانید دوباره فاکتور بسازید و رسید درست را بفرستید.",

@@ -250,6 +250,7 @@ async def test_gif_and_video_url_coexist_replace_and_remove(session, tmp_path):
     rel2 = store.new_path("exercises/gifs", "gif")
     store.write(rel2, b"GIF89b")
     await es.set_file(session, store, ctx, ex, "gif", path=rel2, file_id=None, size=6)
+    await session.commit()   # فایل قبلی فقط پس از ثبت قطعی تراکنش پاک می‌شود
     assert not store.exists(rel) and store.exists(rel2)               # فایل قبلی آزاد شد
     for bad in ("javascript:alert(1)", "ftp://x.test/v", "http://", "https://a b.test"):
         with pytest.raises(es.ExerciseError):
@@ -292,6 +293,7 @@ async def test_all_four_media_types_are_independent(session, tmp_path):
     rel = store.new_path(es.FOLDER["image"], "jpg")
     store.write(rel, b"y" * 3)
     await es.set_file(session, store, ctx, ex, "image", path=rel, file_id="P1", size=3)   # جایگزینی تصویر
+    await session.commit()   # فایل قبلی فقط پس از ثبت قطعی تراکنش پاک می‌شود
     assert not store.exists(old_img) and ex.image_size == 3
     assert ex.has_gif and ex.has_mp4 and ex.has_video_url                                  # بقیه دست‌نخورده
     await es.clear_kind(session, store, ctx, ex, "image")                                  # حذف فقط تصویر

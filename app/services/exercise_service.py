@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import Exercise, ProgramItem, Role
 from app.security.audit import record_audit
 from app.security.authorization import AuthContext, require_role
-from app.services.storage import LocalStorage
+from app.services.storage import LocalStorage, delete_after_commit
 
 MUSCLE_GROUPS = ["سینه", "پشت", "سرشانه", "جلو بازو", "پشت بازو", "پا", "شکم", "ساعد", "حرکات ترکیبی", "کاردیو"]
 _OLD_GROUPS = {"شانه": "سرشانه", "باسن": "پا", "ساق": "پا", "کل بدن": "حرکات ترکیبی"}
@@ -390,15 +390,15 @@ async def set_file(session: AsyncSession, storage: LocalStorage, ctx: AuthContex
     """ذخیره‌ی GIF / MP4 / تصویر (جایگزین فایل قبلی همان نوع؛ نوع‌های دیگر دست‌نخورده)."""
     _admin(ctx)
     if kind == "image":
-        storage.delete(ex.image_path)
+        delete_after_commit(session, storage, ex.image_path)
         ex.image_path, ex.image_file_id, ex.image_size = path, file_id, size
     elif kind == "gif":
-        storage.delete(ex.gif_path)
+        delete_after_commit(session, storage, ex.gif_path)
         ex.gif_path, ex.gif_file_id, ex.gif_size = path, file_id, size
         ex.gif_source_url = None          # GIF پیش‌فرض دیگر برنمی‌گردد
         ex.mark_customized("gif")
     elif kind == "mp4":
-        storage.delete(ex.video_path)
+        delete_after_commit(session, storage, ex.video_path)
         ex.video_path, ex.video_file_id, ex.video_size = path, file_id, size
     else:
         raise ExerciseError("نوع رسانه نامعتبر است.")
@@ -409,16 +409,16 @@ async def set_file(session: AsyncSession, storage: LocalStorage, ctx: AuthContex
 async def clear_kind(session: AsyncSession, storage: LocalStorage, ctx: AuthContext, ex: Exercise, kind: str) -> None:
     _admin(ctx)
     if kind == "image":
-        storage.delete(ex.image_path)
+        delete_after_commit(session, storage, ex.image_path)
         ex.image_path = ex.image_file_id = None
         ex.image_size = 0
     elif kind == "gif":
-        storage.delete(ex.gif_path)
+        delete_after_commit(session, storage, ex.gif_path)
         ex.gif_path = ex.gif_file_id = ex.gif_source_url = None   # حذفِ عمدی؛ دوباره دانلود/همگام نمی‌شود
         ex.gif_size = 0
         ex.mark_customized("gif")
     elif kind == "mp4":
-        storage.delete(ex.video_path)
+        delete_after_commit(session, storage, ex.video_path)
         ex.video_path = ex.video_file_id = None
         ex.video_size = 0
     elif kind == "url":
@@ -491,9 +491,9 @@ async def delete_exercise(session: AsyncSession, storage: LocalStorage, ctx: Aut
         ex.is_archived = True
         await session.flush()
         return "archived"
-    storage.delete(ex.gif_path)
-    storage.delete(ex.video_path)
-    storage.delete(ex.image_path)
+    delete_after_commit(session, storage, ex.gif_path)
+    delete_after_commit(session, storage, ex.video_path)
+    delete_after_commit(session, storage, ex.image_path)
     await session.delete(ex)
     await session.flush()
     return "deleted"

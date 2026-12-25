@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -79,6 +79,13 @@ async def complete(session: AsyncSession, row: ExportQuota) -> None:
 async def fail(session: AsyncSession, row: ExportQuota) -> None:
     row.status = "failed"
     await session.flush()
+
+
+async def release(session: AsyncSession, row_id: int) -> None:
+    """A committed reservation whose export failed: give the quota back, durably."""
+    await session.execute(update(ExportQuota).where(ExportQuota.id == row_id, ExportQuota.status == "pending")
+                          .values(status="failed"))
+    await session.commit()
 
 
 async def remaining_today(session: AsyncSession, coach_id: int) -> int:

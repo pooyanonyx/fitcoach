@@ -9,7 +9,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
-    Athlete, Coach, CoachAthlete, Exercise, Invoice, Program, ProgramDay, ProgramItem,
+    ActivationCode, Athlete, CodeStatus, Coach, CoachAthlete, Exercise, Invoice, Program, ProgramDay, ProgramItem,
     InvoiceStatus, Plan, Role, Subscription, User, WorkoutLog,
 )
 from app.services import plan_links, subscription_service
@@ -109,6 +109,10 @@ async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=
             await session.execute(delete(ProgramItem).where(ProgramItem.program_id.in_(program_ids)))
             await session.execute(delete(ProgramDay).where(ProgramDay.program_id.in_(program_ids)))
             await session.execute(delete(Program).where(Program.id.in_(program_ids)))
+        # دعوت‌نامه‌های استفاده‌نشده نباید ورزشکار جدید را به حساب پاک‌شده وصل کنند.
+        await session.execute(update(ActivationCode).where(
+            ActivationCode.coach_id == coach.id, ActivationCode.status == CodeStatus.ACTIVE)
+            .values(status=CodeStatus.REVOKED, revoked_at=now).execution_options(synchronize_session=False))
         await session.execute(delete(CoachAthlete).where(CoachAthlete.coach_id == coach.id))
         if athlete_ids:
             await session.execute(delete(Athlete).where(Athlete.id.in_(athlete_ids)))
