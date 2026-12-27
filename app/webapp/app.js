@@ -1244,8 +1244,12 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
         syncSummary();
       };
       renderSessions();
-      workoutPane.append(summaryLine, sessionsNav, sessionsWrap,
-        btn('افزودن جلسه‌ی تمرین', () => { state.sessions.push({title: '', notes: '', items: []}); renderSessions(); }, 'alt', 'plus'));
+      const addSessionBtn = btn('افزودن جلسه‌ی تمرین', () => {
+        state.sessions.push({title: '', notes: '', items: []}); renderSessions();
+        const last = sessionsWrap.children[sessionsWrap.children.length - 1];
+        if (last?.scrollIntoView) requestAnimationFrame(() => last.scrollIntoView({behavior: 'smooth', block: 'start'}));
+      }, 'wide alt editor-add', 'plus');
+      workoutPane.append(summaryLine, sessionsNav, sessionsWrap, addSessionBtn);
 
       /* ---------- nutrition editor ---------- */
       const nutrTotalsLine = T('p', '', 'muted small');
@@ -1286,7 +1290,7 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
       const renderMeals = () => {
         mealsWrap.replaceChildren();
         if (!state.nutrition.meals.length) {
-          mealsWrap.append(T('p', 'هنوز وعده‌ای اضافه نشده است. با دکمه‌ی «افزودن وعده» شروع کنید.', 'muted'));
+          mealsWrap.append(T('p', 'هنوز وعده‌ای اضافه نشده است. با دکمه‌ی «افزودن وعده‌ی غذایی» شروع کنید.', 'muted'));
         }
         state.nutrition.meals.forEach((meal, mi) => {
           const mTitle = el('input', {placeholder: `نام وعده (مثلاً صبحانه)`, maxLength: 80, value: meal.title});
@@ -1325,26 +1329,31 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
             itemsWrap.append(itemBox);
           });
           const mealBox = el('div', {className: 'session nutr-meal'},
-            el('div', {className: 'head'}, T('h3', {}, ico('food'), `وعده ${fa(mi + 1)}`),
+            el('div', {className: 'head'}, el('h3', {}, ico('food'), T('span', `وعده ${fa(mi + 1)}`)),
               iconBtn('trash', 'حذف وعده', async () => {
                 if ((meal.items.length || meal.notes || meal.title) && !await confirmDialog({
                   title: 'حذف وعده', text: 'این وعده و اقلامش حذف شود؟', confirmText: 'حذف', danger: true})) return;
                 state.nutrition.meals.splice(mi, 1); renderMeals();
               }, 'iconbtn')),
             el('div', {className: 'row'}, mTitle, mTime), mNotes, mTargets, itemsWrap,
-            btn('افزودن قلم غذایی', () => { meal.items.push(emptyFood()); renderMeals(); }, 'sm alt', 'plus'));
+            btn('افزودن قلم غذایی', () => {
+              meal.items.push(emptyFood()); renderMeals();
+              const items = mealsWrap.children[mi]?.querySelector('.nutr-items');
+              const last = items?.lastElementChild;
+              if (last?.scrollIntoView) requestAnimationFrame(() => last.scrollIntoView({behavior: 'smooth', block: 'center'}));
+            }, 'wide alt', 'plus'));
           mealsWrap.append(mealBox);
         });
         applySection();
       };
       renderMeals();
-      nutritionPane.append(nutrFields, nutrTotalsLine,
-        details('وعده‌های غذایی', 'food', true, mealsWrap),
+      const mealsDetails = details('وعده‌های غذایی', 'food', true, mealsWrap);
+      nutritionPane.append(nutrFields, nutrTotalsLine, mealsDetails,
         btn('افزودن وعده‌ی غذایی', () => {
-          state.nutrition.meals.push(emptyMeal()); renderMeals();
+          state.nutrition.meals.push(emptyMeal()); mealsDetails.open = true; renderMeals();
           const last = mealsWrap.children[mealsWrap.children.length - 1];
-          if (last?.scrollIntoView) requestAnimationFrame(() => last.scrollIntoView({behavior: 'smooth', block: 'nearest'}));
-        }, 'alt', 'plus'));
+          if (last?.scrollIntoView) requestAnimationFrame(() => last.scrollIntoView({behavior: 'smooth', block: 'start'}));
+        }, 'wide alt editor-add', 'plus'));
       updateTotals();
       applySection();
       m.append(secTabs, workoutPane, nutritionPane);
@@ -1561,13 +1570,13 @@ const PAGES = {
       refCodeInput,
       btn('ذخیره / تغییر کد معرف', async () => {
         const code = refCodeInput.value.trim();
-        if (!code) { toast('کد معرف را وارد کنید.', 'err'); return; }
+        if (!code) { toast('کد معرف را وارد کنید.', 'bad'); return; }
         try {
           const r = await api('referral/activate', 'POST', {code});
           me.activeReferralCode = r.code;
           toast('کد معرف ذخیره شد.', 'ok');
           reload('account');
-        } catch (x) { toast(x.message || String(x), 'err'); }
+        } catch (x) { toast(x.message || String(x), 'bad'); }
       }, 'sm', 'gift')));
     m.append(card(el('h3', {}, ico('star'), 'اشتراک من'),
       subStatus('', {none: 'هنوز اشتراکی ندارید.'}),

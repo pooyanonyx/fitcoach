@@ -169,8 +169,9 @@ button.sm .ico{width:15px;height:15px}
 .price{font-weight:900;color:var(--brand);white-space:nowrap}
 
 /* ---------- plan editor ---------- */
-.editor-page{padding-bottom:calc(var(--ctl) + var(--s5))}
+.editor-page{padding-bottom:calc(var(--ctl) * 2 + var(--s5))}
 body.typing .editor-page{padding-bottom:calc(var(--ctl) + var(--s5))}
+.editor-add{margin-top:var(--s2)}
 .editor-summary{display:flex;align-items:center;gap:var(--s2)}
 .editor-sessions:empty{display:none}
 .editor-jump{flex:0 0 auto;max-width:100%;min-height:var(--ctl-sm);border-radius:99px;padding:0 var(--s3);
@@ -290,12 +291,15 @@ button.picker-plus.selected{background:var(--brand);color:var(--brandInk);border
 .nutr-fields{display:flex;flex-direction:column;gap:var(--s2)}
 .nutr-fields .fields,.nutr-meal-targets .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .nutr-meals{display:flex;flex-direction:column;gap:var(--s2)}
+.nutr-meal{scroll-margin-top:calc(var(--header) + var(--safe-top) + var(--s2))}
 .nutr-meal .head{display:flex;align-items:center;justify-content:space-between;gap:var(--s2)}
-.nutr-meal .head h3{flex:1}
+.nutr-meal .head h3{flex:1;min-width:0}
+.nutr-item .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
 .nutr-items{display:flex;flex-direction:column;gap:var(--s2)}
 .nutr-item{display:flex;flex-direction:column;gap:6px;padding:var(--s2);border:1px solid var(--line);
   border-radius:var(--r2);background:var(--card2);min-width:0}
 .nutr-meal-targets{display:flex;flex-direction:column;gap:6px;padding:var(--s1) 0}
 .nutr-meal-targets>summary{min-height:32px}
 .meal-view{display:flex;flex-direction:column;gap:4px;padding-top:var(--s2);border-top:1px solid var(--line)}
-@media (min-width:600px){.nutr-fields .fields,.nutr-meal-targets .fields{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (min-width:600px){.nutr-fields .fields,.nutr-meal-targets .fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .nutr-item .fields{grid-template-columns:repeat(4,minmax(0,1fr))}}
