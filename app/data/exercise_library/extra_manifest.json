@@ -1,0 +1,11 @@
+{
+  "repo": "https://github.com/hasaneyldrm/exercises-dataset",
+  "commit": "7455efae41b330c265e7cd4b78dfa848e7ce5ebd",
+  "count": 200,
+  "sha256": "86e7cd93ded895c825c45f7ee66b17f50388aa5bb31ee4c89b83d9dd3fb388e4",
+  "fetched_at": "2026-12-27",
+  "gif_base_url": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/",
+  "declared_license": "داده MIT؛ رسانه © Gym visual — https://gymvisual.com/ (با اجازه، فقط ۱۸۰×۱۸۰)",
+  "data_origin": "ExerciseDB / Gym visual (via hasaneyldrm/exercises-dataset)",
+  "attribution": "© Gym visual — https://gymvisual.com/"
+}
