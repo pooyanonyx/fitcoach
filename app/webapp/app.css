@@ -303,3 +303,14 @@ button.picker-plus.selected{background:var(--brand);color:var(--brandInk);border
 .meal-view{display:flex;flex-direction:column;gap:4px;padding-top:var(--s2);border-top:1px solid var(--line)}
 @media (min-width:600px){.nutr-fields .fields,.nutr-meal-targets .fields{grid-template-columns:repeat(3,minmax(0,1fr))}
   .nutr-item .fields{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* admin messaging */
+.msg-composer{display:flex;flex-direction:column;gap:var(--s2)}
+.msg-composer[hidden]{display:none}
+.msg-result{display:flex;flex-direction:column;gap:var(--s2)}
+.msg-result>h4{margin:0}
+.msg-preview{display:flex;flex-direction:column;gap:var(--s2)}
+.msg-preview[hidden]{display:none}
+.msg-preview img{display:block;width:100%;max-height:220px;object-fit:contain;border-radius:var(--r2);
+  border:1px solid var(--line);background:var(--card2)}
+.msg-preview>button{align-self:flex-start;flex:0 0 auto}

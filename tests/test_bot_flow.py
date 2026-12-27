@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import select
-from aiogram.types import Chat, Message, Update
+from aiogram.types import CallbackQuery, Chat, InlineKeyboardButton, Message, Update
 from aiogram.types import User as TgUser
 
 from app.bot.keyboards.menus import ADMIN_MENU, COACH_MENU
@@ -38,6 +38,24 @@ async def send(dp, bot, tg_id, text, chat_type="private", update_id=1):
         text=text,
     )
     await dp.feed_update(bot, Update(update_id=update_id, message=msg))
+
+
+async def tap(dp, bot, tg_id, data, update_id=1):
+    msg = Message(
+        message_id=update_id,
+        date=datetime.now(timezone.utc),
+        chat=Chat(id=tg_id, type="private"),
+        from_user=TgUser(id=999, is_bot=True, first_name="FitCoach"),
+        text="menu",
+    )
+    cb = CallbackQuery(
+        id=f"cb{update_id}",
+        from_user=TgUser(id=tg_id, is_bot=False, first_name="T"),
+        chat_instance="ci",
+        message=msg,
+        data=data,
+    )
+    await dp.feed_update(bot, Update(update_id=update_id, callback_query=cb))
 
 
 async def seed(session_factory, telegram_id, role, active=True):
@@ -155,6 +173,17 @@ async def test_user_row_is_persisted_after_start(dp_and_bot, session_factory):
         from sqlalchemy import select
         users = (await s.execute(select(User))).scalars().all()
     assert [u.telegram_id for u in users] == [STRANGER_TG_ID]
+
+
+async def test_coach_account_button_opens_without_validation_error(dp_and_bot, fake, session_factory):
+    dp, bot = dp_and_bot
+    await seed(session_factory, COACH_TG_ID, Role.COACH)
+    await tap(dp, bot, COACH_TG_ID, "acc:show")
+    last = fake.sent[-1]
+    assert "حساب کاربری" in last.text
+    rows = last.reply_markup.inline_keyboard
+    assert [b.text for b in rows[1]] == ["⬅️ بازگشت", "🏠 منوی اصلی"]
+    assert all(isinstance(b, InlineKeyboardButton) for row in rows for b in row)
 
 
 @pytest.mark.parametrize("role,tg_id", [(Role.ADMIN, ADMIN_TG_ID), (Role.COACH, COACH_TG_ID), (Role.ATHLETE, ATHLETE_TG_ID)])

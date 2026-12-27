@@ -25,7 +25,7 @@ from app.database.models import (
 from app.security.audit import record_audit
 from app.security.authorization import AuthContext
 from app.services import (
-    activity_service, admin_user_service, cleanup_service, credit_service, discount_service as disc, entitlement_service, exercise_service as es,
+    activity_service, admin_message_service as amsg, admin_user_service, cleanup_service, credit_service, discount_service as disc, entitlement_service, exercise_service as es,
     export_quota_service as eqs, export_service as ex_svc, gif, nutrition_service, payment_service as pay, plan_links,
     program_service as ps, referral_service as refs, settings_service as cfg, subscription_service as subs,
     user_service, wallet_service as wallet,
@@ -50,7 +50,7 @@ _UNSET = object()
 log = logging.getLogger(__name__)
 ALLOWED_ERRORS = (ps.ProgramError, pay.PaymentError, wallet.WalletError, refs.ReferralError,
                   disc.DiscountError, es.ExerciseError, admin_user_service.AdminUserError, eqs.ExportQuotaError,
-                  nutrition_service.NutritionError, ValueError, KeyError, TypeError, OverflowError)
+                  nutrition_service.NutritionError, amsg.MessageError, ValueError, KeyError, TypeError, OverflowError)
 
 
 def fail(status: int, text: str, code: str | None = None):
@@ -152,7 +152,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                         known = isinstance(exc, (ps.ProgramError, pay.PaymentError, wallet.WalletError,
                                                  refs.ReferralError, disc.DiscountError, es.ExerciseError,
                                                  admin_user_service.AdminUserError, eqs.ExportQuotaError,
-                                                 nutrition_service.NutritionError))
+                                                 nutrition_service.NutritionError, amsg.MessageError))
                         if isinstance(exc, ps.InsufficientCreditError):
                             return fail(400, str(exc), code="insufficient_credit")
                         return fail(400, str(exc) if known else "ورودی نامعتبر است.")
@@ -1051,6 +1051,72 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         await s.flush()
         return await admin_user_service.overview(s, u)
 
+    # ---------------- admin: messaging (broadcast / private) ----------------
+    async def admin_messages_summary(request, s, admin, _):
+        return {"users": await amsg.count_users(s)}
+
+    async def admin_messages_user(request, s, admin, _):
+        code = user_service.normalize_personal_code(request.query.get("code", ""))
+        if not code:
+            raise amsg.MessageError("کد شخصی کاربر را وارد کنید.")
+        u = await user_service.find_user_by_code(s, code)
+        if u is None:
+            return {"found": False, "code": code}
+        return {"found": True, "user": amsg.recipient_view(u)}
+
+    async def admin_message_payload(request):
+        """ورودی JSON یا multipart. تصویر فقط در حافظه می‌ماند و روی دیسک نوشته نمی‌شود."""
+        if not (request.content_type or "").lower().startswith("multipart/"):
+            body = await json_body(request)
+            if not isinstance(body, dict):
+                raise amsg.MessageError("ساختار درخواست نامعتبر است.")
+            return body, None
+        reader = await request.multipart()
+        fields, image = {}, None
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            if part.name == "image":
+                chunks, size = [], 0
+                while True:
+                    chunk = await part.read_chunk(64 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > amsg.MAX_IMAGE:
+                        raise amsg.MessageError("حجم تصویر حداکثر ۸ مگابایت است.")
+                    chunks.append(chunk)
+                image = b"".join(chunks)
+            else:
+                raw = await part.read(decode=True)
+                fields[part.name] = (bytes(raw).decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray))
+                                     else str(raw))[:8192]
+        return fields, image
+
+    async def admin_messages_broadcast(request, s, admin, tg_id):
+        body, image = await admin_message_payload(request)
+        request_id = str(body.get("request_id") or "") or None
+        return await amsg.broadcast(bot, s, body.get("text"), image=image, request_id=request_id,
+                                    actor_user_id=admin.id, actor_telegram_id=tg_id)
+
+    async def admin_messages_private(request, s, admin, tg_id):
+        body, image = await admin_message_payload(request)
+        u = None
+        uid = body.get("user_id")
+        if uid not in (None, ""):
+            try:
+                u = await s.get(User, int(uid))
+            except (TypeError, ValueError):
+                u = None
+        if u is None and body.get("code"):
+            u = await user_service.find_user_by_code(s, str(body.get("code") or ""))
+        if u is None:
+            raise amsg.MessageError("کاربر پیدا نشد.")
+        request_id = str(body.get("request_id") or "") or None
+        return await amsg.send_private(bot, s, u, body.get("text"), image=image, request_id=request_id,
+                                       actor_user_id=admin.id, actor_telegram_id=tg_id)
+
     # ---------------- admin: dashboard overview ----------------
     async def admin_dashboard(request, s, admin, _):
         days = int(request.query.get("days", "30") or 30)
@@ -1375,6 +1441,10 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_get("/api/admin/users", api(admin_user_search, "admin"))
     r.add_get(r"/api/admin/users/{id:\d+}", api(admin_user_detail, "admin"))
     r.add_post(r"/api/admin/users/{id:\d+}", api(admin_user_action, "admin"))
+    r.add_get("/api/admin/messages", api(admin_messages_summary, "admin"))
+    r.add_get("/api/admin/messages/user", api(admin_messages_user, "admin"))
+    r.add_post("/api/admin/messages/broadcast", api(admin_messages_broadcast, "admin"))
+    r.add_post("/api/admin/messages/private", api(admin_messages_private, "admin"))
     r.add_get("/api/admin/coaches", api(admin_coaches, "admin"))
     r.add_get(r"/api/admin/coaches/{id:\d+}", api(admin_coach_detail, "admin"))
     r.add_post(r"/api/admin/coaches/{id:\d+}", api(admin_action, "admin"))

@@ -59,11 +59,14 @@ ALL_MENU_TEXTS = frozenset(t for items in (*MENUS.values(), VISITOR_MENU, [BACK]
 
 
 def _reply(texts: list[str], *sizes: int) -> ReplyKeyboardMarkup:
+    """کیبورد Reply قابل جمع‌شدن: کاربر می‌تواند با کنترل تلگرام پنهانش کند و از دکمه‌ی
+    کیبورد دوباره بازش کند. one_time_keyboard پس از انتخاب دکمه آن را جمع می‌کند،
+    ولی گزینه‌های منو از طریق همان دکمه‌ی کیبورد در دسترس می‌مانند."""
     builder = ReplyKeyboardBuilder()
     for text in texts:
         builder.button(text=text)
     builder.adjust(*sizes)
-    return builder.as_markup(resize_keyboard=True, is_persistent=True)
+    return builder.as_markup(resize_keyboard=True, is_persistent=False, one_time_keyboard=True)
 
 
 def menu_for_role(role: Role | None, active: bool = True) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:

@@ -3,9 +3,9 @@ from datetime import datetime, timezone
 
 import pytest_asyncio
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import GetMe, SendMessage
+from aiogram.methods import GetFile, GetMe, SendMessage, SendPhoto
 from aiogram.methods import AnswerCallbackQuery, EditMessageReplyMarkup, EditMessageText
-from aiogram.types import Chat, Message, User as TgUser
+from aiogram.types import Chat, File, Message, PhotoSize, User as TgUser
 
 from app.config import Settings
 from app.database.base import Base
@@ -13,6 +13,7 @@ from app.database.connection import create_engine, create_session_factory
 import app.database.models  # noqa: F401
 
 FAKE_TOKEN = "123456789:AAExampleTokenForTestsOnly_abcdefghijklmnop"
+TINY_JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
 ADMIN_TG_ID = 1001
 COACH_TG_ID = 2002
 ATHLETE_TG_ID = 3003
@@ -85,6 +86,18 @@ class FakeTelegramSession(BaseSession):
                 chat=Chat(id=method.chat_id, type="private"),
                 text=method.text,
             )
+        if isinstance(method, SendPhoto):
+            self.sent.append(method)
+            return Message(
+                message_id=len(self.sent),
+                date=datetime.now(timezone.utc),
+                chat=Chat(id=method.chat_id, type="private"),
+                caption=method.caption,
+                photo=[PhotoSize(file_id="test_photo_file_id", file_unique_id="uniq", width=1, height=1)],
+            )
+        if isinstance(method, GetFile):
+            return File(file_id=method.file_id, file_unique_id="uniq", file_size=len(TINY_JPEG),
+                        file_path="photos/test.jpg")
         if isinstance(method, EditMessageText):
             self.sent.append(method)
             return Message(
@@ -107,4 +120,4 @@ class FakeTelegramSession(BaseSession):
         raise NotImplementedError(type(method).__name__)
 
     async def stream_content(self, *args, **kwargs):
-        yield b""
+        yield TINY_JPEG

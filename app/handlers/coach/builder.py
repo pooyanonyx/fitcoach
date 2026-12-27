@@ -919,7 +919,7 @@ async def _export_screen(target, session, p: Program):
         rows.append([btn("📣 انتشار برای ورزشکار", f"bld:pub:{p.id}")])
     rows.append([btn("⏭ فعلاً خروجی نمی‌خواهم", f"bld:o:{p.id}:0")])
     await show(target, f"✅ برنامه‌ی <b>{esc(p.title)}</b> ذخیره شد ({f'{len(p.days)} جلسه، ' if p.days else ''}{len(p.items)} حرکت).\n⏳ برنامه تا پایان اشتراک فعال است؛ اگر ۱۰ روز بازدید نشود یا اشتراک بدون تمدید تمام شود (۷ روز مهلت تمدید)، برای همیشه حذف می‌شود.\n\n"
-                       "🔗 <b>گزینه‌ی اصلی:</b> «اشتراک‌گذاری با لینک عمومی» را بزنید؛ لینک همیشه آخرین نسخه‌ی برنامه را نشان می‌دهد.\n"
+                       "📤 برای ارسال برنامه به ورزشکار «ارسال برنامه» را بزنید؛ لینک همیشه آخرین نسخه‌ی برنامه را نشان می‌دهد.\n"
                        "📄 خروجی PDF / Excel / TXT گزینه‌های فرعی هستند.\n"
                        "<i>هر زمان خواستید از «برنامه‌های من» هم به لینک و خروجی‌ها دسترسی دارید.</i>", kb(rows))
 
@@ -1102,12 +1102,12 @@ async def _render_programs(target, session, coach_id, athlete_id, mode, page):
     buttons = []
     for p in rows:
         buttons.append([btn(f"👁 {p.title}", f"prg:v:{p.id}:0"), btn("✏️", f"bld:ed:{p.id}"),
-                        btn("📄", f"bld:cp:{p.id}"), btn("🔗", f"lnk:menu:{p.id}"),
+                        btn("📄", f"bld:cp:{p.id}"), btn("📤", f"lnk:menu:{p.id}"),
                         btn("🗑", f"lnk:del:{p.id}")])
     buttons.append(pager(f"prg:l:{athlete_id}" if athlete_id else f"prg:m:{mode}", page, total))
     text = (f"<b>برنامه‌ها</b> ({total})\n"
             f"<pre>{esc(chr(10).join(lines))}</pre>\n"
-            "👁 مشاهده · ✏️ ویرایش · 📄 کپی · 🔗 لینک · 🗑 حذف\n"
+            "👁 مشاهده · ✏️ ویرایش · 📄 کپی · 📤 ارسال برنامه · 🗑 حذف\n"
             "<i>خروجی PDF/Excel/TXT از صفحه‌ی مشاهده‌ی هر برنامه در دسترس است.</i>")
     await show(target, text, kb(chips + [b for b in buttons if b]))
 
@@ -1142,7 +1142,7 @@ async def program_view(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
     rows = [pager(f"prg:v:{p.id}", page, n, ITEMS_PER_PAGE)] + exports.export_rows("exp", p.id)
     if p.status != ProgramStatus.ARCHIVED:
         rows.append([btn("✏️ ویرایش", f"bld:ed:{p.id}"), btn("📄 کپی", f"bld:cp:{p.id}"),
-                     btn("🔗 لینک", f"lnk:menu:{p.id}")])
+                     btn("📤 ارسال برنامه", f"lnk:menu:{p.id}")])
         rows.append([btn("🥗 برنامه‌ی غذایی", f"nut:menu:{p.id}")])
         rows.append([btn("🗑 حذف برنامه", f"lnk:del:{p.id}")])
     await show(cb, program_text(p, page=page, per=ITEMS_PER_PAGE), kb([r for r in rows if r]))

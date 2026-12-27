@@ -116,6 +116,7 @@ def _submenu_rows(key: str) -> tuple[str, list] | None:
     if key == "reports":
         return ("<b>📊 گزارش و تیکت</b>", [
             [btn("📈 آمار سیستم", "adm:stats"), btn("📜 گزارش عملیات", "adm:audit")],
+            [btn("📨 پیام‌ها به کاربران", "adm:msg")],
             [btn("🎫 تیکت‌های باز", "tk:list")],
             _home_row(),
         ])
@@ -259,7 +260,7 @@ async def account_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext
             f"\n👛 موجودی کیف پول: <b>{bal:,}</b> تومان{sub_line}{demo}"
             f"\n{esc(await credit_service.summary(session, coach.id))}")
     await show(cb, text, kb([[btn("✏️ تغییر نام نمایشی", "acc:name")],
-                             [btn("⬅️ بازگشت", "nv:c:account"), _home_row()]]))
+                             [btn("⬅️ بازگشت", "nv:c:account"), *_home_row()]]))
 
 
 @router.callback_query(RoleFilter(Role.COACH), F.data == "acc:name")

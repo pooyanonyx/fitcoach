@@ -26,6 +26,9 @@ class AdminStates(StatesGroup):
     discount_days = State()
     discount_applies = State()
     discount_active = State()
+    broadcast_text = State()
+    private_code = State()
+    private_text = State()
 
 
 class CoachStates(StatesGroup):

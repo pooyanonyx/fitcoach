@@ -16,7 +16,7 @@ from app.bot.middlewares.throttle import ThrottleMiddleware
 from app.config import Settings
 from app.handlers import common, library, navigation, support
 from app.handlers.helpers import is_stale_callback_error
-from app.handlers.admin import users as admin_users
+from app.handlers.admin import messages as admin_messages, users as admin_users
 from app.handlers.coach import finance as coach_finance, links, nutrition as coach_nutrition, subscription
 from app.handlers.admin import finance as admin_finance
 from app.handlers.admin import discounts as admin_discounts
@@ -67,6 +67,7 @@ def create_dispatcher(
     dp.include_router(athlete_dashboard.build_router())
     dp.include_router(library.build_router())
     dp.include_router(admin_users.build_router())
+    dp.include_router(admin_messages.build_router())
     dp.include_router(coach_finance.build_router())
     dp.include_router(links.build_router())
     dp.include_router(coach_nutrition.build_router())

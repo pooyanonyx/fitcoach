@@ -252,6 +252,7 @@ function shareUrl(url) {
 /* ------------------------------------------------------------------ state/api */
 let me, stack = [], tab = '';
 let pendingCreditsScroll = false;
+let pendingMsgMode = null;
 const KIND_LABEL = {purchase: 'پرداخت خرید', refund: 'برگشت کیف پول', referral_reward: 'پاداش معرفی',
   referral_reversal: 'برگشت پاداش معرفی', admin_adjust: 'تنظیم ادمین', other: 'تراکنش'};
 const SOURCE_LABEL = {sub: 'اشتراک', pkg: 'بسته‌ی اعتبار', admin: 'تنظیم ادمین', plan: 'ساخت/ویرایش/واگذاری برنامه', demo: 'اعتبار آزمایشی'};
@@ -307,7 +308,7 @@ const TABS = {
   athlete: [['intro', 'معرفی', 'home']],
   visitor: [['intro', 'معرفی', 'home'], ['shop', 'خرید', 'cart'], ['orders', 'سفارش‌ها', 'receipt'], ['referral', 'کد معرف', 'gift']],
   coach: [['plans', 'برنامه‌ها', 'dumbbell'], ['new', 'برنامه‌ی جدید', 'plus'], ['wallet', 'کیف پول', 'wallet'], ['shop', 'خرید', 'cart'], ['account', 'حساب', 'user']],
-  admin: [['dashboard', 'داشبورد', 'chart'], ['pay', 'پرداخت‌ها', 'card'], ['coaches', 'مربیان', 'users'], ['users', 'کاربران', 'user'], ['finance', 'مالی', 'wallet'], ['discounts', 'تخفیف‌ها', 'ticket'], ['products', 'محصولات', 'box'], ['exercises', 'حرکات', 'activity']],
+  admin: [['dashboard', 'داشبورد', 'chart'], ['pay', 'پرداخت‌ها', 'card'], ['coaches', 'مربیان', 'users'], ['users', 'کاربران', 'user'], ['messages', 'پیام‌ها', 'inbox'], ['finance', 'مالی', 'wallet'], ['discounts', 'تخفیف‌ها', 'ticket'], ['products', 'محصولات', 'box'], ['exercises', 'حرکات', 'activity']],
 };
 const HOME = {athlete: 'intro', visitor: 'intro', coach: 'plans', admin: 'dashboard'};
 const ROLE_LABEL = {coach: 'مربی', admin: 'مدیر', athlete: 'ورزشکار', visitor: 'کاربر'};
@@ -895,37 +896,32 @@ function openExercisePicker(onConfirm) {
 
 /* ------------------------------------------------------------------ plan table / view / editor */
 async function openPlanLinkModal(p, refresh) {
-  openSheet(async (body, close) => {
-    const d = await api(`plans/${p.id}`);
-    const linkBox = el('div');
-    const showLink = (url, until) => {
-      const input = el('input', {value: url, readOnly: true, dir: 'ltr'});
-      linkBox.replaceChildren(card(T('h4', 'لینک آماده است'), T('p', 'فعال تا ' + until, 'muted small'), input,
-        el('div', {className: 'btnrow'}, btn('کپی لینک', () => copyText(url, 'لینک کپی شد'), '', 'copy'),
-          btn('ارسال در تلگرام', () => shareUrl(url), 'alt', 'link'),
-          btn('لغو لینک', async () => {
-            if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟ صفحه‌ی ورزشکار دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
-            await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
-          }, 'bad', 'ban'))));
-    };
-    body.append(el('div', {}, el('h3', {}, ico('link'), `لینک برنامه «${d.title}»`), T('p', me.linkRules || '', 'muted small'),
-      d.link_url ? T('p', 'لینک فعال تا ' + d.until, 'tag ok') : T('p', 'لینکی ساخته نشده است.', 'muted small')));
-    if (d.link_url) {
-      // Reuse the valid existing link instead of creating a new one.
-      showLink(d.link_url, d.until);
-    } else {
-      body.append(el('div', {className: 'btnrow'},
-        btn('ساخت لینک عمومی و اشتراک‌گذاری', async () => {
-          if (!await confirmDialog({title: 'ساخت لینک', text: (me.linkRules || '') + '\nلینک همیشه آخرین نسخه‌ی ذخیره‌شده را نشان می‌دهد. ادامه می‌دهید؟', confirmText: 'ادامه'})) return;
-          const {url, until} = await api(`plans/${p.id}/link`, 'POST');
-          showLink(url, until);
-        }, 'wide', 'link'),
-        d.has_link ? btn('لغو لینک', async () => {
-          if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟', confirmText: 'بله', danger: true})) return;
-          await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
-        }, 'alt', 'ban') : null));
-    }
-    body.append(linkBox);
+  // One simple confirmation, then the link is created (or the valid link is reused) at once.
+  if (!await confirmDialog({
+    title: 'ارسال برنامه',
+    text: `برنامه «${p.title}» برای ورزشکار ارسال شود؟`,
+    confirmText: 'ادامه',
+  })) return;
+  let link;
+  try {
+    link = await api(`plans/${p.id}/link`, 'POST');
+  } catch (x) {
+    toast(x.message || String(x), 'bad');
+    return;
+  }
+  openSheet((body, close) => {
+    const input = el('input', {value: link.url, readOnly: true, dir: 'ltr'});
+    body.append(
+      el('h3', {}, ico('upload'), 'ارسال برنامه'),
+      T('p', `برنامه «${p.title}» · فعال تا ${link.until}`, 'muted small'),
+      card(T('h4', 'لینک برنامه آماده است'), input,
+        el('div', {className: 'btnrow'},
+          btn('کپی لینک', () => copyText(link.url, 'لینک کپی شد'), '', 'copy'),
+          btn('ارسال در تلگرام', () => shareUrl(link.url), 'alt', 'link'))),
+      btn('لغو لینک', async () => {
+        if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟ صفحه‌ی ورزشکار دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
+        await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
+      }, 'sm danger-text', 'ban'));
   });
 }
 async function deletePlanFlow(p, refresh) {
@@ -966,7 +962,7 @@ function planRowActions(p, refresh) {
     const act = (label, fn, iconName, cls = 'alt') => btn(label, async () => { close(); await fn(); }, cls, iconName);
     body.append(T('h3', p.title),
       act('کپی برنامه', () => openCopyFlow(p), 'copy'),
-      act('لینک اشتراک', () => openPlanLinkModal(p, refresh), 'link'),
+      act('ارسال برنامه', () => openPlanLinkModal(p, refresh), 'upload'),
       act('حذف برنامه', () => deletePlanFlow(p, refresh), 'trash', 'danger-text'));
   });
   return el('div', {className: 'btnrow'},
@@ -1485,8 +1481,7 @@ const PAGES = {
       d.athlete_name ? T('p', [d.athlete_name, d.athlete_weight && faText(d.athlete_weight) + ' کیلو', d.athlete_height && faText(d.athlete_height) + ' سانت'].filter(Boolean).join(' · '), 'small') : null,
       d.notes ? T('p', d.notes, 'muted pre') : null,
       d.retention ? el('p', {className: 'iclab muted'}, ico('clock'), T('span', `ماندگاری تا ${d.retention}`)) : null,
-      btn('اشتراک‌گذاری با لینک عمومی', () => openPlanLinkModal(p, refresh), 'wide', 'link'),
-      T('p', 'لینک عمومی گزینه‌ی اصلی اشتراک‌گذاری برنامه است و همیشه آخرین نسخه‌ی ذخیره‌شده را نشان می‌دهد.', 'muted small'),
+      btn('ارسال برنامه', () => openPlanLinkModal(p, refresh), 'wide', 'upload'),
       el('div', {className: 'btnrow'},
         btn('ویرایش', () => openEditConfirm(p), 'sm alt', 'edit'),
         btn('کپی', () => openCopyFlow(p), 'sm alt', 'copy')),
@@ -1877,6 +1872,150 @@ const PAGES = {
       T('p', `موجودی کیف پول‌ها (بدهی پلتفرم، نه درآمد): ${money(d.finance.wallet_total_balance)}`, 'muted')));
     m.append(card(T('h3', 'فعالیت'), stats('three', ['کل برنامه‌ها', d.activity.plans_created], ['برنامه (۳۰ روز)', d.activity.plans_created_in_range],
       ['لینک آنلاین', d.activity.online_links], ['خروجی آفلاین', d.activity.offline_exports], ['معرفی موفق', d.activity.successful_referrals])));
+    m.append(card(el('h3', {}, ico('inbox'), 'پیام به کاربران'),
+      T('p', 'ارسال پیام همگانی به کاربران ربات یا پیام خصوصی با کد شخصی کاربر.', 'muted small'),
+      el('div', {className: 'btnrow'},
+        btn('پیام همگانی', () => { pendingMsgMode = 'broadcast'; route('messages'); }, '', 'inbox'),
+        btn('پیام خصوصی', () => { pendingMsgMode = 'private'; route('messages'); }, 'alt', 'user'))));
+  }}),
+
+  messages: () => ({title: 'پیام‌ها به کاربران', tab: 'messages', build: async m => {
+    const d = await api('admin/messages');
+    const total = d.users || 0;
+    const mode = pendingMsgMode; pendingMsgMode = null;
+    const statBox = (label, value) => el('div', {className: 'stat'}, T('div', fa(value), 'n'), T('div', label, 'l'));
+    const resultView = (r, kind) => {
+      const box = el('div', {className: 'msg-result'});
+      if (kind === 'broadcast') {
+        box.append(T('h4', 'خلاصه‌ی ارسال'),
+          el('div', {className: 'grid'}, statBox('کل گیرندگان', r.total), statBox('ارسال‌شده', r.sent),
+            statBox('ناموفق', r.failed), statBox('ربات مسدود', r.blocked)),
+          T('p', `زمان ارسال: ${(Number(r.duration_ms || 0) / 1000).toFixed(1)} ثانیه` + (r.media === 'photo' ? ' · نوع: تصویر' : ''), 'muted small'));
+        (r.failures || []).slice(0, 10).forEach(f => box.append(T('p', `• ${f.name || f.code || f.chat_id}: ${f.reason || 'ناموفق'}`, 'muted small')));
+      } else {
+        const verb = r.media === 'photo' ? 'تصویر' : 'پیام';
+        box.append(T('p', r.ok ? `${verb} با موفقیت ارسال شد.` : `ارسال ناموفق بود: ${r.error || 'خطای تلگرام'}`, r.ok ? 'plus' : 'minus'));
+      }
+      return box;
+    };
+    const imagePicker = () => {
+      const input = el('input', {type: 'file', accept: 'image/jpeg,image/png,image/webp'});
+      const preview = el('div', {className: 'msg-preview'});
+      preview.hidden = true;
+      let selected = null, url = null;
+      const clear = () => {
+        selected = null;
+        if (url) { URL.revokeObjectURL(url); url = null; }
+        preview.hidden = true; preview.replaceChildren(); input.value = '';
+      };
+      input.onchange = () => {
+        const f = input.files && input.files[0];
+        clear();
+        if (!f) return;
+        if (!/^image\/(jpeg|png|webp)$/.test(f.type)) { toast('فقط تصویر JPG، PNG یا WebP مجاز است.', 'bad'); return; }
+        if (f.size > 8 * 1024 * 1024) { toast('حجم تصویر حداکثر ۸ مگابایت است.', 'bad'); return; }
+        selected = f; url = URL.createObjectURL(f);
+        preview.replaceChildren(el('img', {src: url, alt: 'پیش‌نمایش تصویر'}),
+          btn('حذف تصویر', clear, 'sm alt', 'trash'));
+        preview.hidden = false;
+      };
+      return {input, preview, clear, get selected() { return selected; }};
+    };
+    const checkMessage = (text, file) => {
+      if (!text && !file) throw new Error('متن پیام یا یک تصویر انتخاب کنید.');
+      if (file && text.length > 1024) throw new Error('کپشن تصویر حداکثر ۱۰۲۴ کاراکتر است.');
+    };
+    const attachImage = (form, file) => {
+      if (file) form.append('image', file, file.name || 'image.jpg');
+    };
+
+    const bPick = imagePicker();
+    const bText = el('textarea', {placeholder: 'متن پیام یا کپشن تصویر…', rows: 4, maxLength: 3500});
+    const bOut = el('div');
+    const broadcastCard = card(el('h3', {}, ico('inbox'), 'پیام همگانی'),
+      T('p', `این پیام برای همه‌ی ${fa(total)} کاربری که ربات را شروع کرده‌اند ارسال می‌شود.`, 'muted small'),
+      T('label', 'متن پیام (برای تصویر: کپشن اختیاری)'), bText,
+      T('label', 'تصویر (اختیاری)'), bPick.input, bPick.preview, bOut,
+      btn(`ارسال همگانی به ${fa(total)} کاربر`, async () => {
+        const file = bPick.selected;
+        const text = (bText.value || '').trim();
+        checkMessage(text, file);
+        if (!total) throw new Error('هنوز کاربری در ربات ثبت نشده است.');
+        const go = await confirmDialog({title: 'ارسال پیام همگانی',
+          text: file ? `این تصویر${text ? ' و متن آن' : ' (بدون متن)'} برای ${fa(total)} کاربر ربات ارسال می‌شود. ادامه می‌دهید؟`
+            : `این پیام برای ${fa(total)} کاربر ربات ارسال می‌شود. ادامه می‌دهید؟`, confirmText: 'ادامه'});
+        if (!go) return;
+        const request_id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        const form = new FormData();
+        form.append('text', text); form.append('request_id', request_id); attachImage(form, file);
+        const r = await api('admin/messages/broadcast', 'POST', form);
+        bOut.replaceChildren(resultView(r, 'broadcast'));
+        if (r.duplicate) toast('این پیام قبلاً ارسال شده بود و دوباره فرستاده نشد.', 'ok');
+        else { bText.value = ''; bPick.clear(); toast('ارسال همگانی تمام شد.', 'ok'); }
+      }, '', 'inbox'));
+    broadcastCard.id = 'msg-broadcast';
+
+    const code = el('input', {placeholder: 'کد شخصی دائمی کاربر (مثلاً AB12CD34)', dir: 'ltr', maxLength: 24});
+    const found = el('div');
+    const composer = el('div', {className: 'msg-composer'});
+    composer.hidden = true;
+    const pOut = el('div');
+    const pPick = imagePicker();
+    const pText = el('textarea', {placeholder: 'متن پیام یا کپشن تصویر…', rows: 4, maxLength: 3500});
+    let recipient = null;
+    const lookup = async () => {
+      const c = (code.value || '').trim();
+      if (!c) throw new Error('کد شخصی کاربر را وارد کنید.');
+      const res = await api('admin/messages/user?code=' + encodeURIComponent(c));
+      if (!res.found) {
+        recipient = null; composer.hidden = true; pOut.replaceChildren();
+        found.replaceChildren(T('p', 'کاربری با این کد پیدا نشد.', 'minus'));
+        return;
+      }
+      recipient = res.user;
+      pOut.replaceChildren(); pPick.clear();
+      found.replaceChildren(card(el('h4', {}, ico('user'), 'گیرنده'),
+        T('p', recipient.name || '—', 'nm'),
+        T('p', [recipient.username ? '@' + recipient.username : null, recipient.role_label,
+          'وضعیت: ' + (recipient.active ? 'فعال' : 'غیرفعال')].filter(Boolean).join(' · '), 'muted small'),
+        T('p', `کد شخصی: ${recipient.personal_code}`, 'small ltr')));
+      composer.hidden = false;
+      pText.value = '';
+    };
+    code.onkeydown = e => { if (e.key === 'Enter') lookup().catch(x => toast(x.message || String(x), 'bad')); };
+    composer.append(T('p', 'این پیام فقط برای گیرنده‌ی بالا ارسال می‌شود.', 'muted small'),
+      T('label', 'متن پیام (برای تصویر: کپشن اختیاری)'), pText,
+      T('label', 'تصویر (اختیاری)'), pPick.input, pPick.preview, pOut,
+      btn('ارسال پیام خصوصی', async () => {
+        if (!recipient) throw new Error('ابتدا کاربر را پیدا کنید.');
+        const file = pPick.selected;
+        const text = (pText.value || '').trim();
+        checkMessage(text, file);
+        const target = `«${recipient.name || '—'}» (کد ${recipient.personal_code || code.value.trim()})`;
+        const go = await confirmDialog({title: 'ارسال پیام خصوصی',
+          text: file ? `تصویر${text ? ' و متن آن' : ' (بدون متن)'} برای ${target} ارسال شود؟`
+            : `پیام برای ${target} ارسال شود؟`, confirmText: 'ادامه'});
+        if (!go) return;
+        const request_id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        const form = new FormData();
+        form.append('user_id', String(recipient.user_id));
+        form.append('code', recipient.personal_code || code.value.trim());
+        form.append('text', text); form.append('request_id', request_id); attachImage(form, file);
+        const r = await api('admin/messages/private', 'POST', form);
+        pOut.replaceChildren(resultView(r, 'private'));
+        if (r.ok) { pText.value = ''; pPick.clear(); toast(r.media === 'photo' ? 'تصویر ارسال شد.' : 'پیام ارسال شد.', 'ok'); }
+        else if (!r.duplicate) toast('ارسال ناموفق بود.', 'bad');
+      }, '', 'upload'));
+    const privateCard = card(el('h3', {}, ico('user'), 'پیام خصوصی'),
+      T('p', 'کد شخصی دائمی کاربر را وارد کنید، گیرنده را ببینید و سپس پیام را بنویسید.', 'muted small'),
+      T('label', 'کد شخصی کاربر'), code,
+      btn('یافتن کاربر', lookup, 'alt', 'search'),
+      found, composer);
+    privateCard.id = 'msg-private';
+
+    m.append(broadcastCard, privateCard);
+    if (mode === 'private') requestAnimationFrame(() => privateCard.scrollIntoView({behavior: 'smooth', block: 'start'}));
+    else if (mode === 'broadcast') requestAnimationFrame(() => broadcastCard.scrollIntoView({behavior: 'smooth', block: 'start'}));
   }}),
 
   exercises: () => ({title: 'کتابخانه‌ی حرکات و رسانه', tab: 'exercises', build: async m => {

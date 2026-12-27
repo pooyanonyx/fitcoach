@@ -1,6 +1,8 @@
-"""دکمه‌های لینک برنامه و حذف فوری. هر بار مالکیت برنامه بررسی می‌شود."""
+"""ارسال برنامه با لینک عمومی و حذف فوری. هر بار مالکیت برنامه بررسی می‌شود."""
+from urllib.parse import quote
+
 from aiogram import F, Router
-from aiogram.types import CallbackQuery
+from aiogram.types import CallbackQuery, CopyTextButton, InlineKeyboardButton
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.filters.role import RoleFilter
@@ -9,6 +11,7 @@ from app.handlers.helpers import arg, btn, current_coach, kb, reusable, show
 from app.security.authorization import AuthContext
 from app.services import plan_links, program_service as ps, subscription_service as subs
 from app.utils.dates import as_utc, fmt_date, utcnow
+from app.utils.text import esc
 
 router = Router(name="plan_links")
 router.callback_query.filter(RoleFilter(Role.COACH))
@@ -24,21 +27,15 @@ async def link_action(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
     back = [btn("⬅️ بازگشت به برنامه", f"prg:v:{p.id}:0")]
     sub_ends_at = await subs.active_until(session, coach.id)
     if action == "menu":
-        url = plan_links.current_url(p, sub_ends_at)
-        if url:
-            state = (f"لینک فعال تا {fmt_date(plan_links.expires_at(p, sub_ends_at), True)}\n{url}")
-        elif p.share_token and (sub_ends_at is None or as_utc(sub_ends_at) <= utcnow()):
-            state = "لینک غیرفعال است؛ با تمدید اشتراک دوباره فعال می‌شود."
-        else:
-            state = "لینک فعالی نیست."
-        rows = [[btn("🔗 نمایش / دریافت لینک", f"lnk:ok:{p.id}")]]
-        if p.share_token:
-            rows.append([btn("🚫 لغو لینک", f"lnk:off:{p.id}")])
-        rows += [[btn("🗑 حذف کامل برنامه", f"lnk:del:{p.id}")], back]
-        await show(cb, f"🔗 <b>لینک برنامه</b>\n{state}\n\n{plan_links.RULES}", kb(rows))
+        # یک تأیید ساده؛ سپس لینک ساخته یا لینک معتبر موجود دوباره استفاده می‌شود.
+        if sub_ends_at is None or as_utc(sub_ends_at) <= utcnow():
+            await cb.answer("برای ارسال برنامه، اشتراک را تمدید کنید.", show_alert=True)
+            return
+        await show(cb, f"📤 <b>ارسال برنامه</b>\nبرنامه‌ی «{esc(p.title)}» برای ورزشکار ارسال شود؟",
+                   kb([[btn("✅ ادامه", f"lnk:ok:{p.id}")], [btn("❌ انصراف", f"prg:v:{p.id}:0")]]))
     elif action == "ok":
         if sub_ends_at is None or as_utc(sub_ends_at) <= utcnow():
-            await cb.answer("برای اشتراک‌گذاری، اشتراک را تمدید کنید.", show_alert=True)
+            await cb.answer("برای ارسال برنامه، اشتراک را تمدید کنید.", show_alert=True)
             return
         try:
             url = plan_links.ensure(p, sub_ends_at)
@@ -46,7 +43,16 @@ async def link_action(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
             await cb.answer(str(exc), show_alert=True)
             return
         await session.commit()
-        await show(cb, f"{url}\n\nاعتبار تا {fmt_date(plan_links.expires_at(p, sub_ends_at), True)}", kb([back]))
+        rows = [
+            [InlineKeyboardButton(text="📤 ارسال در تلگرام",
+                                  url="https://t.me/share/url?url=" + quote(url, safe=""))],
+            [InlineKeyboardButton(text="📋 کپی لینک", copy_text=CopyTextButton(text=url))],
+        ]
+        if p.share_token:
+            rows.append([btn("🚫 لغو لینک", f"lnk:off:{p.id}")])
+        rows += [[btn("📋 برنامه‌های من", "prg:m:0:0")], back]
+        await show(cb, f"📤 <b>ارسال برنامه</b>\n{url}\n\nفعال تا {fmt_date(plan_links.expires_at(p, sub_ends_at), True)}",
+                   kb(rows))
     elif action == "off":
         p.share_token = None
         await show(cb, "لینک لغو شد و دیگر باز نمی‌شود.", kb([back]))
