@@ -31,7 +31,7 @@ cached in the local `storage/` folder.
 
 ## Exercise data and GIF expansion (hasaneyldrm/exercises-dataset)
 
-The expanded exercise library (`app/data/exercise_library/extra.json`) adds 200 exercises
+The expanded exercise library (`app/data/exercise_library/extra.json`) adds 277 exercises
 with GIF animations from commit `7455efae41b330c265e7cd4b78dfa848e7ce5ebd` of
 https://github.com/hasaneyldrm/exercises-dataset .
 

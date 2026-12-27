@@ -50,7 +50,7 @@ def _mini(manifest, **over):
 def test_snapshot_is_intact_and_mappings_are_complete(snap):
     records, man = snap
     raw = (ls.DATA_DIR / "exercises.json").read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == man["sha256"] and man["count"] == 1112 and len(records) == 1312
+    assert hashlib.sha256(raw).hexdigest() == man["sha256"] and man["count"] == 1112 and len(records) == 1389
     assert man["gif_base_url"].startswith("https://raw.githubusercontent.com/") and man["commit"] in man["gif_base_url"]
     assert len({r["id"] for r in records}) == len(records)
     targets = {t for r in records for t in r["targetMuscles"]}
@@ -65,10 +65,10 @@ def test_snapshot_is_intact_and_mappings_are_complete(snap):
 
 async def test_sync_creates_everything_and_is_idempotent(session):
     r1 = await ls.sync_default_library(session)
-    assert r1.created == 1312 and r1.errors == []
+    assert r1.created == 1389 and r1.errors == []
     n = await _count(session)
     r2 = await ls.sync_default_library(session)
-    assert (r2.created, r2.adopted, r2.updated) == (0, 0, 0) and r2.unchanged == 1312
+    assert (r2.created, r2.adopted, r2.updated) == (0, 0, 0) and r2.unchanged == 1389
     assert await _count(session) == n == 1421
     rows, total = await es.search(session, limit=3)
     assert total == 450 and len(rows) == 3
@@ -82,7 +82,7 @@ async def test_existing_seed_exercises_are_adopted_not_duplicated(session):
     await ps.add_exercise(session, prog, squat)
     old_id = squat.id
     rep = await ls.sync_default_library(session)
-    assert rep.adopted == 1 and rep.created == 1311
+    assert rep.adopted == 1 and rep.created == 1388
     assert squat.id == old_id and squat.name == "اسکات" and squat.source == "exdb"
     assert squat.name_en == "barbell full squat" and squat.equipment == "|barbell|" and squat.has_gif
     assert prog.items[0].exercise_id == old_id                               # ارجاع برنامه سالم
@@ -195,7 +195,7 @@ async def test_upstream_removal_never_deletes(session):
 async def test_search_filters_equipment_group_and_names(session):
     await ls.sync_default_library(session)
     _, total = await es.search(session, equipment="dumbbell")
-    assert 20 < total < 45
+    assert 20 < total < 70
     rows, t2 = await es.search(session, equipment="dumbbell", group="سینه")
     assert 0 < t2 < total and all("|dumbbell|" in e.equipment and e.muscle_group == "سینه" for e in rows)
     assert (await es.search(session, query="BENCH PRESS"))[1] >= 5               # انگلیسی، بی‌توجه به حروف
@@ -263,7 +263,7 @@ async def test_coach_library_ui_applies_equipment_filter(session):
     sink = Sink()
     await coach_lib._list(sink, session, coach_lib.ALL, 0, eq="wheel roller")
     text, mk = sink.calls[-1]
-    assert "چرخ شکم" in text and "(1)" in text and "lib:e" in _cbdata(mk)
+    assert "چرخ شکم" in text and "(2)" in text and "lib:e" in _cbdata(mk)
     sink = Sink()
     await coach_lib._home(sink, "dumbbell")
     text, mk = sink.calls[-1]

@@ -108,7 +108,8 @@
     "group": "سینه",
     "name": "قفسه سینه دستگاه",
     "aliases": "پک دک,فلای",
-    "key": "pecdeck"
+    "key": "pecdeck",
+    "id": "pec-deck"
   },
   {
     "group": "پشت",
@@ -310,7 +311,8 @@
     "group": "سرشانه",
     "name": "فیس پول سیم‌کش",
     "aliases": "پشت سرشانه",
-    "key": "facepull"
+    "key": "facepull",
+    "id": "face-pull"
   },
   {
     "group": "جلو بازو",
@@ -561,25 +563,29 @@
     "group": "پا",
     "name": "جلو پا",
     "aliases": "جلو ران دستگاه",
-    "key": "legext"
+    "key": "legext",
+    "id": "leg-extension"
   },
   {
     "group": "پا",
     "name": "پشت پا",
     "aliases": "پشت ران دستگاه",
-    "key": "legcurl"
+    "key": "legcurl",
+    "id": "seated-leg-curl"
   },
   {
     "group": "پا",
     "name": "هیپ تراست",
     "aliases": "باسن",
-    "key": "hipthrust"
+    "key": "hipthrust",
+    "id": "hip-thrust"
   },
   {
     "group": "پا",
     "name": "کیک‌بک",
     "aliases": "باسن سیم‌کش",
-    "key": "glutekick"
+    "key": "glutekick",
+    "id": "machine-glute-kickback"
   },
   {
     "group": "شکم",
@@ -641,7 +647,8 @@
     "group": "شکم",
     "name": "پلانک",
     "aliases": "",
-    "key": "plank"
+    "key": "plank",
+    "id": "plank-hold"
   },
   {
     "group": "ساعد",
@@ -696,7 +703,8 @@
     "group": "کاردیو",
     "name": "دویدن روی تردمیل",
     "aliases": "",
-    "key": "treadmill"
+    "key": "treadmill",
+    "id": "og-running"
   },
   {
     "group": "کاردیو",
@@ -723,7 +731,8 @@
     "group": "کاردیو",
     "name": "طناب‌زدن",
     "aliases": "",
-    "key": "rope"
+    "key": "rope",
+    "id": "jump-rope"
   },
   {
     "id": "A9qxk2F",
@@ -999,19 +1008,22 @@
     "group": "سینه",
     "name": "پرس سینه دمبل شیب منفی",
     "aliases": "پرس زیر سینه دمبل",
-    "key": "fcx001"
+    "key": "fcx001",
+    "id": "hsDwhEmmE"
   },
   {
     "group": "سینه",
     "name": "پرس سینه هالتر دست جمع",
     "aliases": "پرس سینه دست جمع",
-    "key": "fcx002"
+    "key": "fcx002",
+    "id": "hsJ6Dx1Mu"
   },
   {
     "group": "سینه",
     "name": "فلای دمبل شیب منفی",
     "aliases": "قفسه زیر سینه دمبل",
-    "key": "fcx003"
+    "key": "fcx003",
+    "id": "hsxXm4nYq"
   },
   {
     "group": "سینه",
@@ -1023,7 +1035,8 @@
     "group": "سینه",
     "name": "پول‌اور سیم‌کش",
     "aliases": "پول اور",
-    "key": "fcx005"
+    "key": "fcx005",
+    "id": "hsQ2Eu1Ax"
   },
   {
     "group": "سینه",
@@ -1035,97 +1048,113 @@
     "group": "سینه",
     "name": "پرس سینه دمبل تک‌دست",
     "aliases": "پرس سینه تک دست",
-    "key": "fcx007"
+    "key": "fcx007",
+    "id": "single-arm-dumbbell-bench-press"
   },
   {
     "group": "سینه",
     "name": "شنا دست باز",
     "aliases": "پوش آپ دست باز",
-    "key": "fcx008"
+    "key": "fcx008",
+    "id": "wide-push-up"
   },
   {
     "group": "سینه",
     "name": "شنا با وزنه",
     "aliases": "پوش آپ وزنه دار",
-    "key": "fcx009"
+    "key": "fcx009",
+    "id": "og-PSlvNMs"
   },
   {
     "group": "پشت",
     "name": "زیربغل دمبل تک‌دست روی نیمکت",
     "aliases": "قایقی دمبل تک دست",
-    "key": "fcx010"
+    "key": "fcx010",
+    "id": "one-arm-dumbbell-row"
   },
   {
     "group": "پشت",
     "name": "زیربغل قایقی دست جمع سیم‌کش",
     "aliases": "قایقی دست جمع",
-    "key": "fcx011"
+    "key": "fcx011",
+    "id": "hsfUBheHs"
   },
   {
     "group": "پشت",
     "name": "لت پول‌داون دست برعکس",
     "aliases": "لت دست برعکس",
-    "key": "fcx012"
+    "key": "fcx012",
+    "id": "reverse-grip-lat-pulldown"
   },
   {
     "group": "پشت",
     "name": "لت پول‌داون تک‌دست",
     "aliases": "لت تک دست",
-    "key": "fcx013"
+    "key": "fcx013",
+    "id": "hsU5INZY6"
   },
   {
     "group": "پشت",
     "name": "زیربغل هالتر دست برعکس",
     "aliases": "قایقی هالتر دست برعکس",
-    "key": "fcx014"
+    "key": "fcx014",
+    "id": "hsSzX3uzM"
   },
   {
     "group": "پشت",
     "name": "زیربغل تی‌بار دست جمع",
     "aliases": "تی بار دست جمع",
-    "key": "fcx015"
+    "key": "fcx015",
+    "id": "og-aaXr7ld"
   },
   {
     "group": "پشت",
     "name": "بارفیکس دست باز",
     "aliases": "بارفیکس دست باز",
-    "key": "fcx016"
+    "key": "fcx016",
+    "id": "hsQqi7bko"
   },
   {
     "group": "پشت",
     "name": "بارفیکس وزنه‌دار",
     "aliases": "بارفیکس با وزنه",
-    "key": "fcx017"
+    "key": "fcx017",
+    "id": "og-HMzLjXx"
   },
   {
     "group": "پشت",
     "name": "ددلیفت سومو دمبل",
     "aliases": "ددلیفت دمبل",
-    "key": "fcx018"
+    "key": "fcx018",
+    "id": "dumbbell-sumo-deadlift"
   },
   {
     "group": "پشت",
     "name": "زیربغل هالتر تک‌دست",
     "aliases": "قایقی هالتر تک دست",
-    "key": "fcx019"
+    "key": "fcx019",
+    "id": "hsJsgsc27"
   },
   {
     "group": "پشت",
     "name": "زیربغل دمبل دست برعکس",
     "aliases": "قایقی دمبل دست برعکس",
-    "key": "fcx020"
+    "key": "fcx020",
+    "id": "hsNh3mvOO"
   },
   {
     "group": "پشت",
     "name": "کشش لت با کش",
     "aliases": "کشش زیربغل",
-    "key": "fcx021"
+    "key": "fcx021",
+    "id": "banded-lat-pulldown"
   },
   {
     "group": "سرشانه",
     "name": "پرس سرشانه دمبل تک‌دست",
     "aliases": "پرس سرشانه تک دست",
-    "key": "fcx022"
+    "key": "fcx022",
+    "id": "hs84RyJf8"
   },
   {
     "group": "سرشانه",
@@ -1137,7 +1166,8 @@
     "group": "سرشانه",
     "name": "نشر جانب دمبل شیب‌دار",
     "aliases": "نشر جانب نشسته",
-    "key": "fcx024"
+    "key": "fcx024",
+    "id": "hsaTNKZiC"
   },
   {
     "group": "سرشانه",
@@ -1149,7 +1179,8 @@
     "group": "سرشانه",
     "name": "نشر خم سیم‌کش",
     "aliases": "فلای معکوس سیم‌کش",
-    "key": "fcx026"
+    "key": "fcx026",
+    "id": "og-aqvSOQE"
   },
   {
     "group": "سرشانه",
@@ -1173,7 +1204,8 @@
     "group": "سرشانه",
     "name": "چرخش خارجی شانه با دمبل",
     "aliases": "چرخش شانه",
-    "key": "fcx030"
+    "key": "fcx030",
+    "id": "hsx306lCW"
   },
   {
     "group": "سرشانه",
@@ -1185,37 +1217,43 @@
     "group": "جلو بازو",
     "name": "جلو بازو دمبل تک‌دست",
     "aliases": "جلو بازو تک دست",
-    "key": "fcx032"
+    "key": "fcx032",
+    "id": "hsffQsyBj"
   },
   {
     "group": "جلو بازو",
     "name": "جلو بازو سیم‌کش دست برعکس",
     "aliases": "جلو بازو دست برعکس سیم‌کش",
-    "key": "fcx033"
+    "key": "fcx033",
+    "id": "hseOG0r6v"
   },
   {
     "group": "جلو بازو",
     "name": "جلو بازو دمبل شیب‌دار",
     "aliases": "جلو بازو شیب دار",
-    "key": "fcx034"
+    "key": "fcx034",
+    "id": "incline-dumbbell-curl"
   },
   {
     "group": "جلو بازو",
     "name": "جلو بازو کش",
     "aliases": "جلو بازو با کش",
-    "key": "fcx035"
+    "key": "fcx035",
+    "id": "band-biceps-curl"
   },
   {
     "group": "جلو بازو",
     "name": "جلو بازو لارنس دمبل",
     "aliases": "جلو بازو دمبل لارنس",
-    "key": "fcx036"
+    "key": "fcx036",
+    "id": "dumbbell-preacher-curl"
   },
   {
     "group": "جلو بازو",
     "name": "جلو بازو چکشی سیم‌کش",
     "aliases": "چکشی سیم‌کش",
-    "key": "fcx037"
+    "key": "fcx037",
+    "id": "og-HPlPoQA"
   },
   {
     "group": "جلو بازو",
@@ -1227,25 +1265,29 @@
     "group": "جلو بازو",
     "name": "جلو بازو نشسته دمبل",
     "aliases": "جلو بازو نشسته",
-    "key": "fcx039"
+    "key": "fcx039",
+    "id": "seated-dumbbell-curl"
   },
   {
     "group": "جلو بازو",
     "name": "جلو بازو سیم‌کش تک‌دست",
     "aliases": "جلو بازو تک دست سیم‌کش",
-    "key": "fcx040"
+    "key": "fcx040",
+    "id": "hsYTur5nR"
   },
   {
     "group": "پشت بازو",
     "name": "پشت بازو سیم‌کش دست برعکس",
     "aliases": "پشت بازو دست برعکس",
-    "key": "fcx041"
+    "key": "fcx041",
+    "id": "hsVjYliFZ"
   },
   {
     "group": "پشت بازو",
     "name": "پشت بازو دمبل تک‌دست بالای سر",
     "aliases": "پشت بازو تک دست",
-    "key": "fcx042"
+    "key": "fcx042",
+    "id": "hs5fKX7wi"
   },
   {
     "group": "پشت بازو",
@@ -1257,7 +1299,8 @@
     "group": "پشت بازو",
     "name": "پشت بازو هالتر دست جمع",
     "aliases": "پشت بازو دست جمع هالتر",
-    "key": "fcx044"
+    "key": "fcx044",
+    "id": "hsEcaV7aL"
   },
   {
     "group": "پشت بازو",
@@ -1281,37 +1324,43 @@
     "group": "پشت بازو",
     "name": "پشت بازو سیم‌کش طناب تک‌دست",
     "aliases": "پشت بازو طناب تک دست",
-    "key": "fcx048"
+    "key": "fcx048",
+    "id": "hsqRZ5S1N"
   },
   {
     "group": "پشت بازو",
     "name": "پشت بازو دمبل خوابیده تک‌دست",
     "aliases": "پشت بازو خوابیده تک دست",
-    "key": "fcx049"
+    "key": "fcx049",
+    "id": "hswyaqzOS"
   },
   {
     "group": "پا",
     "name": "اسکات دمبل",
     "aliases": "اسکات با دمبل",
-    "key": "fcx050"
+    "key": "fcx050",
+    "id": "hsHsvHqgf"
   },
   {
     "group": "پا",
     "name": "اسکات پا باز (سومو)",
     "aliases": "اسکات سومو",
-    "key": "fcx051"
+    "key": "fcx051",
+    "id": "dumbbell-sumo-squat"
   },
   {
     "group": "پا",
     "name": "اسکات تک‌پا دمبل",
     "aliases": "اسکات تک پا",
-    "key": "fcx052"
+    "key": "fcx052",
+    "id": "hsH6ybluc"
   },
   {
     "group": "پا",
     "name": "پرس پا تک‌پا",
     "aliases": "پرس پا تک پا",
-    "key": "fcx053"
+    "key": "fcx053",
+    "id": "hsWWD6FzI"
   },
   {
     "group": "پا",
@@ -1329,31 +1378,36 @@
     "group": "پا",
     "name": "لانج معکوس دمبل",
     "aliases": "لانج عقب دمبل",
-    "key": "fcx056"
+    "key": "fcx056",
+    "id": "reverse-lunge"
   },
   {
     "group": "پا",
     "name": "استپ آپ هالتر",
     "aliases": "استپ آپ",
-    "key": "fcx057"
+    "key": "fcx057",
+    "id": "hsKxquu2E"
   },
   {
     "group": "پا",
     "name": "ددلیفت رومانیایی دمبل",
     "aliases": "RDL دمبل",
-    "key": "fcx058"
+    "key": "fcx058",
+    "id": "hsrR0LJzx"
   },
   {
     "group": "پا",
     "name": "ددلیفت رومانیایی تک‌پا",
     "aliases": "RDL تک پا",
-    "key": "fcx059"
+    "key": "fcx059",
+    "id": "hsgKozT8X"
   },
   {
     "group": "پا",
     "name": "هیپ تراست دمبل",
     "aliases": "پل باسن دمبل",
-    "key": "fcx060"
+    "key": "fcx060",
+    "id": "dumbbell-hip-thrust"
   },
   {
     "group": "پا",
@@ -1365,7 +1419,8 @@
     "group": "پا",
     "name": "ابداکشن هیپ کش",
     "aliases": "ابداکشن کش",
-    "key": "fcx062"
+    "key": "fcx062",
+    "id": "hs0xDpB4L"
   },
   {
     "group": "پا",
@@ -1377,7 +1432,8 @@
     "group": "پا",
     "name": "ساق پا تک‌پا ایستاده",
     "aliases": "ساق پا تک پا",
-    "key": "fcx064"
+    "key": "fcx064",
+    "id": "hs1kB3Wmk"
   },
   {
     "group": "پا",
@@ -1395,7 +1451,8 @@
     "group": "پا",
     "name": "پل باسن تک‌پا",
     "aliases": "پل باسن تک پا",
-    "key": "fcx067"
+    "key": "fcx067",
+    "id": "hsrmEukuS"
   },
   {
     "group": "شکم",
@@ -1425,7 +1482,8 @@
     "group": "شکم",
     "name": "پلانک با وزنه",
     "aliases": "پلانک وزنه دار",
-    "key": "fcx072"
+    "key": "fcx072",
+    "id": "og-VBAWRPG"
   },
   {
     "group": "شکم",
@@ -1437,7 +1495,8 @@
     "group": "شکم",
     "name": "بالا آوردن پا روی نیمکت",
     "aliases": "بالا آوردن پا",
-    "key": "fcx074"
+    "key": "fcx074",
+    "id": "bench-leg-raise"
   },
   {
     "group": "شکم",
@@ -1455,7 +1514,8 @@
     "group": "شکم",
     "name": "غلتک شکم ایستاده",
     "aliases": "ایستاده چرخ شکم",
-    "key": "fcx077"
+    "key": "fcx077",
+    "id": "hsKtRomty"
   },
   {
     "group": "شکم",
@@ -1467,7 +1527,8 @@
     "group": "شکم",
     "name": "چرخش تنه با کش",
     "aliases": "چرخش تنه",
-    "key": "fcx079"
+    "key": "fcx079",
+    "id": "hsS1JXDAG"
   },
   {
     "group": "شکم",
@@ -1479,37 +1540,43 @@
     "group": "ساعد",
     "name": "ساعد دمبل تک‌دست",
     "aliases": "مچ دمبل",
-    "key": "fcx081"
+    "key": "fcx081",
+    "id": "hsq8aHNoF"
   },
   {
     "group": "ساعد",
     "name": "ساعد سیم‌کش دست برعکس",
     "aliases": "ساعد سیم‌کش",
-    "key": "fcx082"
+    "key": "fcx082",
+    "id": "hseYmsEPR"
   },
   {
     "group": "ساعد",
     "name": "مچ زن دمبل",
     "aliases": "مچ زن",
-    "key": "fcx083"
+    "key": "fcx083",
+    "id": "hs2dImyQ8"
   },
   {
     "group": "ساعد",
     "name": "آویزان ماندن از بارفیکس",
     "aliases": "هنگ گریپ",
-    "key": "fcx084"
+    "key": "fcx084",
+    "id": "dead-hang-hold"
   },
   {
     "group": "ساعد",
     "name": "رول مچ سیم‌کش",
     "aliases": "رول مچ",
-    "key": "fcx085"
+    "key": "fcx085",
+    "id": "hsbd5b860"
   },
   {
     "group": "حرکات ترکیبی",
     "name": "کلین هالتر",
     "aliases": "کلین",
-    "key": "fcx086"
+    "key": "fcx086",
+    "id": "hsSiWCcTN"
   },
   {
     "group": "حرکات ترکیبی",
@@ -1521,19 +1588,22 @@
     "group": "حرکات ترکیبی",
     "name": "کلین دمبل",
     "aliases": "کلین دمبل",
-    "key": "fcx088"
+    "key": "fcx088",
+    "id": "hs7Hg55JG"
   },
   {
     "group": "حرکات ترکیبی",
     "name": "تراستر دمبل",
     "aliases": "تراستر",
-    "key": "fcx089"
+    "key": "fcx089",
+    "id": "og-dumbbell-thruster"
   },
   {
     "group": "حرکات ترکیبی",
     "name": "برپی وزنه‌دار",
     "aliases": "برپی وزنه",
-    "key": "fcx090"
+    "key": "fcx090",
+    "id": "hs0JtKWum"
   },
   {
     "group": "حرکات ترکیبی",
@@ -1545,7 +1615,8 @@
     "group": "حرکات ترکیبی",
     "name": "پرش ستاره‌ای",
     "aliases": "استارجامپ",
-    "key": "fcx092"
+    "key": "fcx092",
+    "id": "hsHtfCpfi"
   },
   {
     "group": "حرکات ترکیبی",
@@ -1557,13 +1628,15 @@
     "group": "حرکات ترکیبی",
     "name": "کوهنوردی سریع",
     "aliases": "مانتین کلایمر سریع",
-    "key": "fcx094"
+    "key": "fcx094",
+    "id": "hsRJgzwny"
   },
   {
     "group": "کاردیو",
     "name": "دویدن درجا",
     "aliases": "جاگینگ",
-    "key": "fcx095"
+    "key": "fcx095",
+    "id": "hsoLrKqDH"
   },
   {
     "group": "کاردیو",
@@ -1575,25 +1648,29 @@
     "group": "کاردیو",
     "name": "پله‌نورد",
     "aliases": "استپر",
-    "key": "fcx097"
+    "key": "fcx097",
+    "id": "stair-climber"
   },
   {
     "group": "کاردیو",
     "name": "اسکی‌ارگ",
     "aliases": "اسکی ارگومتر",
-    "key": "fcx098"
+    "key": "fcx098",
+    "id": "og-skierg"
   },
   {
     "group": "کاردیو",
     "name": "دستگاه قایقرانی",
     "aliases": "روئینگ",
-    "key": "fcx099"
+    "key": "fcx099",
+    "id": "og-rowing"
   },
   {
     "group": "کاردیو",
     "name": "پیاده‌روی سریع",
     "aliases": "فست واک",
-    "key": "fcx100"
+    "key": "fcx100",
+    "id": "og-walking"
   },
   {
     "id": "hs1cTf2Ux",

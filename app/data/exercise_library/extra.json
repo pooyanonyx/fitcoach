@@ -5563,5 +5563,2119 @@
     ],
     "source_name": "stationary bike run v. 3",
     "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "pec-deck",
+    "name": "Pec Deck",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/pec-deck.gif",
+    "targetMuscles": [
+      "pectorals"
+    ],
+    "secondaryMuscles": [
+      "front_delts",
+      "side_delts"
+    ],
+    "bodyParts": [
+      "chest"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Sit on the pec deck with your back flat against the pad and your feet planted.",
+      "Step:2 Set the handles so your upper arms sit level with your shoulders.",
+      "Step:3 Grab both handles with a light bend in your elbows.",
+      "Step:4 Squeeze your chest to bring the handles together in front of you.",
+      "Step:5 Open your arms back slowly until you feel a stretch across your chest."
+    ],
+    "source_name": "Pec Deck",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "face-pull",
+    "name": "Face Pull",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/face-pull.gif",
+    "targetMuscles": [
+      "lats",
+      "upper back"
+    ],
+    "secondaryMuscles": [
+      "rear_delts"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Set a rope attachment on a cable pulley just above head height.",
+      "Step:2 Grab an end of the rope in each hand with your thumbs pointing back.",
+      "Step:3 Step back until your arms are straight and the weight is off the stack.",
+      "Step:4 Pull the rope towards your forehead, splitting your hands apart as you go.",
+      "Step:5 Hold the squeeze between your shoulder blades and return under control."
+    ],
+    "source_name": "Face Pull",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "leg-extension",
+    "name": "Leg Extension",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/leg-extension.gif",
+    "targetMuscles": [
+      "quads"
+    ],
+    "secondaryMuscles": [],
+    "bodyParts": [
+      "quads"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Adjust the backrest and ensure the machine axis of rotation aligns directly with the lateral side of your knee joint.",
+      "Step:2 Grasp the side handles firmly, pull yourself down into the seat, and engage your core to lock your hips and pelvis in place.",
+      "Step:3 Exhale as you extend your legs upward in a smooth, controlled motion by contracting your quadriceps.",
+      "Step:4 Hold the fully extended position for 1–2 seconds at the top of the movement.",
+      "Step:5 Inhale as you slowly lower the weight back to the starting position over a 2- to 3-second cadence."
+    ],
+    "source_name": "Leg Extension",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "seated-leg-curl",
+    "name": "Seated Leg Curl",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/seated-leg-curl.gif",
+    "targetMuscles": [
+      "hamstrings"
+    ],
+    "secondaryMuscles": [
+      "calves"
+    ],
+    "bodyParts": [
+      "hamstrings"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Sit in the machine with the pad resting on your lower shins.",
+      "Step:2 Lock the thigh pad down so your legs cannot lift.",
+      "Step:3 Hold the handles and keep your back against the seat.",
+      "Step:4 Curl your heels down and back as far as they go.",
+      "Step:5 Let your legs straighten slowly against the resistance."
+    ],
+    "source_name": "Seated Leg Curl",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "hip-thrust",
+    "name": "Hip Thrust",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/hip-thrust.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "bodyParts": [
+      "glutes"
+    ],
+    "equipment": [
+      "barbell"
+    ],
+    "instructions": [
+      "Step:1 Sit on the floor with your upper back against a bench and a barbell over your hips.",
+      "Step:2 Plant your feet flat, about hip-width apart and under your knees.",
+      "Step:3 Tuck your chin and drive through your heels to lift your hips.",
+      "Step:4 Squeeze your glutes hard when your body forms a straight line.",
+      "Step:5 Lower your hips slowly until they nearly touch the floor."
+    ],
+    "source_name": "Hip Thrust",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "machine-glute-kickback",
+    "name": "Machine Glute Kickback",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/machine-glute-kickback.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "bodyParts": [
+      "glutes"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Stand facing the machine and put one foot on the lever pad.",
+      "Step:2 Hold the chest support and keep your back flat.",
+      "Step:3 Push the pad back and up with your working leg.",
+      "Step:4 Squeeze the glute at the end of the push.",
+      "Step:5 Return the pad slowly and do all the reps on that side first."
+    ],
+    "source_name": "Machine Glute Kickback",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "plank-hold",
+    "name": "Plank",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/plank-hold.gif",
+    "targetMuscles": [
+      "abs"
+    ],
+    "secondaryMuscles": [
+      "front_delts",
+      "side_delts",
+      "glutes"
+    ],
+    "bodyParts": [
+      "abdomen"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Set your forearms on the floor, elbows under your shoulders.",
+      "Step:2 Step your feet back until your body is one straight line from head to heels.",
+      "Step:3 Squeeze your glutes and brace your abs.",
+      "Step:4 Keep your hips level, neither sagging nor piked up.",
+      "Step:5 Breathe steadily and hold for the time you set."
+    ],
+    "source_name": "Plank",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "og-running",
+    "name": "Treadmill Run",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/running.gif",
+    "targetMuscles": [
+      "quads"
+    ],
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "bodyParts": [
+      "quads"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Step onto the treadmill and clip the safety key to your clothes.",
+      "Step:2 Start the belt slowly and find your footing before speeding up.",
+      "Step:3 Raise the speed until you are running at a pace you can hold.",
+      "Step:4 Keep your torso tall and let your arms swing at your sides.",
+      "Step:5 Slow the belt down for a few minutes before you step off."
+    ],
+    "source_name": "Treadmill Run",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "jump-rope",
+    "name": "Jump Rope",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/jump-rope.gif",
+    "targetMuscles": [
+      "calves"
+    ],
+    "secondaryMuscles": [
+      "quads",
+      "front_delts",
+      "side_delts"
+    ],
+    "bodyParts": [
+      "calves"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Hold a handle in each hand with the rope behind your heels.",
+      "Step:2 Keep your elbows close to your ribs and your chest up.",
+      "Step:3 Turn the rope with your wrists, not your whole arms.",
+      "Step:4 Hop just high enough to clear the rope, landing on the balls of your feet.",
+      "Step:5 Keep a steady rhythm and stay light on your feet."
+    ],
+    "source_name": "Jump Rope",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "hsDwhEmmE",
+    "name": "dumbbell decline bench press",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0301-DwhEmmE.gif",
+    "targetMuscles": [
+      "pectorals"
+    ],
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "bodyParts": [
+      "chest"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Lie down on a decline bench with your feet secured and your head lower than your hips.",
+      "Step:2 Hold a dumbbell in each hand and extend your arms straight up above your chest, palms facing forward.",
+      "Step:3 Lower the dumbbells slowly to the sides of your chest, keeping your elbows at a 90-degree angle.",
+      "Step:4 Push the dumbbells back up to the starting position, fully extending your arms.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "dumbbell decline bench press",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsJ6Dx1Mu",
+    "name": "barbell close-grip bench press",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0030-J6Dx1Mu.gif",
+    "targetMuscles": [
+      "triceps"
+    ],
+    "secondaryMuscles": [
+      "chest",
+      "shoulders"
+    ],
+    "bodyParts": [
+      "upper arms"
+    ],
+    "equipment": [
+      "barbell"
+    ],
+    "instructions": [
+      "Step:1 Lie flat on a bench with your feet flat on the ground and your back pressed against the bench.",
+      "Step:2 Grasp the barbell with a close grip, slightly narrower than shoulder-width apart.",
+      "Step:3 Unrack the barbell and lower it slowly towards your chest, keeping your elbows close to your body.",
+      "Step:4 Pause for a moment when the barbell touches your chest.",
+      "Step:5 Push the barbell back up to the starting position, fully extending your arms.",
+      "Step:6 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "barbell close-grip bench press",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsxXm4nYq",
+    "name": "dumbbell decline fly",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0302-xXm4nYq.gif",
+    "targetMuscles": [
+      "pectorals"
+    ],
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "bodyParts": [
+      "chest"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Lie on a decline bench with your feet secured and your head lower than your hips.",
+      "Step:2 Hold a dumbbell in each hand with your palms facing each other and your arms extended above your chest.",
+      "Step:3 Lower the dumbbells out to the sides in a wide arc until you feel a stretch in your chest.",
+      "Step:4 Pause for a moment, then squeeze your chest muscles to bring the dumbbells back to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "dumbbell decline fly",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsQ2Eu1Ax",
+    "name": "cable lying extension pullover (with rope attachment)",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0184-Q2Eu1Ax.gif",
+    "targetMuscles": [
+      "lats"
+    ],
+    "secondaryMuscles": [
+      "triceps",
+      "shoulders"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Attach a rope to a cable machine and set the pulley at the highest position.",
+      "Step:2 Lie down on a bench with your head towards the cable machine.",
+      "Step:3 Hold the rope with both hands and extend your arms straight up above your chest.",
+      "Step:4 Keeping your arms straight, slowly lower the rope behind your head while maintaining control.",
+      "Step:5 Pause for a moment at the bottom, then slowly raise the rope back to the starting position.",
+      "Step:6 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "cable lying extension pullover (with rope attachment)",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "single-arm-dumbbell-bench-press",
+    "name": "Single-Arm Dumbbell Bench Press",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/single-arm-dumbbell-bench-press.gif",
+    "targetMuscles": [
+      "pectorals"
+    ],
+    "secondaryMuscles": [
+      "triceps",
+      "front_delts",
+      "side_delts",
+      "abs"
+    ],
+    "bodyParts": [
+      "chest"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Lie on a flat bench with your feet planted and your abs tight.",
+      "Step:2 Hold one dumbbell beside your chest.",
+      "Step:3 Press the dumbbell up until your arm is straight.",
+      "Step:4 Keep your hips and shoulders flat on the bench without twisting.",
+      "Step:5 Lower it slowly and switch arms after the set."
+    ],
+    "source_name": "Single-Arm Dumbbell Bench Press",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "wide-push-up",
+    "name": "Wide Push-up",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/wide-push-up.gif",
+    "targetMuscles": [
+      "pectorals"
+    ],
+    "secondaryMuscles": [
+      "front_delts",
+      "side_delts",
+      "triceps"
+    ],
+    "bodyParts": [
+      "chest"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Get into a push-up position with your hands well outside your shoulders.",
+      "Step:2 Keep your body in a straight line from head to heels.",
+      "Step:3 Lower your chest until it is just above the floor.",
+      "Step:4 Let your elbows flare out to the sides.",
+      "Step:5 Push the floor away to return to the top."
+    ],
+    "source_name": "Wide Push-up",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "hsfUBheHs",
+    "name": "cable seated row",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0861-fUBheHs.gif",
+    "targetMuscles": [
+      "upper back"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Sit on the cable row machine with your feet flat on the footrests and your knees slightly bent.",
+      "Step:2 Grasp the handles with an overhand grip, keeping your back straight and your shoulders relaxed.",
+      "Step:3 Pull the handles towards your body, squeezing your shoulder blades together.",
+      "Step:4 Pause for a moment at the peak of the movement, then slowly release the handles back to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "cable seated row",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "reverse-grip-lat-pulldown",
+    "name": "Reverse-Grip Lat Pulldown",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/reverse-grip-lat-pulldown.gif",
+    "targetMuscles": [
+      "lats"
+    ],
+    "secondaryMuscles": [
+      "biceps"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Sit at the pulldown with your thighs under the pad.",
+      "Step:2 Grab the bar with an underhand grip, hands shoulder-width apart.",
+      "Step:3 Sit tall with your abs tight and your chest up.",
+      "Step:4 Pull the bar down to your upper chest, keeping your elbows close to your body.",
+      "Step:5 Let the bar rise slowly until your arms are straight."
+    ],
+    "source_name": "Reverse-Grip Lat Pulldown",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "hsU5INZY6",
+    "name": "cable one arm pulldown",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/3563-U5INZY6.gif",
+    "targetMuscles": [
+      "lats"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Attach a single handle to a high pulley cable machine.",
+      "Step:2 Stand facing the machine with your feet shoulder-width apart.",
+      "Step:3 Grasp the handle with an overhand grip and extend your arm fully.",
+      "Step:4 Keep your back straight and your core engaged.",
+      "Step:5 Pull the handle down towards your side while keeping your elbow close to your body.",
+      "Step:6 Pause for a moment at the bottom of the movement, squeezing your lat muscle.",
+      "Step:7 Slowly release the handle back to the starting position.",
+      "Step:8 Repeat for the desired number of repetitions.",
+      "Step:9 Switch sides and repeat the exercise with the other arm."
+    ],
+    "source_name": "cable one arm pulldown",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsSzX3uzM",
+    "name": "barbell reverse grip bent over row",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0118-SzX3uzM.gif",
+    "targetMuscles": [
+      "upper back"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "barbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart and knees slightly bent.",
+      "Step:2 Hold a barbell with an overhand grip, palms facing down, and hands slightly wider than shoulder-width apart.",
+      "Step:3 Bend forward at the hips, keeping your back straight and chest up, until your torso is almost parallel to the floor.",
+      "Step:4 Pull the barbell towards your lower chest, squeezing your shoulder blades together.",
+      "Step:5 Pause for a moment at the top, then slowly lower the barbell back to the starting position.",
+      "Step:6 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "barbell reverse grip bent over row",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "og-aaXr7ld",
+    "name": "T-Bar Row",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/aaXr7ld.gif",
+    "targetMuscles": [
+      "upper back",
+      "lats"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "forearms",
+      "lower_back",
+      "rear_delts"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Adjust the seat height and footplate position to ensure proper alignment.",
+      "Step:2 Sit on the machine with your chest against the pad and your feet flat on the footplate.",
+      "Step:3 Grasp the handles with an overhand grip, slightly wider than shoulder-width apart.",
+      "Step:4 Keep your back straight and engage your core.",
+      "Step:5 Pull the handles towards your torso, squeezing your shoulder blades together."
+    ],
+    "source_name": "T-Bar Row",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "hsQqi7bko",
+    "name": "wide grip pull-up",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/1429-Qqi7bko.gif",
+    "targetMuscles": [
+      "lats"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Hang from a pull-up bar with your palms facing away from you and your hands wider than shoulder-width apart.",
+      "Step:2 Engage your core and squeeze your shoulder blades together.",
+      "Step:3 Pull your body up towards the bar until your chin is above the bar.",
+      "Step:4 Lower your body back down to the starting position with control.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "wide grip pull-up",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsJsgsc27",
+    "name": "barbell one arm bent over row",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0064-Jsgsc27.gif",
+    "targetMuscles": [
+      "upper back"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "barbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart, knees slightly bent, and hold a barbell with one hand using an overhand grip.",
+      "Step:2 Bend forward at the hips, keeping your back straight and your head in a neutral position.",
+      "Step:3 Pull the barbell up towards your chest, keeping your elbow close to your body and squeezing your shoulder blades together.",
+      "Step:4 Lower the barbell back down to the starting position in a controlled manner.",
+      "Step:5 Repeat for the desired number of repetitions, then switch to the other arm."
+    ],
+    "source_name": "barbell one arm bent over row",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsNh3mvOO",
+    "name": "dumbbell reverse grip row (female)",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/2327-Nh3mvOO.gif",
+    "targetMuscles": [
+      "upper back"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart and knees slightly bent.",
+      "Step:2 Hold a dumbbell in each hand with an overhand grip, palms facing your body.",
+      "Step:3 Bend forward at the waist, keeping your back straight and your core engaged.",
+      "Step:4 Let your arms hang straight down, fully extended, with a slight bend in your elbows.",
+      "Step:5 Pull the dumbbells up towards your chest, squeezing your shoulder blades together.",
+      "Step:6 Pause for a moment at the top, then slowly lower the dumbbells back down to the starting position.",
+      "Step:7 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "dumbbell reverse grip row (female)",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "banded-lat-pulldown",
+    "name": "Banded Lat Pulldown",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/banded-lat-pulldown.gif",
+    "targetMuscles": [
+      "lats"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "abs"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "band"
+    ],
+    "instructions": [
+      "Step:1 Anchor a band above your head and kneel underneath it.",
+      "Step:2 Hold an end of the band in each hand with your arms overhead.",
+      "Step:3 Pull your shoulder blades down first.",
+      "Step:4 Bring your hands down to shoulder level, opening your chest.",
+      "Step:5 Let your arms rise back up slowly."
+    ],
+    "source_name": "Banded Lat Pulldown",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "hs84RyJf8",
+    "name": "dumbbell one arm shoulder press",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0361-84RyJf8.gif",
+    "targetMuscles": [
+      "delts"
+    ],
+    "secondaryMuscles": [
+      "triceps",
+      "upper back"
+    ],
+    "bodyParts": [
+      "shoulders"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart and hold a dumbbell in one hand at shoulder level, palm facing forward.",
+      "Step:2 Press the dumbbell upward until your arm is fully extended overhead.",
+      "Step:3 Pause for a moment at the top, then slowly lower the dumbbell back to the starting position.",
+      "Step:4 Repeat for the desired number of repetitions, then switch to the other arm."
+    ],
+    "source_name": "dumbbell one arm shoulder press",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsaTNKZiC",
+    "name": "dumbbell incline one arm lateral raise",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0323-aTNKZiC.gif",
+    "targetMuscles": [
+      "delts"
+    ],
+    "secondaryMuscles": [
+      "trapezius",
+      "triceps"
+    ],
+    "bodyParts": [
+      "shoulders"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Sit on an incline bench with a dumbbell in one hand, resting it on your thigh.",
+      "Step:2 Lean forward and position your upper arm against the inside of your thigh.",
+      "Step:3 Raise the dumbbell to the side, keeping your arm slightly bent and your palm facing down.",
+      "Step:4 Continue lifting until your arm is parallel to the floor.",
+      "Step:5 Pause for a moment at the top, then slowly lower the dumbbell back to the starting position.",
+      "Step:6 Repeat for the desired number of repetitions, then switch to the other arm."
+    ],
+    "source_name": "dumbbell incline one arm lateral raise",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsx306lCW",
+    "name": "dumbbell upright shoulder external rotation",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0864-x306lCW.gif",
+    "targetMuscles": [
+      "delts"
+    ],
+    "secondaryMuscles": [
+      "rotator cuff",
+      "trapezius"
+    ],
+    "bodyParts": [
+      "shoulders"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart and hold a dumbbell in each hand with your palms facing your body.",
+      "Step:2 Raise your arms out to the sides until they are parallel to the ground, keeping your elbows slightly bent.",
+      "Step:3 Rotate your arms externally, bringing the dumbbells up towards your head while keeping your elbows in the same position.",
+      "Step:4 Pause for a moment at the top, then slowly lower the dumbbells back to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "dumbbell upright shoulder external rotation",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsffQsyBj",
+    "name": "dumbbell one arm standing curl",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/1670-ffQsyBj.gif",
+    "targetMuscles": [
+      "biceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "upper arms"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand up straight with a dumbbell in one hand, palm facing forward and arm fully extended.",
+      "Step:2 Keeping your upper arm stationary, exhale and curl the weight upward while contracting your biceps.",
+      "Step:3 Continue to raise the dumbbell until your biceps are fully contracted and the dumbbell is at shoulder level.",
+      "Step:4 Hold the contracted position for a brief pause as you squeeze your biceps.",
+      "Step:5 Inhale and slowly lower the dumbbell back to the starting position.",
+      "Step:6 Repeat for the desired number of repetitions, then switch arms."
+    ],
+    "source_name": "dumbbell one arm standing curl",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hseOG0r6v",
+    "name": "cable reverse curl",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0206-eOG0r6v.gif",
+    "targetMuscles": [
+      "biceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "upper arms"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Attach a straight bar to a low pulley cable machine.",
+      "Step:2 Stand facing the machine with your feet shoulder-width apart and your knees slightly bent.",
+      "Step:3 Grasp the bar with an underhand grip, hands shoulder-width apart.",
+      "Step:4 Keep your elbows close to your sides and your upper arms stationary throughout the exercise.",
+      "Step:5 Exhale and curl the bar up towards your shoulders, contracting your biceps.",
+      "Step:6 Pause for a moment at the top, squeezing your biceps.",
+      "Step:7 Inhale and slowly lower the bar back to the starting position, fully extending your arms.",
+      "Step:8 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "cable reverse curl",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "incline-dumbbell-curl",
+    "name": "Incline Dumbbell Curl",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/incline-dumbbell-curl.gif",
+    "targetMuscles": [
+      "biceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "biceps"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Set a bench to about 60 degrees and sit back against it.",
+      "Step:2 Let both arms hang straight down with a dumbbell in each hand.",
+      "Step:3 Curl the dumbbells up without letting your elbows drift forward.",
+      "Step:4 Squeeze your biceps at the top of the curl.",
+      "Step:5 Lower the weights slowly until your arms are fully straight."
+    ],
+    "source_name": "Incline Dumbbell Curl",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "band-biceps-curl",
+    "name": "Band Biceps Curl",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/band-biceps-curl.gif",
+    "targetMuscles": [
+      "biceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "biceps"
+    ],
+    "equipment": [
+      "band"
+    ],
+    "instructions": [
+      "Step:1 Stand on the middle of a band and hold one end in each hand.",
+      "Step:2 Keep your feet shoulder-width apart and your palms facing forward.",
+      "Step:3 Curl one hand up towards your shoulder while the other stays down.",
+      "Step:4 Lower it and curl the other hand in turn.",
+      "Step:5 Keep your elbows still and speed up once the motion feels easy."
+    ],
+    "source_name": "Band Biceps Curl",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "dumbbell-preacher-curl",
+    "name": "Dumbbell Preacher Curl",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/dumbbell-preacher-curl.gif",
+    "targetMuscles": [
+      "biceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "biceps"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Set the preacher bench so your armpits rest on top of the pad.",
+      "Step:2 Hold a dumbbell in each hand with your palms facing up.",
+      "Step:3 Rest your upper arms on the pad with your arms straight.",
+      "Step:4 Curl the dumbbells up towards your shoulders.",
+      "Step:5 Lower them slowly until your arms are straight again."
+    ],
+    "source_name": "Dumbbell Preacher Curl",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "seated-dumbbell-curl",
+    "name": "Seated Dumbbell Curl",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/seated-dumbbell-curl.gif",
+    "targetMuscles": [
+      "biceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "biceps"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Sit on the end of a bench with your feet flat and your back straight.",
+      "Step:2 Hold a dumbbell in each hand with your arms hanging at your sides.",
+      "Step:3 Curl the dumbbells up, turning your palms to face up.",
+      "Step:4 Squeeze your biceps at the top.",
+      "Step:5 Lower the dumbbells slowly back to your sides."
+    ],
+    "source_name": "Seated Dumbbell Curl",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "hsYTur5nR",
+    "name": "cable one arm curl",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0190-YTur5nR.gif",
+    "targetMuscles": [
+      "biceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "upper arms"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Stand facing the cable machine with your feet shoulder-width apart.",
+      "Step:2 Grasp the cable handle with an underhand grip, palm facing up.",
+      "Step:3 Keep your elbow close to your side and slowly curl your forearm up towards your shoulder.",
+      "Step:4 Pause for a moment at the top, then slowly lower your forearm back down to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "cable one arm curl",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsVjYliFZ",
+    "name": "cable reverse-grip pushdown",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0207-VjYliFZ.gif",
+    "targetMuscles": [
+      "triceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "upper arms"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Attach a straight bar to a high pulley cable machine.",
+      "Step:2 Stand facing the machine with your feet shoulder-width apart.",
+      "Step:3 Grasp the bar with an underhand grip, palms facing up, and your hands shoulder-width apart.",
+      "Step:4 Keep your elbows close to your sides and your upper arms stationary throughout the exercise.",
+      "Step:5 Using your triceps, push the bar down until your arms are fully extended and your triceps are contracted.",
+      "Step:6 Pause for a moment, then slowly return the bar to the starting position.",
+      "Step:7 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "cable reverse-grip pushdown",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hs5fKX7wi",
+    "name": "dumbbell seated reverse grip one arm overhead tricep extension",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/1738-5fKX7wi.gif",
+    "targetMuscles": [
+      "triceps"
+    ],
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "bodyParts": [
+      "upper arms"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Sit on a bench with your back straight and feet flat on the ground.",
+      "Step:2 Hold a dumbbell with an underhand grip and extend your arm straight up overhead.",
+      "Step:3 Lower the dumbbell behind your head by bending your elbow, keeping your upper arm stationary.",
+      "Step:4 Pause for a moment, then extend your arm back up to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions, then switch arms."
+    ],
+    "source_name": "dumbbell seated reverse grip one arm overhead tricep extension",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsEcaV7aL",
+    "name": "barbell lying close-grip press",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0055-EcaV7aL.gif",
+    "targetMuscles": [
+      "triceps"
+    ],
+    "secondaryMuscles": [
+      "chest",
+      "shoulders"
+    ],
+    "bodyParts": [
+      "upper arms"
+    ],
+    "equipment": [
+      "barbell"
+    ],
+    "instructions": [
+      "Step:1 Lie flat on a bench with your feet flat on the ground and your back pressed against the bench.",
+      "Step:2 Grasp the barbell with a close grip, hands shoulder-width apart, palms facing towards your feet.",
+      "Step:3 Lift the barbell off the rack and hold it directly above your chest with your arms fully extended.",
+      "Step:4 Slowly lower the barbell towards your chest, keeping your elbows close to your body.",
+      "Step:5 Pause for a moment when the barbell touches your chest, then push it back up to the starting position.",
+      "Step:6 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "barbell lying close-grip press",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsqRZ5S1N",
+    "name": "cable one arm tricep pushdown",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/1723-qRZ5S1N.gif",
+    "targetMuscles": [
+      "triceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "upper arms"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Stand facing a cable machine with a straight bar attachment at chest height.",
+      "Step:2 Grasp the bar with an overhand grip and step back to create tension in the cable.",
+      "Step:3 Position your feet shoulder-width apart and slightly bend your knees.",
+      "Step:4 Keep your back straight and core engaged throughout the exercise.",
+      "Step:5 Start with your arm fully extended and perpendicular to the floor.",
+      "Step:6 Keeping your upper arm stationary, exhale and push the bar down until your arm is fully extended.",
+      "Step:7 Pause for a moment, then inhale and slowly return to the starting position.",
+      "Step:8 Repeat for the desired number of repetitions, then switch arms."
+    ],
+    "source_name": "cable one arm tricep pushdown",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hswyaqzOS",
+    "name": "dumbbell lying one arm pronated triceps extension",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0344-wyaqzOS.gif",
+    "targetMuscles": [
+      "triceps"
+    ],
+    "secondaryMuscles": [
+      "shoulders"
+    ],
+    "bodyParts": [
+      "upper arms"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Lie flat on a bench with your back and head supported, and your feet flat on the ground.",
+      "Step:2 Hold a dumbbell in one hand with your palm facing down, and extend your arm straight up above your shoulder.",
+      "Step:3 Keeping your upper arm stationary, slowly lower the dumbbell behind your head by bending your elbow.",
+      "Step:4 Pause for a moment at the bottom, then extend your arm back up to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions, then switch arms."
+    ],
+    "source_name": "dumbbell lying one arm pronated triceps extension",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsHsvHqgf",
+    "name": "dumbbell squat",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0413-HsvHqgf.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart, holding a dumbbell in each hand at your sides.",
+      "Step:2 Keeping your chest up and core engaged, lower your body down by bending at the knees and hips, as if sitting back into a chair.",
+      "Step:3 Continue lowering until your thighs are parallel to the ground, or as low as you can comfortably go.",
+      "Step:4 Pause for a moment at the bottom, then push through your heels to return to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "dumbbell squat",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsH6ybluc",
+    "name": "dumbbell single leg squat",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0411-H6ybluc.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart, holding a dumbbell in each hand.",
+      "Step:2 Extend one leg forward and keep it off the ground throughout the exercise.",
+      "Step:3 Bend your standing leg and lower your body down as if sitting back into a chair.",
+      "Step:4 Keep your chest up and your back straight.",
+      "Step:5 Pause for a moment at the bottom, then push through your heel to return to the starting position.",
+      "Step:6 Repeat for the desired number of repetitions, then switch legs."
+    ],
+    "source_name": "dumbbell single leg squat",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsWWD6FzI",
+    "name": "sled 45 degrees one leg press",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/1425-WWD6FzI.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "sled machine"
+    ],
+    "instructions": [
+      "Step:1 Adjust the sled machine to a 45-degree angle.",
+      "Step:2 Sit on the sled machine with your back against the pad and your feet on the footplate.",
+      "Step:3 Place one foot on the footplate and extend your leg, pushing the sled away from you.",
+      "Step:4 Slowly bend your knee and lower the sled back to the starting position.",
+      "Step:5 Repeat with the other leg.",
+      "Step:6 Continue alternating legs for the desired number of repetitions."
+    ],
+    "source_name": "sled 45 degrees one leg press",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsKxquu2E",
+    "name": "barbell step-up",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0114-Kxquu2E.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "barbell"
+    ],
+    "instructions": [
+      "Step:1 Stand in front of a bench or step with a barbell resting on your upper back.",
+      "Step:2 Place one foot on the bench or step, ensuring your entire foot is in contact with the surface.",
+      "Step:3 Push through your heel and step up onto the bench or step, fully extending your hip and knee.",
+      "Step:4 Pause briefly at the top, then lower yourself back down to the starting position.",
+      "Step:5 Repeat with the opposite leg.",
+      "Step:6 Continue alternating legs for the desired number of repetitions."
+    ],
+    "source_name": "barbell step-up",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsrR0LJzx",
+    "name": "dumbbell romanian deadlift",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/1459-rR0LJzx.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "hamstrings",
+      "lower back"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart, holding a dumbbell in each hand with an overhand grip.",
+      "Step:2 Keeping your back straight and your core engaged, hinge at the hips and lower the dumbbells towards the ground, allowing your knees to bend slightly.",
+      "Step:3 Lower the dumbbells until you feel a stretch in your hamstrings, then push through your heels and engage your glutes to return to the starting position.",
+      "Step:4 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "dumbbell romanian deadlift",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsgKozT8X",
+    "name": "dumbbell single leg deadlift",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/1757-gKozT8X.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "hamstrings",
+      "lower back"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet hip-width apart, holding a dumbbell in your right hand.",
+      "Step:2 Shift your weight onto your left leg and lift your right foot slightly off the ground.",
+      "Step:3 Keeping your back straight, hinge forward at the hips and lower the dumbbell towards the ground.",
+      "Step:4 At the same time, extend your right leg straight behind you, maintaining a slight bend in your left knee.",
+      "Step:5 Lower the dumbbell until your torso and right leg are parallel to the ground.",
+      "Step:6 Pause for a moment, then engage your glutes and hamstrings to return to the starting position.",
+      "Step:7 Repeat for the desired number of repetitions, then switch sides."
+    ],
+    "source_name": "dumbbell single leg deadlift",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hs0xDpB4L",
+    "name": "resistance band seated hip abduction",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/3006-0xDpB4L.gif",
+    "targetMuscles": [
+      "abductors"
+    ],
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "resistance band"
+    ],
+    "instructions": [
+      "Step:1 Sit on a chair or bench with your back straight and feet flat on the ground.",
+      "Step:2 Wrap the resistance band around your thighs, just above your knees.",
+      "Step:3 Place your hands on the sides of the chair or bench for support.",
+      "Step:4 Engage your abductors (outer thigh muscles) and slowly push your knees apart, against the resistance of the band.",
+      "Step:5 Pause for a moment at the end of the movement, then slowly bring your knees back together.",
+      "Step:6 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "resistance band seated hip abduction",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hs1kB3Wmk",
+    "name": "dumbbell single leg calf raise",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0409-1kB3Wmk.gif",
+    "targetMuscles": [
+      "calves"
+    ],
+    "secondaryMuscles": [
+      "ankles"
+    ],
+    "bodyParts": [
+      "lower legs"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand on the edge of a step or platform with your heels hanging off and your toes on the step.",
+      "Step:2 Hold a dumbbell in one hand and place your other hand on a wall or railing for support.",
+      "Step:3 Raise your heel as high as possible, lifting your body up onto your toes.",
+      "Step:4 Pause for a moment at the top, then slowly lower your heel back down below the step.",
+      "Step:5 Repeat for the desired number of repetitions, then switch to the other leg."
+    ],
+    "source_name": "dumbbell single leg calf raise",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsrmEukuS",
+    "name": "single leg bridge with outstretched leg",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/3645-rmEukuS.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "hamstrings",
+      "quadriceps"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Lie on your back with your knees bent and feet flat on the ground.",
+      "Step:2 Extend one leg straight out in front of you.",
+      "Step:3 Engage your glutes and lift your hips off the ground, forming a straight line from your knees to your shoulders.",
+      "Step:4 Hold for a moment at the top, then slowly lower your hips back down to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions, then switch legs."
+    ],
+    "source_name": "single leg bridge with outstretched leg",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "bench-leg-raise",
+    "name": "Bench Leg Raise",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/bench-leg-raise.gif",
+    "targetMuscles": [
+      "abs"
+    ],
+    "secondaryMuscles": [
+      "quads"
+    ],
+    "bodyParts": [
+      "abdomen"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Lie on a flat bench with your legs hanging off the end from the knees down.",
+      "Step:2 Hold the sides of the bench behind your head or tuck your hands under your hips.",
+      "Step:3 Lift your legs a few centimetres off the bench with your feet together.",
+      "Step:4 Raise your straight legs until they are almost vertical.",
+      "Step:5 Lower them slowly without letting them touch the bench."
+    ],
+    "source_name": "Bench Leg Raise",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "hsKtRomty",
+    "name": "standing wheel rollerout",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0796-KtRomty.gif",
+    "targetMuscles": [
+      "abs"
+    ],
+    "secondaryMuscles": [
+      "lower back",
+      "shoulders"
+    ],
+    "bodyParts": [
+      "waist"
+    ],
+    "equipment": [
+      "wheel roller"
+    ],
+    "instructions": [
+      "Step:1 Start by standing tall with your feet shoulder-width apart and the wheel roller in front of you.",
+      "Step:2 Bend at your waist and slowly roll the wheel forward, keeping your back straight and your core engaged.",
+      "Step:3 Continue rolling forward until you feel a stretch in your abs and your body is extended as far as possible.",
+      "Step:4 Pause for a moment, then slowly roll the wheel back towards your body, returning to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "standing wheel rollerout",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsS1JXDAG",
+    "name": "band seated twist",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/1011-S1JXDAG.gif",
+    "targetMuscles": [
+      "abs"
+    ],
+    "secondaryMuscles": [
+      "obliques"
+    ],
+    "bodyParts": [
+      "waist"
+    ],
+    "equipment": [
+      "band"
+    ],
+    "instructions": [
+      "Step:1 Sit on the ground with your legs extended in front of you and your back straight.",
+      "Step:2 Wrap the band around your waist and hold the ends with both hands.",
+      "Step:3 Engage your abs and slowly twist your torso to one side, keeping your back straight and your feet on the ground.",
+      "Step:4 Pause for a moment at the end of the twist, then slowly return to the starting position.",
+      "Step:5 Repeat the twist to the other side.",
+      "Step:6 Continue alternating sides for the desired number of repetitions."
+    ],
+    "source_name": "band seated twist",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsq8aHNoF",
+    "name": "dumbbell one arm wrist curl",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0364-q8aHNoF.gif",
+    "targetMuscles": [
+      "forearms"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "brachialis"
+    ],
+    "bodyParts": [
+      "lower arms"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Sit on a bench or chair with your feet flat on the ground.",
+      "Step:2 Hold a dumbbell in one hand with an underhand grip, resting your forearm on your thigh.",
+      "Step:3 Allow your wrist to extend, letting the dumbbell roll down towards your fingers.",
+      "Step:4 Slowly curl your wrist back up, bringing the dumbbell towards your forearm.",
+      "Step:5 Repeat for the desired number of repetitions, then switch to the other hand."
+    ],
+    "source_name": "dumbbell one arm wrist curl",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hseYmsEPR",
+    "name": "cable reverse wrist curl",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0210-eYmsEPR.gif",
+    "targetMuscles": [
+      "forearms"
+    ],
+    "secondaryMuscles": [
+      "forearms",
+      "wrists"
+    ],
+    "bodyParts": [
+      "lower arms"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Attach a cable to a low pulley and sit on a bench facing the cable machine.",
+      "Step:2 Grasp the cable handle with an overhand grip, palms facing down.",
+      "Step:3 Rest your forearms on your thighs, with your wrists hanging off the edge.",
+      "Step:4 Keeping your forearms stationary, exhale and curl your wrists upward as far as possible.",
+      "Step:5 Pause for a moment at the top, then inhale and slowly lower your wrists back down to the starting position.",
+      "Step:6 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "cable reverse wrist curl",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hs2dImyQ8",
+    "name": "dumbbell seated palms up wrist curl",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0401-2dImyQ8.gif",
+    "targetMuscles": [
+      "forearms"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "shoulders"
+    ],
+    "bodyParts": [
+      "lower arms"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Sit on a bench with your feet flat on the ground and hold a dumbbell in each hand, palms facing up.",
+      "Step:2 Rest your forearms on your thighs, allowing your wrists to hang off the edge.",
+      "Step:3 Slowly curl your wrists upward, squeezing your forearms at the top of the movement.",
+      "Step:4 Pause for a moment, then lower your wrists back down to the starting position.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "dumbbell seated palms up wrist curl",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsbd5b860",
+    "name": "wrist rollerer",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0859-bd5b860.gif",
+    "targetMuscles": [
+      "forearms"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "triceps"
+    ],
+    "bodyParts": [
+      "lower arms"
+    ],
+    "equipment": [
+      "weighted"
+    ],
+    "instructions": [
+      "Step:1 Attach a weight to one end of a rope or bar.",
+      "Step:2 Hold the other end of the rope or bar with both hands, palms facing down.",
+      "Step:3 Stand with your feet shoulder-width apart and your arms fully extended in front of you.",
+      "Step:4 Slowly roll the weight up towards your hands by flexing your wrists.",
+      "Step:5 Pause for a moment at the top, then slowly lower the weight back down to the starting position.",
+      "Step:6 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "wrist rollerer",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsSiWCcTN",
+    "name": "power clean",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0648-SiWCcTN.gif",
+    "targetMuscles": [
+      "hamstrings"
+    ],
+    "secondaryMuscles": [
+      "glutes",
+      "quadriceps",
+      "calves"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "barbell"
+    ],
+    "instructions": [
+      "Step:1 Start with the barbell on the ground in front of you, with your feet shoulder-width apart.",
+      "Step:2 Bend down and grip the barbell with an overhand grip, slightly wider than shoulder-width apart.",
+      "Step:3 Keep your back straight and chest up as you lift the barbell off the ground, extending your hips and knees.",
+      "Step:4 As the barbell reaches your mid-thigh, explosively pull it upwards, shrugging your shoulders and pulling your elbows high and to the sides.",
+      "Step:5 As the barbell reaches its highest point, quickly drop underneath it, rotating your elbows around and catching the barbell on your shoulders in a front squat position.",
+      "Step:6 Stand up with the barbell, fully extending your hips and knees.",
+      "Step:7 Lower the barbell back down to the starting position, keeping control of the weight throughout the movement.",
+      "Step:8 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "power clean",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hs7Hg55JG",
+    "name": "dumbbell clean",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0295-7Hg55JG.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "hamstrings",
+      "quadriceps",
+      "calves"
+    ],
+    "bodyParts": [
+      "upper legs"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart, holding a dumbbell in each hand with an overhand grip.",
+      "Step:2 Bend your knees and lower your hips into a squat position, keeping your back straight and chest up.",
+      "Step:3 Explosively extend your hips and knees, driving through your heels to jump off the ground.",
+      "Step:4 As you jump, shrug your shoulders and pull the dumbbells up towards your shoulders, keeping them close to your body.",
+      "Step:5 Catch the dumbbells at shoulder height, with your elbows pointing forward and your palms facing up.",
+      "Step:6 Lower the dumbbells back down to the starting position by reversing the movement.",
+      "Step:7 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "dumbbell clean",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "og-dumbbell-thruster",
+    "name": "Dumbbell Thruster",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/og-dumbbell-thruster.gif",
+    "targetMuscles": [
+      "quads"
+    ],
+    "secondaryMuscles": [
+      "front_delts",
+      "glutes",
+      "triceps"
+    ],
+    "bodyParts": [
+      "quads"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart, holding two dumbbells at your shoulders.",
+      "Step:2 Squat down until your thighs are about level with the floor.",
+      "Step:3 Drive up hard and use that drive to press the dumbbells straight overhead in one movement.",
+      "Step:4 Lower them back to your shoulders as you go into the next squat."
+    ],
+    "source_name": "Dumbbell Thruster",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "hs0JtKWum",
+    "name": "dumbbell burpee",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/1201-0JtKWum.gif",
+    "targetMuscles": [
+      "cardiovascular system"
+    ],
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves",
+      "shoulders",
+      "triceps",
+      "core"
+    ],
+    "bodyParts": [
+      "cardio"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Start in a standing position with your feet shoulder-width apart and a dumbbell in each hand.",
+      "Step:2 Lower your body into a squat position, placing the dumbbells on the ground in front of you.",
+      "Step:3 Kick your feet back into a push-up position, keeping your body in a straight line.",
+      "Step:4 Perform a push-up, bending your elbows and lowering your chest towards the ground.",
+      "Step:5 Jump your feet back towards your hands, landing in a squat position.",
+      "Step:6 Stand up explosively, lifting the dumbbells off the ground and bringing them to your shoulders.",
+      "Step:7 Press the dumbbells overhead, fully extending your arms.",
+      "Step:8 Lower the dumbbells back to your shoulders and repeat the entire sequence for the desired number of repetitions."
+    ],
+    "source_name": "dumbbell burpee",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsHtfCpfi",
+    "name": "star jump (male)",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/3223-HtfCpfi.gif",
+    "targetMuscles": [
+      "cardiovascular system"
+    ],
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "bodyParts": [
+      "cardio"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet shoulder-width apart and your arms by your sides.",
+      "Step:2 Bend your knees slightly and jump up explosively.",
+      "Step:3 As you jump, spread your legs and extend your arms out to the sides, forming a star shape with your body.",
+      "Step:4 Land softly on the balls of your feet with your knees slightly bent.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "star jump (male)",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsRJgzwny",
+    "name": "mountain climber",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0630-RJgzwny.gif",
+    "targetMuscles": [
+      "cardiovascular system"
+    ],
+    "secondaryMuscles": [
+      "core",
+      "shoulders",
+      "triceps"
+    ],
+    "bodyParts": [
+      "cardio"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Start in a high plank position with your hands directly under your shoulders and your body in a straight line.",
+      "Step:2 Engage your core and bring your right knee towards your chest, then quickly switch and bring your left knee towards your chest.",
+      "Step:3 Continue alternating legs in a running motion, keeping your hips low and your core engaged.",
+      "Step:4 Maintain a steady pace and breathe evenly throughout the exercise.",
+      "Step:5 Repeat for the desired number of repetitions."
+    ],
+    "source_name": "mountain climber",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "hsoLrKqDH",
+    "name": "run",
+    "gif": "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/0685-oLrKqDH.gif",
+    "targetMuscles": [
+      "cardiovascular system"
+    ],
+    "secondaryMuscles": [
+      "quadriceps",
+      "hamstrings",
+      "calves"
+    ],
+    "bodyParts": [
+      "cardio"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Start by standing upright with your feet hip-width apart.",
+      "Step:2 Engage your core and keep your upper body relaxed.",
+      "Step:3 Begin jogging in place, lifting your knees up towards your chest and landing softly on the balls of your feet.",
+      "Step:4 Maintain a steady pace and continue jogging for the desired duration or distance.",
+      "Step:5 Remember to breathe deeply and maintain good posture throughout the exercise."
+    ],
+    "source_name": "run",
+    "attribution": "© Gym visual — https://gymvisual.com/"
+  },
+  {
+    "id": "stair-climber",
+    "name": "Stair Climber",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/stair-climber.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "quads",
+      "calves"
+    ],
+    "bodyParts": [
+      "glutes"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Step onto the stair machine and start it at a slow speed.",
+      "Step:2 Stand upright and rest your hands lightly on the rails.",
+      "Step:3 Take full steps instead of short, bouncy ones.",
+      "Step:4 Push through your heel on every step to use the glutes.",
+      "Step:5 Drop the speed before you step off."
+    ],
+    "source_name": "Stair Climber",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "og-skierg",
+    "name": "Ski Erg",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/skierg.gif",
+    "targetMuscles": [
+      "lats",
+      "upper back"
+    ],
+    "secondaryMuscles": [
+      "triceps",
+      "abs"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Stand in front of the ski erg and take a handle in each hand.",
+      "Step:2 Reach up so your arms are almost straight overhead.",
+      "Step:3 Hinge at the hips and pull both handles down past your thighs.",
+      "Step:4 Use your core and lats, not just your arms.",
+      "Step:5 Stand back up and reach overhead for the next pull."
+    ],
+    "source_name": "Ski Erg",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "og-rowing",
+    "name": "Rowing Machine",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/rowing.gif",
+    "targetMuscles": [
+      "lats"
+    ],
+    "secondaryMuscles": [
+      "quads",
+      "biceps"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Sit on the rower, strap in your feet and grab the handle.",
+      "Step:2 Start with your shins vertical and your arms straight.",
+      "Step:3 Drive with your legs first, then lean back and pull the handle to your ribs.",
+      "Step:4 Return in reverse order: arms, then torso, then legs.",
+      "Step:5 Keep the stroke long and let the rhythm settle."
+    ],
+    "source_name": "Rowing Machine",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "og-walking",
+    "name": "Treadmill Walk",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/walking.gif",
+    "targetMuscles": [
+      "quads"
+    ],
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "bodyParts": [
+      "quads"
+    ],
+    "equipment": [
+      "leverage machine"
+    ],
+    "instructions": [
+      "Step:1 Step onto the treadmill and set a comfortable walking speed.",
+      "Step:2 Stand tall and look ahead instead of down at your feet.",
+      "Step:3 Let your arms swing naturally rather than gripping the handrails.",
+      "Step:4 Roll through each step from heel to toe.",
+      "Step:5 Slow the belt down before stepping off the machine."
+    ],
+    "source_name": "Treadmill Walk",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "og-PSlvNMs",
+    "name": "Weighted Push-up",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/PSlvNMs.gif",
+    "targetMuscles": [
+      "pectorals"
+    ],
+    "secondaryMuscles": [
+      "triceps",
+      "front_delts"
+    ],
+    "bodyParts": [
+      "chest"
+    ],
+    "equipment": [
+      "weighted"
+    ],
+    "instructions": [
+      "Step:1 Get into a push-up position and have a partner place a weight plate on your upper back.",
+      "Step:2 Keep your body in a straight line from head to heels.",
+      "Step:3 Lower your chest to just above the floor.",
+      "Step:4 Push back up until your arms are straight.",
+      "Step:5 Keep the plate steady without letting your hips sag."
+    ],
+    "source_name": "Weighted Push-up",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "one-arm-dumbbell-row",
+    "name": "One-Arm Dumbbell Row",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/one-arm-dumbbell-row.gif",
+    "targetMuscles": [
+      "upper back",
+      "lats"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "rear_delts"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Put one knee and the same-side hand on a bench, with your back flat.",
+      "Step:2 Hold a dumbbell in the free hand with your arm hanging straight down.",
+      "Step:3 Pull the dumbbell up to your hip, driving your elbow past your ribs.",
+      "Step:4 Squeeze your back at the top without twisting your torso.",
+      "Step:5 Lower the dumbbell slowly until your arm is straight again."
+    ],
+    "source_name": "One-Arm Dumbbell Row",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "og-HMzLjXx",
+    "name": "Weighted Pull-up",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/HMzLjXx.gif",
+    "targetMuscles": [
+      "lats"
+    ],
+    "secondaryMuscles": [
+      "biceps",
+      "forearms"
+    ],
+    "bodyParts": [
+      "back"
+    ],
+    "equipment": [
+      "weighted"
+    ],
+    "instructions": [
+      "Step:1 Grab the pull-up bar with an overhand grip, slightly wider than shoulder-width apart.",
+      "Step:2 Hang from the bar with your arms fully extended and your body straight.",
+      "Step:3 Engage your back muscles and pull your body up towards the bar, keeping your elbows close to your body.",
+      "Step:4 Continue pulling until your chin is above the bar.",
+      "Step:5 Pause for a moment at the top, then slowly lower your body back down to the starting position."
+    ],
+    "source_name": "Weighted Pull-up",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "dumbbell-sumo-deadlift",
+    "name": "Dumbbell Sumo Deadlift",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/dumbbell-sumo-deadlift.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "quads",
+      "lower_back",
+      "adductors",
+      "traps",
+      "forearms"
+    ],
+    "bodyParts": [
+      "glutes"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand with your feet wide and your toes turned out.",
+      "Step:2 Hold one dumbbell with both hands between your legs.",
+      "Step:3 Push your hips back and bend your knees to lower the weight.",
+      "Step:4 Keep your chest up and the dumbbell close to your body.",
+      "Step:5 Drive through your heels to stand up and squeeze your glutes."
+    ],
+    "source_name": "Dumbbell Sumo Deadlift",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "og-aqvSOQE",
+    "name": "Cable Reverse Fly",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/aqvSOQE.gif",
+    "targetMuscles": [
+      "delts"
+    ],
+    "secondaryMuscles": [],
+    "bodyParts": [
+      "shoulders"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Set both pulleys at shoulder height and stand in the middle of the station.",
+      "Step:2 Take the left handle in your right hand and the right handle in your left, so the cables cross.",
+      "Step:3 Hold your arms out in front of you with a slight bend in the elbows.",
+      "Step:4 Pull your arms out and back until they line up with your shoulders.",
+      "Step:5 Let your arms come back together in front of you slowly."
+    ],
+    "source_name": "Cable Reverse Fly",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "og-HPlPoQA",
+    "name": "Cable Hammer Curl (With Rope)",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/HPlPoQA.gif",
+    "targetMuscles": [
+      "biceps"
+    ],
+    "secondaryMuscles": [
+      "forearms"
+    ],
+    "bodyParts": [
+      "biceps"
+    ],
+    "equipment": [
+      "cable"
+    ],
+    "instructions": [
+      "Step:1 Stand upright with your feet shoulder-width apart and a slight bend in your knees.",
+      "Step:2 Hold the cable rope attachment with an underhand grip, palms facing each other, and your arms fully extended.",
+      "Step:3 Keeping your upper arms stationary, exhale and curl the weights while contracting your biceps.",
+      "Step:4 Continue to raise the cable rope attachment until your biceps are fully contracted and the rope is at shoulder level.",
+      "Step:5 Hold the contracted position for a brief pause as you squeeze your biceps."
+    ],
+    "source_name": "Cable Hammer Curl (With Rope)",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "dumbbell-sumo-squat",
+    "name": "Dumbbell Sumo Squat",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/dumbbell-sumo-squat.gif",
+    "targetMuscles": [
+      "quads",
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "hamstrings",
+      "adductors"
+    ],
+    "bodyParts": [
+      "glutes"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Take a wide stance with your toes pointing out.",
+      "Step:2 Hold a dumbbell hanging between your legs with both hands.",
+      "Step:3 Keep your chest up and your back straight.",
+      "Step:4 Squat down until your thighs are parallel to the floor.",
+      "Step:5 Push through your heels and squeeze your glutes on the way up."
+    ],
+    "source_name": "Dumbbell Sumo Squat",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "reverse-lunge",
+    "name": "Reverse Lunge",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/reverse-lunge.gif",
+    "targetMuscles": [
+      "quads"
+    ],
+    "secondaryMuscles": [
+      "glutes",
+      "hamstrings",
+      "adductors",
+      "abductors"
+    ],
+    "bodyParts": [
+      "quads"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Stand tall with a dumbbell in each hand at your sides.",
+      "Step:2 Step one foot straight back, landing on the ball of the foot.",
+      "Step:3 Lower your back knee until it almost touches the floor.",
+      "Step:4 Keep your front shin vertical and your chest up.",
+      "Step:5 Push through the front heel to step back together."
+    ],
+    "source_name": "Reverse Lunge",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "dumbbell-hip-thrust",
+    "name": "Dumbbell Hip Thrust",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/dumbbell-hip-thrust.gif",
+    "targetMuscles": [
+      "glutes"
+    ],
+    "secondaryMuscles": [
+      "hamstrings"
+    ],
+    "bodyParts": [
+      "glutes"
+    ],
+    "equipment": [
+      "dumbbell"
+    ],
+    "instructions": [
+      "Step:1 Sit with your upper back on a bench and a dumbbell resting on your hips.",
+      "Step:2 Hold the dumbbell in place with both hands.",
+      "Step:3 Push through your heels and lift your hips until your body is level.",
+      "Step:4 Squeeze your glutes at the top for a second.",
+      "Step:5 Lower your hips under control without dropping them onto the floor."
+    ],
+    "source_name": "Dumbbell Hip Thrust",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "og-VBAWRPG",
+    "name": "Weighted Front Plank",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/VBAWRPG.gif",
+    "targetMuscles": [
+      "abs"
+    ],
+    "secondaryMuscles": [],
+    "bodyParts": [
+      "abdomen"
+    ],
+    "equipment": [
+      "weighted"
+    ],
+    "instructions": [
+      "Step:1 Start by lying face down on the floor.",
+      "Step:2 Place your forearms on the ground, with your elbows directly under your shoulders.",
+      "Step:3 Extend your legs straight out behind you, with your toes on the ground.",
+      "Step:4 Engage your core and lift your body off the ground, balancing on your forearms and toes.",
+      "Step:5 Keep your body in a straight line from your head to your heels."
+    ],
+    "source_name": "Weighted Front Plank",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
+  },
+  {
+    "id": "dead-hang-hold",
+    "name": "Dead Hang",
+    "gif": "https://owngym-assets.pages.dev/gifs/male/dead-hang-hold.gif",
+    "targetMuscles": [
+      "forearms"
+    ],
+    "secondaryMuscles": [
+      "lats",
+      "mid_back",
+      "front_delts",
+      "side_delts"
+    ],
+    "bodyParts": [
+      "forearm"
+    ],
+    "equipment": [
+      "body weight"
+    ],
+    "instructions": [
+      "Step:1 Grab a pull-up bar with an overhand grip, hands shoulder-width apart.",
+      "Step:2 Lift your feet and hang with straight arms.",
+      "Step:3 Let your shoulders stretch while keeping a light brace in your abs.",
+      "Step:4 Hold for the time you set, then step down under control."
+    ],
+    "source_name": "Dead Hang",
+    "attribution": "OwnGym exercise library (CC BY 4.0)"
   }
 ]
