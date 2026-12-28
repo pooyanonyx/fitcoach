@@ -27,7 +27,16 @@ async def link_action(cb: CallbackQuery, session: AsyncSession, auth: AuthContex
     back = [btn("⬅️ بازگشت به برنامه", f"prg:v:{p.id}:0")]
     sub_ends_at = await subs.active_until(session, coach.id)
     if action == "menu":
-        # یک تأیید ساده؛ سپس لینک ساخته یا لینک معتبر موجود دوباره استفاده می‌شود.
+        # اگر لینک معتبری از قبل هست، بدون پرسش دوباره همان را نشان بده.
+        url = plan_links.current_url(p, sub_ends_at)
+        if url:
+            state = (f"لینک فعال تا {fmt_date(plan_links.expires_at(p, sub_ends_at), True)}\n{url}")
+            rows = [[btn("🔗 نمایش / دریافت لینک", f"lnk:ok:{p.id}")]]
+            if p.share_token:
+                rows.append([btn("🚫 لغو لینک", f"lnk:off:{p.id}")])
+            rows += [[btn("🗑 حذف کامل برنامه", f"lnk:del:{p.id}")], back]
+            await show(cb, f"🔗 <b>لینک برنامه</b>\n{state}\n\n{plan_links.RULES}", kb(rows))
+            return
         if sub_ends_at is None or as_utc(sub_ends_at) <= utcnow():
             await cb.answer("برای ارسال برنامه، اشتراک را تمدید کنید.", show_alert=True)
             return

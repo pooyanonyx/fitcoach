@@ -922,32 +922,44 @@ function openExercisePicker(onConfirm) {
 
 /* ------------------------------------------------------------------ plan table / view / editor */
 async function openPlanLinkModal(p, refresh) {
-  // One simple confirmation, then the link is created (or the valid link is reused) at once.
-  if (!await confirmDialog({
-    title: 'ارسال برنامه',
-    text: `برنامه «${p.title}» برای ورزشکار ارسال شود؟`,
-    confirmText: 'ادامه',
-  })) return;
-  let link;
-  try {
-    link = await api(`plans/${p.id}/link`, 'POST');
-  } catch (x) {
-    toast(x.message || String(x), 'bad');
-    return;
-  }
-  openSheet((body, close) => {
-    const input = el('input', {value: link.url, readOnly: true, dir: 'ltr'});
-    body.append(
-      el('h3', {}, ico('upload'), 'ارسال برنامه'),
-      T('p', `برنامه «${p.title}» · فعال تا ${link.until}`, 'muted small'),
-      card(T('h4', 'لینک برنامه آماده است'), input,
+  openSheet(async (body, close) => {
+    const d = await api(`plans/${p.id}`);
+    const linkBox = el('div');
+    const showLink = (url, until) => {
+      const input = el('input', {value: url, readOnly: true, dir: 'ltr'});
+      linkBox.replaceChildren(card(T('h4', 'لینک برنامه آماده است'), T('p', 'فعال تا ' + until, 'muted small'), input,
         el('div', {className: 'btnrow'},
-          btn('کپی لینک', () => copyText(link.url, 'لینک کپی شد'), '', 'copy'),
-          btn('ارسال در تلگرام', () => shareUrl(link.url), 'alt', 'link'))),
-      btn('لغو لینک', async () => {
-        if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟ صفحه‌ی ورزشکار دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
-        await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
-      }, 'sm danger-text', 'ban'));
+          btn('کپی لینک', () => copyText(url, 'لینک کپی شد'), '', 'copy'),
+          btn('ارسال در تلگرام', () => shareUrl(url), 'alt', 'link'),
+          btn('لغو لینک', async () => {
+            if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟ صفحه‌ی ورزشکار دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
+            await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
+          }, 'sm danger-text', 'ban'))));
+    };
+    body.append(el('div', {}, el('h3', {}, ico('upload'), `ارسال برنامه «${d.title}»`),
+      d.link_url ? T('p', 'لینک فعال تا ' + d.until, 'tag ok') : T('p', 'لینکی ساخته نشده است.', 'muted small')));
+    if (d.link_url) {
+      // Reuse the valid existing link instead of asking to create it again.
+      showLink(d.link_url, d.until);
+    } else {
+      body.append(el('div', {className: 'btnrow'},
+        btn('ساخت لینک عمومی و اشتراک‌گذاری', async () => {
+          if (!await confirmDialog({title: 'ساخت لینک', text: (me.linkRules || '') + '\nلینک همیشه آخرین نسخه‌ی ذخیره‌شده را نشان می‌دهد. ادامه می‌دهید؟', confirmText: 'ادامه'})) return;
+          let created;
+          try {
+            created = await api(`plans/${p.id}/link`, 'POST');
+          } catch (x) {
+            toast(x.message || String(x), 'bad');
+            return;
+          }
+          showLink(created.url, created.until);
+        }, 'wide', 'upload'),
+        d.has_link ? btn('لغو لینک', async () => {
+          if (!await confirmDialog({title: 'لغو لینک', text: 'لینک لغو شود؟', confirmText: 'بله', danger: true})) return;
+          await api(`plans/${p.id}/link`, 'DELETE'); close(); refresh();
+        }, 'alt', 'ban') : null));
+    }
+    body.append(linkBox);
   });
 }
 async function deletePlanFlow(p, refresh) {
