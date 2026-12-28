@@ -384,13 +384,13 @@ const reload = async (k) => { await refreshMe(); route(k || tab || HOME[roleKey(
 
 /* ------------------------------------------------------------------ shared components */
 function subStatus(cls = '', {none = 'اشتراک فعال ندارید.', expiredSuffix = ''} = {}) {
-  const active = !!me.subscriptionActive, demoOnly = !active && !!me.demoActive;
-  const text = active
-    ? `${me.demoActive ? 'دوره‌ی آزمایشی' : 'اشتراک'} فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}`
-    : demoOnly ? `دوره‌ی آزمایشی فعال تا ${me.demoExpiresAt} (${fa(me.demoDaysLeft)} روز مانده)`
+  const active = !!me.subscriptionActive, demoActive = !!me.demoActive;
+  const text = demoActive
+    ? `دوره‌ی آزمایشی فعال تا ${me.demoExpiresAt} (${fa(me.demoDaysLeft)} روز مانده)`
+    : active ? `اشتراک فعال تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز مانده)' : ''}`
     : me.subscription ? `اشتراک منقضی از ${me.subscription}${expiredSuffix}` : none;
   return el('p', {className: ('iclab' + (cls ? ' ' + cls : '')).trim()},
-    ico(active || demoOnly ? 'check' : 'ban'), T('span', text));
+    ico(active || demoActive ? 'check' : 'ban'), T('span', text));
 }
 function priceLines(i) {
   const line = (label, value) => el('div', {className: 'checkout-row'}, T('span', label), T('span', value));
@@ -1110,17 +1110,19 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
         T('p', mode === 'edit' ? 'ویرایش تمرین و تغذیه با هم، فقط یک بار ۱ اعتبار مصرف می‌کند.'
           : 'تمرین و تغذیه در یک برنامه ذخیره می‌شوند و فقط ۱ اعتبار مصرف می‌شود.', 'muted')));
       // section switch: workout / nutrition
-      const secTabs = el('div', {className: 'scroll-x editor-sessions'});
+      const secTabs = el('div', {className: 'plan-sec-tabs', role: 'tablist', 'aria-label': 'نوع برنامه'});
       const workoutPane = el('div', {className: 'editor-pane'});
       const nutritionPane = el('div', {className: 'editor-pane'});
       let section = 'workout';
-      const wTab = el('button', {type: 'button', className: 'on'}, 'برنامه‌ی تمرینی');
-      const nTab = el('button', {type: 'button'}, 'برنامه‌ی غذایی');
+      const wTab = el('button', {type: 'button', className: 'plan-sec-tab on', role: 'tab'}, 'برنامه‌ی تمرینی');
+      const nTab = el('button', {type: 'button', className: 'plan-sec-tab', role: 'tab'}, 'برنامه‌ی غذایی');
       const applySection = () => {
         workoutPane.hidden = section !== 'workout';
         nutritionPane.hidden = section !== 'nutrition';
-        wTab.className = section === 'workout' ? 'on' : '';
-        nTab.className = section === 'nutrition' ? 'on' : '';
+        wTab.classList.toggle('on', section === 'workout');
+        nTab.classList.toggle('on', section === 'nutrition');
+        wTab.setAttribute('aria-selected', String(section === 'workout'));
+        nTab.setAttribute('aria-selected', String(section === 'nutrition'));
         const wCount = state.sessions.reduce((n, s) => n + s.items.length, 0);
         wTab.textContent = `برنامه‌ی تمرینی (${fa(wCount)})`;
         nTab.textContent = `برنامه‌ی غذایی (${fa(state.nutrition.meals.length)} وعده)`;

@@ -37,6 +37,7 @@ async def _purge_plans(bot, session, settings, storage, now) -> None:
 
 
 async def _purge_demos(bot, session, settings, storage, now) -> None:
+    await cleanup_service.reconcile_demos(session, now)
     for _coach_id, demo_tg in await cleanup_service.purge_expired_demos(session, storage, now):
         await safe_send(bot, demo_tg,
                         "⏰ دوره‌ی آزمایشی ۳ روزه‌ی شما به پایان رسید و داده‌های آزمایشی (برنامه‌ها، ورزشکاران و "

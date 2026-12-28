@@ -56,6 +56,21 @@ async def test_cleanup_spares_coach_already_granted_days_before_this_fix(session
     assert await _after_demo(session, tmp_path) == []
 
 
+async def test_stale_active_demo_is_converted_when_paid_days_exist(session):
+    """Old rows: paid days were added while the demo was still marked active."""
+    from app.database.models import Subscription
+    c = await _coach(session, demo_days=3)
+    session.add(Subscription(coach_id=c.id, plan=Plan.MANUAL, starts_at=utcnow(),
+                             ends_at=utcnow() + timedelta(days=5)))
+    await session.flush()
+    assert (await subs.status_snapshot(session, c))["demo_active"] is True
+    assert await cleanup_service.reconcile_demos(session) == 1
+    assert c.demo_converted_at is not None and c.demo_expires_at is None
+    snap = await subs.status_snapshot(session, c)
+    assert snap["demo_active"] is False and snap["active"] is True
+    assert await cleanup_service.reconcile_demos(session) == 0   # idempotent
+
+
 async def test_cleanup_waits_while_a_receipt_is_under_review(session, tmp_path):
     c = await _coach(session, demo_days=3)
     session.add(Invoice(coach_id=c.id, plan=Plan.MONTHLY, amount=1, status=InvoiceStatus.RECEIPT_SENT,

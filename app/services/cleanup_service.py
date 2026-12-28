@@ -60,6 +60,25 @@ async def purge_plans(session: AsyncSession, now=None) -> int:
     return n
 
 
+async def reconcile_demos(session: AsyncSession, now=None) -> int:
+    """Repair old demo rows: an active paid subscription makes the account permanent.
+
+    Earlier admin grants added a non-TRIAL subscription without marking the demo converted,
+    so the old demo expiry stayed visible and could affect access. Safe to run repeatedly.
+    """
+    now = now or utcnow()
+    paid = (select(Subscription.id).where(
+        Subscription.coach_id == Coach.id, Subscription.plan != Plan.TRIAL,
+        Subscription.ends_at > now).exists())
+    rows = (await session.execute(
+        select(Coach).where(Coach.demo_expires_at.is_not(None), Coach.demo_expires_at > now,
+                            Coach.demo_cleaned_at.is_(None), Coach.demo_converted_at.is_(None), paid)
+    )).scalars().all()
+    for coach in rows:
+        await subscription_service.convert_demo(session, coach.id, via="reconcile")
+    return len(rows)
+
+
 async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=None) -> list[tuple[int, int]]:
     """پایان دوره‌ی آزمایشی دعوت: حذف کامل داده‌های مالکیت مربی آزمایشی.
 
