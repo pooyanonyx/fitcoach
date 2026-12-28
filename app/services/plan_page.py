@@ -339,7 +339,7 @@ def _num(value) -> str:
     return _fa(str(int(num)) if num.is_integer() else f"{num:.1f}")
 
 
-def _nutrition_html(n, *, wrap: bool = True) -> str:
+def _nutrition_html(n, *, wrap: bool = True, heading: bool = True) -> str:
     """بخش «برنامه غذایی» صفحه‌ی عمومی: اهداف، راهنماها، وعده‌ها و جمع درشت‌مغذی‌ها."""
     data = nutrition_service.as_dict(n)
     inner = []
@@ -349,14 +349,18 @@ def _nutrition_html(n, *, wrap: bool = True) -> str:
         or data["protein_g"] is not None or data["carbs_g"] is not None
         or data["fat_g"] is not None or data["water_ml"] is not None)
     if not has_data:
-        empty = ('<section><h2>برنامه غذایی</h2>'
-                 '<p class="missing">برای این برنامه هنوز برنامه‌ی غذایی ثبت نشده است.</p></section>')
+        empty = ('<p class="missing">برای این برنامه هنوز برنامه‌ی غذایی ثبت نشده است.</p>' if not heading
+                 else '<section><h2>برنامه غذایی</h2>'
+                      '<p class="missing">برای این برنامه هنوز برنامه‌ی غذایی ثبت نشده است.</p></section>')
         return f'<div class="panel-nutrition">{empty}</div>' if wrap else empty
-    head = f'<div class="nutr-head"><h2 dir="auto">{escape(data["title"] or "برنامه‌ی غذایی")}</h2>'
-    if data["goal_label"]:
-        head += f'<span class="badge">{escape(data["goal_label"])}</span>'
-    head += '</div>'
-    inner.append(head)
+    if heading:
+        head = f'<div class="nutr-head"><h2 dir="auto">{escape(data["title"] or "برنامه‌ی غذایی")}</h2>'
+        if data["goal_label"]:
+            head += f'<span class="badge">{escape(data["goal_label"])}</span>'
+        head += '</div>'
+        inner.append(head)
+    elif data["goal_label"]:
+        inner.append(f'<p><span class="badge">{escape(data["goal_label"])}</span></p>')
     targets = [(label, value) for label, value in (
         ("کالری هدف", _num(data["daily_calories"]) if data["daily_calories"] is not None else ""),
         ("پروتئین", f'{_num(data["protein_g"])} گرم' if data["protein_g"] is not None else ""),
@@ -457,7 +461,8 @@ def footer_html() -> str:
             '<span>FitCoach · همراه تمرین شما</span></span></footer>')
 
 
-def page_shell(*, title: str, body_class: str, header: str, main: str, script: bool = False) -> str:
+def page_shell(*, title: str, body_class: str, header: str, main: str, script: bool = False,
+               extra_css: str = "") -> str:
     csp = ("default-src 'none'; img-src 'self'; media-src 'self'; font-src 'self'; "
            "style-src 'unsafe-inline'; base-uri 'none'"
            + ("; script-src 'self'" if script else ""))
@@ -467,7 +472,7 @@ def page_shell(*, title: str, body_class: str, header: str, main: str, script: b
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
         f'<meta name="theme-color" content="#0f766e">'
-        f'<title>{escape(title)}</title><style>{_font_faces()}{CSS}</style></head>'
+        f'<title>{escape(title)}</title><style>{_font_faces()}{CSS}{extra_css}</style></head>'
         f'<body class="{body_class}">'
         + header
         + f'<main class="shell">{main}</main>'

@@ -323,7 +323,7 @@ async def render(session: AsyncSession, storage: LocalStorage, cycle: TrainingCy
             # Nutrition card for this week.
             if nutrition is not None:
                 nplan = await nutrition_service.current(session, nutrition.id)
-                nhtml = plan_page._nutrition_html(nplan, wrap=False)
+                nhtml = plan_page._nutrition_html(nplan, wrap=False, heading=False)
                 parts.append(
                     '<section class="week-card nutrition">'
                     f'<div class="wc-head"><span class="wc-ic">{plan_page.icon("food")}</span>'
@@ -368,4 +368,4 @@ async def render(session: AsyncSession, storage: LocalStorage, cycle: TrainingCy
     header = plan_page.brand_header(token, subtitle="چرخه‌ی تمرینی حرفه‌ای",
                                     title=escape(cycle.title), meta_html=meta_html, contacts=contacts)
     return plan_page.page_shell(title=cycle.title, body_class="cycle-page", header=header,
-                                main=main, script=True)
+                                main=main, script=True, extra_css=CYCLE_CSS)
