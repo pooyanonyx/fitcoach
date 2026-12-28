@@ -85,7 +85,7 @@ python run.py
 **systemd:** `deploy/fitcoach.service` را کپی و مسیرها را تنظیم کنید؛ `APP_ENV=production` و `DATABASE_URL` پستگرس.
 - در production فقط PostgreSQL پذیرفته می‌شود و `PAYMENT_SIMULATION` باید خاموش باشد.
 - حالت polling است؛ فقط **یک** نمونه از ربات را اجرا کنید. FSM در حافظه است (با ری‌استارت گفتگوی نیمه‌کاره لغو می‌شود؛ پیش‌نویس برنامه‌ها در دیتابیس می‌مانند).
-- **بکاپ:** SQLite: `python scripts/backup.py` (cron)؛ پیش از هر مهاجرت خودکار هم یک کپی در `STORAGE_ROOT/backups` ساخته می‌شود. PostgreSQL: `pg_dump` + بکاپ پوشه‌ی `storage/` (رسانه و رسیدها). راهنمای کامل ساخت، مهاجرت، بکاپ و بازیابی: [docs/DATABASE.md](docs/DATABASE.md).
+- **بکاپ:** بکاپ خودکار روزانه در `STORAGE_ROOT/backups` فقط یک نسخه‌ی سالم نگه می‌دارد (`fitcoach-latest.sqlite3` یا `fitcoach-latest.dump`). نسخه‌ی جدید اول ساخته و بررسی می‌شود و فقط بعد از موفقیت جای قبلی را می‌گیرد؛ اگر بکاپ جدید خطا بدهد، آخرین بکاپ سالم دست‌نخورده می‌ماند. پیش از هر مهاجرت خودکار هم یک کپی جداگانه در همان پوشه ساخته می‌شود. بکاپ کامل دستی (دیتابیس + رسانه): `python scripts/backup.py`. راهنمای کامل ساخت، مهاجرت، بکاپ و بازیابی: [docs/DATABASE.md](docs/DATABASE.md).
 - **مهاجرت امن:** دیتابیس خالی خودکار با آخرین ساختار ساخته می‌شود. دیتابیس موجود با `AUTO_MIGRATE=true` فقط وقتی به‌روز می‌شود که مهاجرت‌ها غیرمخرب باشند؛ مهاجرت مخرب (حذف جدول/ستون یا داده) خودکار اجرا نمی‌شود و تأیید دستی می‌خواهد (`ALLOW_DESTRUCTIVE_MIGRATIONS=true` یا اجرای دستی `alembic upgrade head` پس از بکاپ).
 - توکن لو رفت؟ در BotFather `/revoke`.
 

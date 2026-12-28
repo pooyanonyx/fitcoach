@@ -62,7 +62,7 @@ def test_single_head_fresh_install_and_upgrade_keeps_rows(monkeypatch, tmp_path)
     con = sqlite3.connect(old)
     assert con.execute("select count(*) from users").fetchone()[0] == 1
     assert con.execute("select balance from wallets").fetchone()[0] == 150000
-    assert con.execute("select version_num from alembic_version").fetchone()[0] == "x8a9b0c1d2e3"
+    assert con.execute("select version_num from alembic_version").fetchone()[0] == "a1b2c3d4e5f6"
     con.close()
 
 

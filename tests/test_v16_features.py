@@ -462,7 +462,7 @@ def test_migration_preserves_existing_invoice_and_program_rows(tmp_path, monkeyp
     c.close()
     command.upgrade(cfg, "head")
     c = sqlite3.connect(db)
-    assert c.execute("select version_num from alembic_version").fetchone()[0] == "x8a9b0c1d2e3"
+    assert c.execute("select version_num from alembic_version").fetchone()[0] == "a1b2c3d4e5f6"
     assert c.execute("select title, athlete_name, athlete_weight from programs where id=?", (pid,)).fetchone() == ("Old Plan", None, None)
     inv = c.execute("select amount, status, credits, wallet_used, original_amount from invoices where id=?", (iid,)).fetchone()
     assert inv == (90000, "APPROVED", 0, 0, None)

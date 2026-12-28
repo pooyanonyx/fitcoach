@@ -123,7 +123,7 @@ def _submenu_rows(key: str) -> tuple[str, list] | None:
     if key == "settings":
         return ("<b>⚙️ تنظیمات</b>", [
             [btn("🔧 تنظیمات ربات و محدودیت‌ها", "adm:sg"), btn("💳 تنظیمات پرداخت", "adm:pg")],
-            [btn("📦 محصولات", "af:p")],
+            [btn("🔔 اعلان‌ها و یادآوری‌ها", "adm:ng"), btn("📦 محصولات", "af:p")],
             _home_row(),
         ])
     return None

@@ -67,7 +67,9 @@ async def database_is_migrated(engine: AsyncEngine) -> bool:
                     and db.has_table("wallet_transactions") and db.has_table("referrals")
                     and db.has_table("products") and db.has_table("discount_codes")
                     and db.has_table("discount_redemptions") and db.has_table("export_quotas")
-                    and db.has_table("activity_events") and any(
+                    and db.has_table("activity_events") and db.has_table("notifications")
+                    and db.has_table("plan_link_visits") and db.has_table("training_cycles")
+                    and db.has_table("cycle_phases") and db.has_table("cycle_weeks") and any(
                         c["name"] == "public_token" for c in db.get_columns("exercises")) and any(
                         c["name"] == "notes" for c in db.get_columns("program_days")) and any(
                         c["name"] == "share_active_at" for c in db.get_columns("programs")) and any(
@@ -75,6 +77,9 @@ async def database_is_migrated(engine: AsyncEngine) -> bool:
                         c["name"] == "wallet_used" for c in db.get_columns("invoices")) and any(
                         c["name"] == "referral_code" for c in db.get_columns("coaches")) and any(
                         c["name"] == "discount_code_id" for c in db.get_columns("invoices")) and any(
-                        c["name"] == "referred_reward" for c in db.get_columns("referrals")))
+                        c["name"] == "referred_reward" for c in db.get_columns("referrals")) and any(
+                        c["name"] == "is_template" for c in db.get_columns("programs")) and any(
+                        c["name"] == "cycle_id" for c in db.get_columns("programs")) and any(
+                        c["name"] == "brand_color" for c in db.get_columns("coaches")))
 
         return await conn.run_sync(ready)

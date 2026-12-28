@@ -351,6 +351,10 @@ class Program(Base):
     status: Mapped[ProgramStatus] = mapped_column(
         _enum(ProgramStatus), default=ProgramStatus.DRAFT, index=True
     )
+    # قالب قابل‌استفاده‌ی مربی: برنامه‌ی ذخیره‌شده‌ای که در فهرست برنامه‌ها دیده نمی‌شود و اعتبار مصرف نمی‌کند.
+    is_template: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+    # برنامه‌ی داخلی چرخه‌ی تمرینی: در فهرست برنامه‌های عادی دیده نمی‌شود و با حذف چرخه پاک می‌شود.
+    cycle_id: Mapped[int | None] = mapped_column(ForeignKey("training_cycles.id"), index=True, nullable=True)
     created_at: Mapped[datetime] = _ts()
     share_token: Mapped[str | None] = mapped_column(String(32), unique=True)
     # آخرین بازدید انسانی؛ ۱۰ روز بی‌بازدیدی برنامه را منقضی می‌کند. پایان اشتراک مربی + ۷ روز مهلت تمدید ملاک حذف است.
@@ -389,6 +393,54 @@ class ProgramDay(Base):
     position: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(80))
     notes: Mapped[str | None] = mapped_column(Text)  # راهنمای اجرای این جلسه
+
+
+class TrainingCycle(Base):
+    """چرخه‌ی تمرینی حرفه‌ای: فازها و هفته‌های مستقل از برنامه‌های عادی."""
+
+    __tablename__ = "training_cycles"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    coach_id: Mapped[int] = mapped_column(ForeignKey("coaches.id"), index=True)
+    title: Mapped[str] = mapped_column(String(120))
+    notes: Mapped[str | None] = mapped_column(Text)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    created_at: Mapped[datetime] = _ts()
+    share_token: Mapped[str | None] = mapped_column(String(32), unique=True)
+    share_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class CyclePhase(Base):
+    """فاز چرخه: عنوان، هدف و توضیح؛ هفته‌ها با phase_id به آن وصل می‌شوند."""
+
+    __tablename__ = "cycle_phases"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cycle_id: Mapped[int] = mapped_column(ForeignKey("training_cycles.id"), index=True)
+    title: Mapped[str] = mapped_column(String(120))
+    objective: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _ts()
+
+
+class CycleWeek(Base):
+    """هفته‌ی چرخه؛ می‌تواند داخل فاز یا مستقل باشد و برنامه‌ی تمرینی/غذایی داشته باشد."""
+
+    __tablename__ = "cycle_weeks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cycle_id: Mapped[int] = mapped_column(ForeignKey("training_cycles.id"), index=True)
+    phase_id: Mapped[int | None] = mapped_column(ForeignKey("cycle_phases.id"), index=True, nullable=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    title: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    notes: Mapped[str | None] = mapped_column(Text)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    program_id: Mapped[int | None] = mapped_column(ForeignKey("programs.id"), index=True, nullable=True)
+    nutrition_program_id: Mapped[int | None] = mapped_column(ForeignKey("programs.id"), index=True, nullable=True)
+    created_at: Mapped[datetime] = _ts()
 
 
 class ProgramItem(Base):

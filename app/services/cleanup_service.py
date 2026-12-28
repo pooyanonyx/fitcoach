@@ -9,11 +9,11 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
-    NutritionItem, NutritionMeal, NutritionPlan,
-    ActivationCode, Athlete, CodeStatus, Coach, CoachAthlete, Exercise, Invoice, Program, ProgramDay, ProgramItem,
-    InvoiceStatus, Plan, Role, Subscription, User, WorkoutLog,
+    NutritionItem, NutritionMeal, NutritionPlan, PlanLinkVisit,
+    ActivationCode, Athlete, CodeStatus, Coach, CoachAthlete, CyclePhase, CycleWeek, Exercise, Invoice, Program,
+    ProgramDay, ProgramItem, InvoiceStatus, Plan, Role, Subscription, TrainingCycle, User, WorkoutLog,
 )
-from app.services import plan_links, subscription_service
+from app.services import cycle_service, plan_links, subscription_service
 from app.services.storage import LocalStorage
 from app.utils.dates import as_utc, utcnow
 
@@ -22,7 +22,7 @@ ORPHAN_AGE = timedelta(hours=24)   # فایل تازه ممکن است هنوز 
 NOTICE = ("برنامه‌ها تا پایان اشتراک مربی فعال می‌مانند؛ اگر ۱۰ روز بازدید انسانی نداشته باشند منقضی و حذف می‌شوند. "
           "با پایان اشتراک، لینک‌های عمومی فوراً غیرفعال می‌شوند و مربی ۷ روز برای تمدید فرصت دارد؛ "
           "با تمدید، برنامه‌ها و لینک‌ها دوباره فعال می‌شوند و در غیر این صورت پس از این مهلت برای همیشه حذف می‌شوند و اعتبار برنمی‌گردد.")
-FOLDERS = ("receipts", "exports", "exercises/gifs", "exercises/videos", "exercises/images")
+FOLDERS = ("receipts", "exports", "branding", "exercises/gifs", "exercises/videos", "exercises/images")
 
 
 def expired(p: Program, sub_ends_at, now=None) -> bool:
@@ -47,7 +47,7 @@ async def purge_plans(session: AsyncSession, now=None) -> int:
     rows = (await session.execute(
         select(Program, ends.c.ends_at)
         .outerjoin(ends, ends.c.coach_id == Program.coach_id)
-        .where(or_(
+        .where(Program.is_template.is_(False), Program.cycle_id.is_(None), or_(
             and_(or_(ends.c.ends_at.is_(None), ends.c.ends_at > now), last_activity <= idle_cutoff),
             and_(ends.c.ends_at.is_not(None), ends.c.ends_at <= grace_cutoff),
         ))
@@ -57,6 +57,29 @@ async def purge_plans(session: AsyncSession, now=None) -> int:
         if expired(p, sub_ends_at, now):
             await plan_links.delete_plan(session, p)   # لینک و برنامه با هم؛ اعتبار برنمی‌گردد
             n += 1
+    # Training cycles follow the same subscription, idle and renewal-grace lifecycle.
+    cycle_activity = func.coalesce(TrainingCycle.share_active_at, TrainingCycle.created_at)
+    cycle_rows = (await session.execute(
+        select(TrainingCycle, ends.c.ends_at)
+        .outerjoin(ends, ends.c.coach_id == TrainingCycle.coach_id)
+        .where(or_(
+            and_(or_(ends.c.ends_at.is_(None), ends.c.ends_at > now), cycle_activity <= idle_cutoff),
+            and_(ends.c.ends_at.is_not(None), ends.c.ends_at <= grace_cutoff),
+        ))
+    )).all()
+    for c, sub_ends_at in cycle_rows:
+        if expired(c, sub_ends_at, now):
+            await cycle_service.delete_cycle(session, c)
+            n += 1
+    # Templates stay while the subscription is valid, and are removed only after the renewal grace ends.
+    tpl_rows = (await session.execute(
+        select(Program).outerjoin(ends, ends.c.coach_id == Program.coach_id)
+        .where(Program.is_template.is_(True), Program.cycle_id.is_(None), ends.c.ends_at.is_not(None),
+               ends.c.ends_at <= grace_cutoff)
+    )).scalars().all()
+    for p in tpl_rows:
+        await plan_links.delete_plan(session, p)
+        n += 1
     return n
 
 
@@ -118,6 +141,9 @@ async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=
             select(Athlete.user_id).where(Athlete.id.in_(athlete_ids)))).scalars()) if athlete_ids else []
         program_ids = list((await session.execute(
             select(Program.id).where(Program.coach_id == coach.id))).scalars())
+        cycle_ids = select(TrainingCycle.id).where(TrainingCycle.coach_id == coach.id)
+        # Weeks point at programs; remove weeks before programs, then remove cycles after programs.
+        await session.execute(delete(CycleWeek).where(CycleWeek.cycle_id.in_(cycle_ids)))
         if program_ids or athlete_ids:
             cond = []
             if program_ids:
@@ -131,9 +157,12 @@ async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=
             await session.execute(delete(NutritionItem).where(NutritionItem.meal_id.in_(meal_ids)))
             await session.execute(delete(NutritionMeal).where(NutritionMeal.nutrition_id.in_(plan_ids)))
             await session.execute(delete(NutritionPlan).where(NutritionPlan.program_id.in_(program_ids)))
+            await session.execute(delete(PlanLinkVisit).where(PlanLinkVisit.program_id.in_(program_ids)))
             await session.execute(delete(ProgramItem).where(ProgramItem.program_id.in_(program_ids)))
             await session.execute(delete(ProgramDay).where(ProgramDay.program_id.in_(program_ids)))
             await session.execute(delete(Program).where(Program.id.in_(program_ids)))
+        await session.execute(delete(CyclePhase).where(CyclePhase.cycle_id.in_(cycle_ids)))
+        await session.execute(delete(TrainingCycle).where(TrainingCycle.coach_id == coach.id))
         # دعوت‌نامه‌های استفاده‌نشده نباید ورزشکار جدید را به حساب پاک‌شده وصل کنند.
         await session.execute(update(ActivationCode).where(
             ActivationCode.coach_id == coach.id, ActivationCode.status == CodeStatus.ACTIVE)
@@ -145,6 +174,8 @@ async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=
             await session.execute(update(User).where(User.id.in_(athlete_user_ids), User.role == Role.ATHLETE)
                                   .values(role=None))
         # فقط حرکات اختصاصیِ همین مربی؛ کتابخانه‌ی مرکزی (coach_id خالی) دست نمی‌خورد.
+        if coach.logo_path:
+            files_to_delete.append(coach.logo_path)
         own = (await session.execute(select(Exercise).where(Exercise.coach_id == coach.id))).scalars().all()
         for ex in own:
             for rel in (ex.gif_path, ex.video_path, ex.image_path, ex.media_path):
@@ -166,7 +197,8 @@ async def purge_orphans(session: AsyncSession, storage: LocalStorage, now=None) 
     """فایلِ بدون ارجاع در دیتابیس و قدیمی‌تر از ۲۴ ساعت. فایل‌های ارجاع‌شده (کتابخانه، رسید) هرگز حذف نمی‌شوند."""
     now = now or utcnow()
     used: set[str] = set()
-    for col in (Invoice.receipt_path, Exercise.gif_path, Exercise.video_path, Exercise.image_path, Exercise.media_path):
+    for col in (Invoice.receipt_path, Coach.logo_path, Exercise.gif_path, Exercise.video_path,
+                Exercise.image_path, Exercise.media_path):
         used |= {r for (r,) in (await session.execute(select(col).where(col.is_not(None)))).all()}
     n = 0
     for folder in FOLDERS:

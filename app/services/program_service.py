@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import (
     Athlete, CoachAthlete, Exercise, Program, ProgramDay, ProgramItem, ProgramStatus, WorkoutLog,
 )
-from app.services import credit_service, nutrition_service
+from app.services import credit_service, exercise_service as es, nutrition_service, settings_service as cfg
 from app.utils.dates import as_utc, utcnow
 
 MAX_ITEMS = 60
@@ -20,6 +20,7 @@ NOTES_MAX = 1000
 ITEM_NOTES_MAX = 500
 MAX_SESSIONS = 10
 SESSION_TITLE_MAX = 80
+MAX_TEMPLATES = 20
 _FA = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 
@@ -44,9 +45,16 @@ async def create_draft(session: AsyncSession, coach_id: int, athlete_id: int | N
     return p
 
 
-async def get_for_coach(session: AsyncSession, coach_id: int, program_id: int, *, fresh=False) -> Program | None:
+async def get_for_coach(session: AsyncSession, coach_id: int, program_id: int, *, fresh=False,
+                        include_templates: bool = False, include_cycle_assets: bool = False) -> Program | None:
     p = await session.get(Program, program_id, populate_existing=fresh)
-    return p if p and p.coach_id == coach_id else None
+    if not p or p.coach_id != coach_id:
+        return None
+    if not include_templates and p.is_template:
+        return None
+    if not include_cycle_assets and p.cycle_id is not None:
+        return None
+    return p
 
 
 # ---------------- هویت ورزشکار برنامه ----------------
@@ -85,15 +93,19 @@ async def set_athlete_info(session: AsyncSession, p: Program, *, name: str | Non
 
 
 async def charge_edit(session: AsyncSession, p: Program, token: str | None = None) -> bool:
-    """مصرف ۱ اعتبار برای یک ویرایش موفق برنامه‌ی ذخیره‌شده؛ با ref یکتا idempotent است.
+    """مصرف هزینه‌ی تنظیم‌شده برای یک ویرایش موفق برنامه‌ی ذخیره‌شده؛ با ref یکتا idempotent است.
 
-    اگر موجودی کافی نباشد ProgramError می‌دهد. برای برنامه‌ی در حال ساخت (تأییدنشده) چیزی مصرف نمی‌شود.
+    اگر موجودی کافی نباشد ProgramError می‌دهد. هزینه‌ی صفر رایگان است. برای برنامه‌ی در حال ساخت چیزی مصرف نمی‌شود.
     """
     if p.confirmed_at is None:
         return False
+    cost = int(await cfg.get_value(session, "cost_plan_edit"))
+    if cost <= 0:
+        return False
     ref = "edit:" + (p.id and str(p.id)) + ":" + (token or f"{utcnow().timestamp():.6f}")
-    if not await credit_service.consume(session, p.coach_id, ref[:60]):
-        raise InsufficientCreditError("برای ویرایش این برنامه ۱ اعتبار لازم است. " + credit_service.RULES)
+    if not await credit_service.consume(session, p.coach_id, ref[:60], amount=cost):
+        raise InsufficientCreditError(
+            f"برای ویرایش این برنامه {credit_service._cost_text(cost)} لازم است. " + await credit_service.rules(session))
     return True
 
 
@@ -121,13 +133,8 @@ async def update_athlete_info(session: AsyncSession, p: Program, *, name: str, w
     return charged
 
 
-async def copy_plan(session: AsyncSession, coach_id: int, source: Program) -> Program:
-    """کپی برنامه به پیش‌نویس تازه‌ی تأییدنشده؛ مصرف اعتبار هنگام «تأیید و ذخیره» انجام می‌شود."""
-    title = (source.title[:112] + " (کپی)").strip() if source.title else "برنامه جدید"
-    p = await create_draft(session, coach_id, None, title)
-    p.notes = source.notes
-    p.athlete_name, p.athlete_weight = source.athlete_name, source.athlete_weight
-    p.athlete_height, p.athlete_notes = source.athlete_height, source.athlete_notes
+async def _copy_content(session: AsyncSession, p: Program, source: Program) -> None:
+    """Copy sessions, exercises and nutrition from source into a draft program."""
     if source.days:
         await set_session_count(session, p, len(source.days))
         for i, (_, day, items) in enumerate(sessions(source, with_empty=True)):
@@ -152,7 +159,59 @@ async def copy_plan(session: AsyncSession, coach_id: int, source: Program) -> Pr
                               rest_seconds=it.rest_seconds, notes=it.notes)
     await nutrition_service.copy(session, source, p)
     await session.flush()
+
+
+async def copy_plan(session: AsyncSession, coach_id: int, source: Program) -> Program:
+    """کپی برنامه به پیش‌نویس تازه‌ی تأییدنشده؛ مصرف اعتبار هنگام «تأیید و ذخیره» انجام می‌شود."""
+    title = (source.title[:112] + " (کپی)").strip() if source.title else "برنامه جدید"
+    p = await create_draft(session, coach_id, None, title)
+    p.notes = source.notes
+    p.athlete_name, p.athlete_weight = source.athlete_name, source.athlete_weight
+    p.athlete_height, p.athlete_notes = source.athlete_height, source.athlete_notes
+    await _copy_content(session, p, source)
     return p
+
+
+# ---------------- reusable templates ----------------
+async def save_as_template(session: AsyncSession, coach_id: int, source: Program) -> Program:
+    """Save a plan snapshot as a reusable template. Templates cost no credit and are not listed as plans."""
+    if source.coach_id != coach_id or source.is_template:
+        raise ProgramError("برنامه‌ی مبدأ پیدا نشد.")
+    nutrition = await nutrition_service.current(session, source.id)
+    if not source.items and not nutrition_service.has_content(nutrition):
+        raise ProgramError("این برنامه محتوایی برای ذخیره به‌عنوان قالب ندارد.")
+    count = (await session.execute(select(func.count()).select_from(Program).where(
+        Program.coach_id == coach_id, Program.is_template.is_(True)))).scalar_one()
+    if count >= MAX_TEMPLATES:
+        raise ProgramError(f"حداکثر {MAX_TEMPLATES} قالب ذخیره می‌شود؛ یک قالب قدیمی را حذف کنید.")
+    title = " ".join((source.title or "").split())[:120] or "قالب برنامه"
+    p = await create_draft(session, coach_id, None, title)
+    p.notes = source.notes
+    p.is_template = True
+    p.status = ProgramStatus.ACTIVE
+    p.confirmed_at = utcnow()
+    await _copy_content(session, p, source)
+    await session.flush()
+    return p
+
+
+async def list_templates(session: AsyncSession, coach_id: int) -> list[Program]:
+    return list((await session.execute(
+        select(Program).where(Program.coach_id == coach_id, Program.is_template.is_(True))
+        .order_by(Program.updated_at.desc(), Program.id.desc()).limit(50))).scalars().all())
+
+
+async def get_template(session: AsyncSession, coach_id: int, template_id: int) -> Program | None:
+    p = await session.get(Program, template_id, populate_existing=True)
+    return p if p and p.coach_id == coach_id and p.is_template else None
+
+
+async def delete_template(session: AsyncSession, coach_id: int, template_id: int) -> None:
+    t = await get_template(session, coach_id, template_id)
+    if t is None:
+        raise ProgramError("قالب پیدا نشد.")
+    from app.services import plan_links
+    await plan_links.delete_plan(session, t)
 
 
 async def get_for_athlete(session: AsyncSession, athlete_id: int, program_id: int) -> Program | None:
@@ -360,6 +419,56 @@ async def update_item(session: AsyncSession, p: Program, item_id: int, **fields)
     return item
 
 
+async def apply_sessions(session: AsyncSession, p: Program, sessions, notes_fallback=None) -> None:
+    """جایگزینی کامل جلسه‌ها/حرکات از ساختار ویرایشگر یا چرخه (حرکات بایگانی‌شده‌ی قبلی حفظ می‌شوند)."""
+    if not isinstance(sessions, list) or not 0 <= len(sessions) <= MAX_SESSIONS:
+        raise ProgramError(f"حداکثر {MAX_SESSIONS} جلسه مجاز است.")
+    await session.refresh(p, ["items", "days"])
+    kept = {it.exercise_id: it.exercise for it in p.items
+            if it.exercise is not None and it.exercise.coach_id is None}
+    for it in list(p.items):
+        p.items.remove(it)   # delete-orphan
+    await session.flush()
+    await session.refresh(p, ["items", "days"])
+    if p.days:
+        await _drop_days(session, list(p.days))
+    await session.refresh(p, ["items", "days"])
+    if len(sessions) > 1:
+        await set_session_count(session, p, len(sessions))
+    for idx, data in enumerate(sessions):
+        if not isinstance(data, dict):
+            raise ProgramError("ساختار جلسه نامعتبر است.")
+        day_id = p.days[idx].id if p.days else None
+        if day_id:
+            await set_session(session, p, day_id, title=str(data.get("title") or ""),
+                              notes=str(data.get("notes") or ""))
+        elif notes_fallback is False and data.get("notes"):
+            await set_notes(session, p, str(data["notes"]))
+        items = data.get("items") or []
+        if not isinstance(items, list) or len(items) > MAX_ITEMS:
+            raise ProgramError(f"تعداد حرکات هر جلسه حداکثر {MAX_ITEMS} است.")
+        for it in items:
+            if not isinstance(it, dict):
+                raise ProgramError("ساختار حرکت نامعتبر است.")
+            try:
+                ex_id = int(it.get("id") or it.get("exercise_id") or 0)
+            except (TypeError, ValueError):
+                raise ProgramError("شناسه‌ی حرکت نامعتبر است.") from None
+            ex = await es.get_central(session, ex_id) or kept.get(ex_id)
+            if ex is None:
+                raise ProgramError("یکی از حرکات دیگر در کتابخانه نیست.")
+            item = await add_exercise(session, p, ex, day_id, allow_archived=ex_id in kept)
+            sets = str(it.get("sets") or "").strip()
+            rest = str(it.get("rest") or it.get("rest_seconds") or "").strip()
+            reps = str(it.get("reps") or "").strip()[:30] or None
+            note = str(it.get("notes") or "").strip()[:ITEM_NOTES_MAX] or None
+            await update_item(
+                session, p, item.id,
+                sets=min(max(int(sets), 1), 99) if sets.isdigit() else None,
+                reps=reps, rest_seconds=min(int(rest), 3600) if rest.isdigit() else None, notes=note)
+    await session.flush()
+
+
 # ---------------- مشخصات و چرخه‌ی عمر ----------------
 async def set_title(session: AsyncSession, p: Program, title: str, *, charge: bool = False,
                     edit_token: str | None = None) -> None:
@@ -377,10 +486,12 @@ async def set_notes(session: AsyncSession, p: Program, notes: str | None) -> Non
     await session.flush()
 
 
-async def complete(session: AsyncSession, p: Program) -> None:
+async def complete(session: AsyncSession, p: Program, *, cost_key: str = "cost_plan_create") -> None:
     """«تأیید و ذخیره». هیچ خروجی‌ای خودکار ساخته نمی‌شود؛ مربی فرمت را جداگانه انتخاب می‌کند.
 
-    برنامه‌ی مستقل ذخیره می‌شود (ACTIVE)؛ برنامه‌ی ورزشکار تا «انتشار» پیش‌نویسِ تأییدشده می‌ماند."""
+    برنامه‌ی مستقل ذخیره می‌شود (ACTIVE)؛ برنامه‌ی ورزشکار تا «انتشار» پیش‌نویسِ تأییدشده می‌ماند.
+    هزینه‌ی ساخت از تنظیمات پنل مدیریت خوانده می‌شود و صفر یعنی رایگان.
+    """
     nutrition = await nutrition_service.current(session, p.id) if p.id is not None else None
     if not p.items and not nutrition_service.has_content(nutrition):
         raise ProgramError("حداقل یک حرکت یا یک بخش غذایی ثبت کنید.")
@@ -389,8 +500,12 @@ async def complete(session: AsyncSession, p: Program) -> None:
     if p.items:
         _require_filled(p)
     if p.confirmed_at is None:
-        if not await credit_service.consume(session, p.coach_id, f"plan:{p.id}:{p.created_at.timestamp():.6f}"):
-            raise InsufficientCreditError("اعتبار ساخت برنامه تمام شده است. " + credit_service.RULES)
+        cost = int(await cfg.get_value(session, cost_key))
+        if cost > 0 and not await credit_service.consume(
+                session, p.coach_id, f"plan:{p.id}:{p.created_at.timestamp():.6f}", amount=cost):
+            raise InsufficientCreditError(
+                f"اعتبار کافی نیست؛ ساخت این برنامه {credit_service._cost_text(cost)} لازم دارد. "
+                + await credit_service.rules(session))
         p.confirmed_at = utcnow()
     if p.athlete_id is None and p.status == ProgramStatus.DRAFT:
         p.status = ProgramStatus.ACTIVE
@@ -436,7 +551,8 @@ async def delete_draft(session: AsyncSession, program: Program) -> None:
 # ---------------- فهرست‌ها ----------------
 async def start_draft(session: AsyncSession, coach_id: int, athlete_id: int | None) -> Program:
     """شروع ساخت. اگر همین مربی پیش‌نویس خالیِ تأییدنشده‌ی هم‌نوع دارد همان را باز می‌کند تا پیش‌نویس‌های خالی انباشته نشوند."""
-    stmt = (select(Program).where(Program.coach_id == coach_id, Program.status == ProgramStatus.DRAFT,
+    stmt = (select(Program).where(Program.coach_id == coach_id, Program.is_template.is_(False),
+                                  Program.cycle_id.is_(None), Program.status == ProgramStatus.DRAFT,
                                   Program.confirmed_at.is_(None), ~Program.items.any())
             .order_by(Program.id.desc()).limit(1))
     stmt = stmt.where(Program.athlete_id.is_(None) if athlete_id is None else Program.athlete_id == athlete_id)
@@ -451,7 +567,8 @@ async def list_for_coach(session: AsyncSession, coach_id: int, *, athlete_id: in
                          standalone: bool | None = None, offset: int = 0, limit: int = 8):
     """standalone: True فقط مستقل، False فقط ورزشکارمحور، None همه."""
     # پیش‌نویس خالی و دست‌نخورده در فهرست نمایش داده نمی‌شود
-    stmt = select(Program).where(Program.coach_id == coach_id,
+    stmt = select(Program).where(Program.coach_id == coach_id, Program.is_template.is_(False),
+                                 Program.cycle_id.is_(None),
                                  or_(Program.status != ProgramStatus.DRAFT, Program.items.any()))
     if athlete_id:
         stmt = stmt.where(Program.athlete_id == athlete_id)

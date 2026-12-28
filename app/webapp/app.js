@@ -116,6 +116,7 @@ const ICONS = {
   clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.8h6V4M9 10h6M9 14h6M9 18h4"/>',
   inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5 5h14l2 8v6H3v-6z"/>',
   food: '<path d="M4 11h16a8 8 0 0 1-16 0z"/><path d="M9 7c0-2 1-3 2-4M13 7c0-2 1-3 2-4"/><path d="M9 19h6"/>',
+  bell: '<path d="M6 9a6 6 0 0 1 12 0c0 4 1.5 5.5 2 6H4c.5-.5 2-2 2-6z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
 };
 function ico(name, cls = '') {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -319,6 +320,7 @@ function render(frame) {
   pendingCreditsScroll = false;
   closeAllOverlays();
   leaveGuard = null;
+  activeDraftFlush = null;
   document.body.classList.remove('typing');
   root.className = '';
   const cur = stack[stack.length - 1];
@@ -331,7 +333,7 @@ function render(frame) {
   const navInner = el('div', {className: 'inner'}, ...tabs.map(([k, label, ic]) =>
     el('button', {type: 'button', className: k === tab ? 'on' : '', title: label, onclick: async () => { if (await canLeave()) route(k); }},
       el('span', {className: 'ic'}, ico(ic)), T('span', label))));
-  const mark = el('div', {className: 'brandmark'}, 'FC');
+  const mark = el('img', {className: 'brandmark', src: '/logo.png', alt: 'FitCoach'});
   const h = el('h1', {}, el('b', {textContent: cur.title}), cur.subtitle ? T('span', cur.subtitle) : null);
   const chip = me ? el('span', {className: 'chip'}, ROLE_LABEL[me.role] || '') : null;
   root.replaceChildren(el('header', {}, back || mark, h, chip), main, el('nav', {}, navInner));
@@ -362,6 +364,30 @@ async function show(page, push = false) {
 }
 /* The plan editor registers a check here so typed work is not lost by accident. */
 let leaveGuard = null;
+/* Automatic, unobtrusive plan drafts in localStorage (one key per coach + editor session). */
+const DRAFT_PREFIX = 'fitcoach:draft:v1:';
+let activeDraftFlush = null;
+let draftStore;
+function storageAvailable() {
+  if (draftStore !== undefined) return draftStore;
+  try {
+    localStorage.setItem(DRAFT_PREFIX + 'probe', '1');
+    localStorage.removeItem(DRAFT_PREFIX + 'probe');
+    draftStore = localStorage;
+  } catch (_) { draftStore = null; }
+  return draftStore;
+}
+function draftOwner() {
+  const u = tg.initDataUnsafe && tg.initDataUnsafe.user;
+  return (u && u.id) || (me && me.personal_code) || 'coach';
+}
+function draftKey(mode, planId) {
+  return DRAFT_PREFIX + draftOwner() + ':' + mode + ':' + (mode === 'new' ? 'new' : planId);
+}
+window.addEventListener('pagehide', () => { if (activeDraftFlush) activeDraftFlush(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && activeDraftFlush) activeDraftFlush();
+});
 async function canLeave() {
   if (!leaveGuard || !leaveGuard()) return true;
   return confirmDialog({title: 'خروج بدون ذخیره؟', text: 'تغییرات این برنامه ذخیره نشده است.', confirmText: 'خروج', cancelText: 'ادامه‌ی ویرایش', danger: true});
@@ -929,10 +955,10 @@ async function deletePlanFlow(p, refresh) {
   await api(`plans/${p.id}`, 'DELETE'); toast('برنامه حذف شد.', 'ok'); refresh();
 }
 /* No credit: keep the editor and its typed data, or open the shop at credit packages. */
-async function promptInsufficientCredits() {
+async function promptInsufficientCredits(cost = 1, noun = 'برنامه') {
   const buy = await confirmDialog({
     title: 'اعتبار کافی نیست',
-    text: `برای ذخیره‌ی این برنامه به ۱ اعتبار نیاز دارید.\nاعتبار باقی‌مانده‌ی شما: ${fa((me.credits || {}).remaining || 0)}\nبرنامه ذخیره نشد و اطلاعات واردشده حفظ می‌شود.`,
+    text: `برای ذخیره‌ی این ${noun} به ${fa(cost)} اعتبار نیاز دارید.\nاعتبار باقی‌مانده‌ی شما: ${fa((me.credits || {}).remaining || 0)}\n${noun} ذخیره نشد و اطلاعات واردشده حفظ می‌شود.`,
     confirmText: 'خرید اعتبار',
     cancelText: 'نه',
   });
@@ -941,9 +967,10 @@ async function promptInsufficientCredits() {
   show(PAGES.shop(), true);
 }
 async function openEditConfirm(p) {
-  if (!await confirmDialog({title: 'ویرایش برنامه — ۱ اعتبار',
-    text: 'برای ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار مصرف می‌شود.\nاگر ویرایش لغو شود، ناموفق باشد یا ذخیره نشود، اعتباری کم نمی‌شود.\nاعتبار باقی‌مانده‌ی شما: ' + fa((me.credits || {}).remaining || 0),
-    confirmText: 'بله، ویرایش کن (۱ اعتبار)'})) return;
+  const cost = Number(me.creditCosts?.plan_edit ?? 1);
+  if (cost > 0 && !await confirmDialog({title: `ویرایش برنامه — ${fa(cost)} اعتبار`,
+    text: `برای ویرایش برنامه‌ی ذخیره‌شده ${fa(cost)} اعتبار مصرف می‌شود.\nاگر ویرایش لغو شود، ناموفق باشد، بدون تغییر باشد یا ذخیره نشود، اعتباری کم نمی‌شود.\nاعتبار باقی‌مانده‌ی شما: ${fa((me.credits || {}).remaining || 0)}`,
+    confirmText: `بله، ویرایش کن (${fa(cost)} اعتبار)`})) return;
   const full = await api(`plans/${p.id}`);
   const editId = 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   show(buildPlanEditor(full, 'edit', p.id, editId), true);
@@ -951,6 +978,13 @@ async function openEditConfirm(p) {
 async function openCopyFlow(p) {
   const full = await api(`plans/${p.id}`);
   show(buildPlanEditor({...full, title: full.title + ' (کپی)'}, 'copy', p.id, null), true);
+}
+async function saveTemplate(p) {
+  if (!await confirmDialog({title: 'ذخیره به‌عنوان قالب',
+    text: `برنامه «${p.title}» با تمرین و برنامه‌ی غذایی‌اش به‌عنوان قالب ذخیره می‌شود تا در ساخت برنامه‌های بعدی استفاده کنید.`,
+    confirmText: 'ذخیره‌ی قالب'})) return;
+  await api('templates', 'POST', {plan_id: p.id});
+  toast('قالب ذخیره شد.', 'ok');
 }
 async function exportPlan(p, kind) {
   await api(`plans/${p.id}/${kind}`, 'POST');
@@ -962,6 +996,7 @@ function planRowActions(p, refresh) {
     const act = (label, fn, iconName, cls = 'alt') => btn(label, async () => { close(); await fn(); }, cls, iconName);
     body.append(T('h3', p.title),
       act('کپی برنامه', () => openCopyFlow(p), 'copy'),
+      act('ذخیره به‌عنوان قالب', () => saveTemplate(p), 'copy'),
       act('ارسال برنامه', () => openPlanLinkModal(p, refresh), 'upload'),
       act('حذف برنامه', () => deletePlanFlow(p, refresh), 'trash', 'danger-text'));
   });
@@ -979,6 +1014,7 @@ const toNum = v => {
 };
 const nv = v => (v === null || v === undefined ? '' : v);
 const fmtNum = v => (v === null || v === undefined || v === '' ? '—' : faText(String(v)));
+const round1 = x => Math.round(x * 10) / 10;
 function nutritionState(n) {
   return {
     title: n?.title || '', goal: n?.goal || '',
@@ -1073,7 +1109,121 @@ function nutritionCard(n) {
   return c;
 }
 
-function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = null) {
+function openFoodPicker(onPick, onManual) {
+  openSheet(async (body, close) => {
+    const sheet = body.parentElement;
+    if (sheet) sheet.classList.add('picker-sheet');
+    const input = el('input', {placeholder: 'جستجوی غذا (مثلاً مرغ، برنج، ماست)', autocomplete: 'off'});
+    const cats = el('div', {className: 'scroll-x'});
+    const results = el('div', {className: 'picker-results'});
+    const pickBox = el('div', {className: 'food-pick', hidden: true});
+    const footer = el('div', {className: 'picker-footer btnrow'});
+    footer.append(btn('افزودن دستی', () => { close(); onManual && onManual(); }, 'alt', 'edit'));
+    if (sheet) sheet.append(footer);
+    const PAGE = 20;
+    let category = '', shown = [], catsLoaded = false, seq = 0, searchTimer;
+    function drawCats(list) {
+      cats.replaceChildren(
+        el('button', {type: 'button', className: category === '' ? 'on' : '', textContent: 'همه',
+          onclick: () => { category = ''; drawCats(list); load(); }}),
+        ...list.map(c => el('button', {type: 'button', className: category === c.key ? 'on' : '', textContent: c.label,
+          onclick: () => { category = c.key; drawCats(list); load(); }})));
+    }
+    function paint(d, append) {
+      shown = append ? shown.concat(d.items) : d.items;
+      if (!catsLoaded) { catsLoaded = true; drawCats(d.categories || []); }
+      if (!shown.length) {
+        results.replaceChildren(EMPTY('غذایی با این نام پیدا نشد. نام دیگری را امتحان کنید یا از «افزودن دستی» استفاده کنید.', 'search'));
+        return;
+      }
+      const nodes = [];
+      if (d.popular) nodes.push(T('p', 'پیشنهادهای پرکاربرد', 'muted small'));
+      else if (!input.value.trim()) nodes.push(T('p', `${fa(d.total)} غذا در این دسته`, 'muted small'));
+      shown.forEach(f => nodes.push(foodRow(f)));
+      if (shown.length < d.total) nodes.push(btn(`نمایش بیشتر (${fa(d.total - shown.length)})`, () => load(true), 'alt'));
+      results.replaceChildren(...nodes);
+    }
+    async function load(append = false) {
+      const mine = ++seq;
+      if (!append) results.replaceChildren(SKELETON());
+      const q = new URLSearchParams({limit: String(PAGE), offset: String(append ? shown.length : 0)});
+      if (category) q.set('category', category);
+      if (input.value.trim()) q.set('q', input.value.trim());
+      try {
+        const d = await api('foods?' + q.toString());
+        if (mine === seq) paint(d, append === true);
+      } catch (x) {
+        if (mine === seq) results.replaceChildren(el('div', {className: 'error-box'}, x.message || String(x)));
+      }
+    }
+    function foodRow(f) {
+      const row = el('div', {className: 'item food-row'},
+        el('div', {className: 'grow'}, T('div', f.name, 'nm'),
+          T('div', `${fa(Math.round(f.kcal))} کالری در ۱۰۰ گرم · ${fmtNum(round1(f.protein))} پ · ${fmtNum(round1(f.carbs))} ک · ${fmtNum(round1(f.fat))} چ`, 'meta')));
+      row.append(iconBtn('plus', 'انتخاب و تنظیم مقدار', () => selectFood(f), 'iconbtn'));
+      return row;
+    }
+    function backToResults() {
+      pickBox.hidden = true; input.hidden = false; cats.hidden = false; results.hidden = false;
+      input.focus();
+    }
+    function selectFood(f) {
+      const defaultG = f.serving_g || 100;
+      const amountInput = el('input', {value: String(defaultG), inputMode: 'numeric', dir: 'ltr'});
+      const quick = el('div', {className: 'scroll-x'});
+      const macros = el('div', {className: 'food-pick-macros'});
+      const drawQuick = () => {
+        const opts = [], seen = new Set();
+        const add = (g, label) => { if (g > 0 && !seen.has(g)) { seen.add(g); opts.push([g, label]); } };
+        add(defaultG, f.serving_label || `${fa(defaultG)} گرم`);
+        [50, 100, 150, 200].forEach(g => add(g, `${fa(g)} گرم`));
+        const now = toNum(amountInput.value);
+        quick.replaceChildren(...opts.map(([g, label]) => el('button', {type: 'button',
+          className: now === g ? 'on' : '', textContent: label,
+          onclick: () => { amountInput.value = String(g); drawQuick(); paintCalc(); }})));
+      };
+      const paintCalc = () => {
+        const g = Math.max(0, toNum(amountInput.value));
+        const c = g / 100;
+        macros.replaceChildren(
+          el('div', {className: 'stat'}, T('div', fa(Math.round(f.kcal * c)), 'n'), T('div', 'کالری', 'l')),
+          el('div', {className: 'stat'}, T('div', fmtNum(round1(f.protein * c)), 'n'), T('div', 'پروتئین (گرم)', 'l')),
+          el('div', {className: 'stat'}, T('div', fmtNum(round1(f.carbs * c)), 'n'), T('div', 'کربوهیدرات (گرم)', 'l')),
+          el('div', {className: 'stat'}, T('div', fmtNum(round1(f.fat * c)), 'n'), T('div', 'چربی (گرم)', 'l')));
+      };
+      amountInput.oninput = () => { drawQuick(); paintCalc(); };
+      drawQuick(); paintCalc();
+      pickBox.replaceChildren(
+        el('div', {className: 'food-pick-head'}, T('h3', f.name)),
+        T('p', 'مقدار را تنظیم کنید؛ کالری و درشت‌مغذی‌ها خودکار حساب می‌شوند.', 'muted small'),
+        el('div', {className: 'food-pick-amount'}, amountInput, T('span', 'گرم')),
+        quick, macros,
+        el('div', {className: 'btnrow'},
+          btn('افزودن به وعده', () => {
+            const g = Math.max(1, Math.round(toNum(amountInput.value)));
+            const c = g / 100;
+            onPick({food_name: f.name, amount: `${fa(g)} گرم`,
+              calories: String(Math.round(f.kcal * c)), protein_g: String(round1(f.protein * c)),
+              carbs_g: String(round1(f.carbs * c)), fat_g: String(round1(f.fat * c)),
+              substitute: '', notes: ''});
+            close();
+          }, '', 'check'),
+          btn('انتخاب غذای دیگر', backToResults, 'alt')));
+      input.hidden = true; cats.hidden = true; results.hidden = true; pickBox.hidden = false;
+      pickBox.scrollIntoView && pickBox.scrollIntoView({block: 'nearest'});
+    }
+    input.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => load(), 180); };
+    body.append(T('h3', {}, ico('food'), 'افزودن غذا به وعده'),
+      T('p', 'نام غذا را جستجو کنید یا دسته را انتخاب کنید. مقادیر برای هر ۱۰۰ گرم است و بر اساس مقدار شما حساب می‌شود.', 'muted small'),
+      input, pickBox, cats, results);
+    await load();
+    input.focus();
+  });
+}
+
+function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = null, opts = {}) {
+  const embedded = !!opts.onSave;
+  const kind = opts.kind || 'full';
   const itemOpen = new Map();
   const state = {
     title: initial.title || '', notes: initial.notes || '',
@@ -1086,8 +1236,56 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
           rest: it.rest ?? '', notes: it.notes ?? ''}))})),
     nutrition: nutritionState(initial.nutrition),
   };
-  const initialState = JSON.stringify([state.title, state.notes, state.sessions, state.nutrition]);
-  const isDirty = () => JSON.stringify([state.title, state.notes, state.sessions, state.nutrition]) !== initialState;
+  const baseState = JSON.stringify([state.title, state.notes, state.sessions, state.nutrition]);
+  const currentState = () => ({title: state.title, notes: state.notes, sessions: state.sessions, nutrition: state.nutrition});
+  const snapshot = () => JSON.stringify([state.title, state.notes, state.sessions, state.nutrition]);
+  const isDirty = () => snapshot() !== baseState;
+  const key = opts.draftKey || draftKey(mode, planId);
+  const store = embedded ? null : storageAvailable();
+  const planCost = () => Number((mode === 'edit' ? me.creditCosts?.plan_edit : me.creditCosts?.plan_create) ?? 1);
+  const costLabel = n => (n > 0 ? `${fa(n)} اعتبار` : 'رایگان');
+  let draftTimer = null;
+  let currentSection = 'workout';
+  let restored = false;
+  let restoredNotified = false;
+  if (store) {
+    try {
+      const saved = JSON.parse(store.getItem(key) || 'null');
+      if (saved && saved.base === baseState && saved.state && typeof saved.state === 'object') {
+        const s = saved.state;
+        if (typeof s.title === 'string') state.title = s.title;
+        if (typeof s.notes === 'string') state.notes = s.notes;
+        if (Array.isArray(s.sessions) && s.sessions.length) {
+          state.sessions = s.sessions.map(ss => ({title: ss?.title || '', notes: ss?.notes || '',
+            items: (Array.isArray(ss?.items) ? ss.items : []).map(it => ({id: it?.id ?? null, name: it?.name || '',
+              sets: it?.sets ?? '', reps: it?.reps ?? '', rest: it?.rest ?? '', notes: it?.notes ?? ''}))}));
+        }
+        if (s.nutrition && typeof s.nutrition === 'object') state.nutrition = nutritionState(s.nutrition);
+        if (saved.section === 'nutrition') currentSection = 'nutrition';
+        restored = isDirty();
+      }
+    } catch (_) { /* ignore an unreadable draft */ }
+  }
+  const saveDraftNow = () => {
+    if (!store) return false;
+    try {
+      if (!isDirty()) { store.removeItem(key); return true; }
+      store.setItem(key, JSON.stringify({v: 1, base: baseState, section: currentSection,
+        savedAt: Date.now(), state: currentState()}));
+      return true;
+    } catch (_) { return false; }
+  };
+  const clearDraft = () => {
+    if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+    activeDraftFlush = null;
+    if (!store) return;
+    try { store.removeItem(key); } catch (_) {}
+  };
+  const scheduleDraft = () => {
+    if (!store) return;
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => { draftTimer = null; saveDraftNow(); }, 600);
+  };
   const itemSummary = it => {
     const parts = [];
     if (it.sets) parts.push(`${fa(it.sets)} ست`);
@@ -1096,27 +1294,41 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
     return parts.length ? parts.join(' · ') : 'ست، تکرار و استراحت ثبت نشده';
   };
   return {
-    title: mode === 'edit' ? 'ویرایش برنامه' : mode === 'copy' ? 'کپی برنامه' : 'ساخت برنامه‌ی جدید',
-    tab: mode === 'new' ? 'new' : 'plans',
-    subtitle: mode === 'edit' ? 'ویرایش موفق = ۱ اعتبار' : 'ذخیره = ۱ اعتبار',
-    build: m => {
+    title: embedded ? (kind === 'nutrition' ? 'برنامه‌ی غذایی هفته' : 'برنامه‌ی تمرینی هفته')
+      : mode === 'edit' ? 'ویرایش برنامه' : mode === 'copy' ? 'کپی برنامه' : 'ساخت برنامه‌ی جدید',
+    tab: mode === 'new' && !embedded ? 'new' : 'plans',
+    subtitle: embedded ? 'داخل چرخه؛ بدون اعتبار جداگانه'
+      : mode === 'edit' ? `ویرایش موفق = ${costLabel(planCost())}` : `ذخیره = ${costLabel(planCost())}`,
+    build: async m => {
       m.classList.add('editor-page');
-      leaveGuard = isDirty;
-      const title = el('input', {placeholder: 'نام برنامه', maxLength: 120, value: state.title});
+      activeDraftFlush = embedded ? null : saveDraftNow;
+      leaveGuard = embedded ? isDirty : (store ? () => { saveDraftNow(); return false; } : isDirty);
+      if (restored && !restoredNotified) { restoredNotified = true; toast('پیش‌نویس ذخیره‌شده بازیابی شد.'); }
+      if (!embedded) {
+        m.addEventListener('input', scheduleDraft);
+        m.addEventListener('change', scheduleDraft);
+      }
+      const templates = !embedded && mode === 'new' ? await api('templates').catch(() => []) : [];
+      const title = el('input', {placeholder: kind === 'nutrition' ? 'عنوان برنامه‌ی غذایی' : 'نام برنامه', maxLength: 120, value: state.title});
       title.oninput = () => state.title = title.value;
       const pnotes = el('textarea', {placeholder: 'توضیحات برنامه (اختیاری)', maxLength: 1000});
       pnotes.value = state.notes; pnotes.oninput = () => state.notes = pnotes.value;
-      m.append(card(el('h3', {}, ico('clipboard'), 'مشخصات برنامه'), title, pnotes,
-        T('p', mode === 'edit' ? 'ویرایش تمرین و تغذیه با هم، فقط یک بار ۱ اعتبار مصرف می‌کند.'
-          : 'تمرین و تغذیه در یک برنامه ذخیره می‌شوند و فقط ۱ اعتبار مصرف می‌شود.', 'muted')));
+      m.append(card(el('h3', {}, ico('clipboard'), kind === 'nutrition' ? 'مشخصات برنامه‌ی غذایی' : 'مشخصات برنامه'), title, pnotes,
+        T('p', embedded ? 'این برنامه داخل چرخه ذخیره می‌شود و اعتبار جداگانه مصرف نمی‌کند.'
+          : mode === 'edit' ? `ویرایش تمرین و تغذیه با هم، فقط یک بار ${costLabel(planCost())} مصرف می‌کند.`
+          : `تمرین و تغذیه در یک برنامه ذخیره می‌شوند و فقط ${costLabel(planCost())} مصرف می‌شود.`, 'muted')));
       // section switch: workout / nutrition
       const secTabs = el('div', {className: 'plan-sec-tabs', role: 'tablist', 'aria-label': 'نوع برنامه'});
       const workoutPane = el('div', {className: 'editor-pane'});
       const nutritionPane = el('div', {className: 'editor-pane'});
-      let section = 'workout';
+      let section = currentSection;
       const wTab = el('button', {type: 'button', className: 'plan-sec-tab on', role: 'tab'}, 'برنامه‌ی تمرینی');
       const nTab = el('button', {type: 'button', className: 'plan-sec-tab', role: 'tab'}, 'برنامه‌ی غذایی');
+      const only = kind === 'workout' ? 'workout' : kind === 'nutrition' ? 'nutrition' : null;
       const applySection = () => {
+        if (only) section = only;
+        currentSection = section;
+        if (!embedded) scheduleDraft();
         workoutPane.hidden = section !== 'workout';
         nutritionPane.hidden = section !== 'nutrition';
         wTab.classList.toggle('on', section === 'workout');
@@ -1126,10 +1338,50 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
         const wCount = state.sessions.reduce((n, s) => n + s.items.length, 0);
         wTab.textContent = `برنامه‌ی تمرینی (${fa(wCount)})`;
         nTab.textContent = `برنامه‌ی غذایی (${fa(state.nutrition.meals.length)} وعده)`;
+        if (only) secTabs.style.display = 'none';
       };
+      if (only) section = only;
       wTab.onclick = () => { section = 'workout'; applySection(); };
       nTab.onclick = () => { section = 'nutrition'; applySection(); };
       secTabs.append(wTab, nTab);
+
+      function openTemplatePicker() {
+        openSheet(async (body, close) => {
+          const wrap = el('div', {className: 'tpl-list'});
+          body.append(T('h3', {}, ico('copy'), 'شروع از قالب'),
+            T('p', 'قالب انتخاب‌شده در ویرایشگر باز می‌شود؛ بعد از آن می‌توانید آن را تغییر دهید.', 'muted small'), wrap);
+          const useTemplate = async t => {
+            if (isDirty() && !await confirmDialog({title: 'جایگزینی با قالب',
+              text: 'محتوای فعلی با قالب انتخاب‌شده جایگزین شود؟', confirmText: 'جایگزینی', danger: true})) return;
+            const d = await api('templates/' + t.id);
+            clearDraft();
+            close();
+            show(buildPlanEditor({title: d.title, notes: d.notes, sessionsData: d.sessionsData, nutrition: d.nutrition}, 'new'));
+          };
+          const draw = async () => {
+            wrap.replaceChildren(SKELETON());
+            try {
+              const rows = await api('templates');
+              if (!rows.length) {
+                wrap.replaceChildren(T('p', 'هنوز قالبی ذخیره نکرده‌اید. در صفحه‌ی هر برنامه، «ذخیره به‌عنوان قالب» را بزنید.', 'muted small'));
+                return;
+              }
+              wrap.replaceChildren(...rows.map(t => el('div', {className: 'item'},
+                el('div', {className: 'grow'}, T('div', t.title, 'nm'),
+                  T('div', [t.sessions ? `جلسه: ${fa(t.sessions)}` : null, t.items ? `${fa(t.items)} حرکت` : null,
+                    t.has_nutrition ? 'با برنامه‌ی غذایی' : null].filter(Boolean).join(' · '), 'meta')),
+                btn('انتخاب', () => useTemplate(t), 'sm'),
+                iconBtn('trash', 'حذف قالب', async () => {
+                  if (!await confirmDialog({title: 'حذف قالب', text: `قالب «${t.title}» حذف شود؟`, confirmText: 'حذف', danger: true})) return;
+                  await api('templates/' + t.id, 'DELETE');
+                  toast('قالب حذف شد.', 'ok');
+                  draw();
+                }, 'iconbtn'))));
+            } catch (x) { wrap.replaceChildren(el('div', {className: 'error-box'}, x.message || String(x))); }
+          };
+          await draw();
+        });
+      }
 
       const sessionsNav = el('div', {className: 'scroll-x editor-sessions'});
       const summaryLine = T('p', '', 'muted small editor-summary');
@@ -1326,6 +1578,13 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
               el('div', {className: 'row'}, fSub, fNotes));
             itemsWrap.append(itemBox);
           });
+          const addItem = make => {
+            meal.items.push(make); renderMeals();
+            const items = mealsWrap.children[mi]?.querySelector('.nutr-items');
+            const last = items?.lastElementChild;
+            if (last?.scrollIntoView) requestAnimationFrame(() => last.scrollIntoView({behavior: 'smooth', block: 'center'}));
+          };
+          const addFoodBtn = btn('افزودن غذا', () => openFoodPicker(addItem, () => addItem(emptyFood())), 'wide alt editor-add', 'plus');
           const mealBox = el('div', {className: 'session nutr-meal'},
             el('div', {className: 'head'}, el('h3', {}, ico('food'), T('span', `وعده ${fa(mi + 1)}`)),
               iconBtn('trash', 'حذف وعده', async () => {
@@ -1334,12 +1593,7 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
                 state.nutrition.meals.splice(mi, 1); renderMeals();
               }, 'iconbtn')),
             el('div', {className: 'row'}, mTitle, mTime), mNotes, mTargets, itemsWrap,
-            btn('افزودن قلم غذایی', () => {
-              meal.items.push(emptyFood()); renderMeals();
-              const items = mealsWrap.children[mi]?.querySelector('.nutr-items');
-              const last = items?.lastElementChild;
-              if (last?.scrollIntoView) requestAnimationFrame(() => last.scrollIntoView({behavior: 'smooth', block: 'center'}));
-            }, 'wide alt', 'plus'));
+            addFoodBtn);
           mealsWrap.append(mealBox);
         });
         applySection();
@@ -1354,22 +1608,49 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
         }, 'wide alt editor-add', 'plus'));
       updateTotals();
       applySection();
+      if (!embedded && mode === 'new' && templates.length) {
+        m.append(btn(`شروع از قالب آماده (${fa(templates.length)})`, openTemplatePicker, 'wide alt', 'copy'));
+      }
       m.append(secTabs, workoutPane, nutritionPane);
       m.append(el('div', {className: 'savebar'}, 
-        btn(mode === 'edit' ? 'ذخیره‌ی تغییرات (۱ اعتبار)' : 'ذخیره‌ی برنامه (۱ اعتبار)', async () => {
-          if (!state.title.trim()) throw new Error('نام برنامه را وارد کنید.');
+        btn(embedded ? 'تأیید و بازگشت به چرخه'
+          : mode === 'edit' ? `ذخیره‌ی تغییرات (${costLabel(planCost())})` : `ذخیره‌ی برنامه (${costLabel(planCost())})`, async () => {
           const hasWorkout = state.sessions.some(s => s.items.length);
           const nutritionData = hasNutritionData(state.nutrition);
+          if (embedded) {
+            if (kind === 'workout') {
+              if (!hasWorkout) throw new Error('حداقل یک حرکت به برنامه‌ی تمرینی اضافه کنید.');
+              if (state.sessions.some(s => !s.items.length)) throw new Error('هر جلسه باید حداقل یک حرکت داشته باشد.');
+            } else if (kind === 'nutrition') {
+              if (!nutritionData) throw new Error('حداقل یک وعده یا هدف غذایی ثبت کنید.');
+            } else if (!hasWorkout && !nutritionData) {
+              throw new Error('حداقل یک حرکت یا یک وعده‌ی غذایی اضافه کنید.');
+            }
+            const payload = {
+              title: state.title.trim() || (kind === 'nutrition' ? 'برنامه‌ی غذایی چرخه' : 'برنامه‌ی تمرینی چرخه'),
+              notes: state.notes,
+              sessionsData: state.sessions.filter(s => s.items.length).map(s => ({title: s.title, notes: s.notes,
+                items: s.items.map(it => ({exercise_id: it.id, name: it.name, sets: it.sets, reps: it.reps,
+                  rest: it.rest, notes: it.notes}))})),
+              nutrition: kind === 'workout' ? null : nutritionPayload(state.nutrition),
+            };
+            await opts.onSave(payload);
+            leaveGuard = null;
+            pop();
+            return;
+          }
+          if (!state.title.trim()) throw new Error('نام برنامه را وارد کنید.');
           if (!hasWorkout && !nutritionData) throw new Error('حداقل یک حرکت یا یک وعده‌ی غذایی اضافه کنید.');
           if (hasWorkout && state.sessions.some(s => !s.items.length)) throw new Error('هر جلسه باید حداقل یک حرکت داشته باشد.');
-          if (((me.credits || {}).remaining || 0) < 1) { await promptInsufficientCredits(); return; }
-          if (mode === 'edit') {
+          const cost = planCost();
+          if (cost > 0 && ((me.credits || {}).remaining || 0) < cost) { await promptInsufficientCredits(cost, 'برنامه'); return; }
+          if (cost > 0 && mode === 'edit') {
             if (!await confirmDialog({title: 'ذخیره‌ی ویرایش',
-              text: `با ذخیره‌ی موفق، ۱ اعتبار از اعتبار باقی‌مانده (${fa((me.credits || {}).remaining || 0)}) مصرف می‌شود. ادامه می‌دهید؟`,
-              confirmText: 'ذخیره کن (۱ اعتبار)'})) return;
-          } else {
+              text: `با ذخیره‌ی موفق، ${fa(cost)} اعتبار از اعتبار باقی‌مانده (${fa((me.credits || {}).remaining || 0)}) مصرف می‌شود. ادامه می‌دهید؟`,
+              confirmText: `ذخیره کن (${fa(cost)} اعتبار)`})) return;
+          } else if (cost > 0 && mode !== 'edit') {
             if (!await confirmDialog({title: 'ذخیره‌ی برنامه',
-              text: `${me.retention || ''}\nبا ذخیره‌ی موفق، ۱ اعتبار مصرف می‌شود. ادامه می‌دهید؟`, confirmText: 'ذخیره کن'})) return;
+              text: `${me.retention || ''}\nبا ذخیره‌ی موفق، ${fa(cost)} اعتبار مصرف می‌شود. ادامه می‌دهید؟`, confirmText: 'ذخیره کن'})) return;
           }
           const body = {title: state.title, notes: state.notes, edit_id: state.edit_id,
             request_id: state.request_id,
@@ -1384,18 +1665,557 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
           } catch (x) {
             if (x && x.code === 'insufficient_credit') {
               await refreshMe().catch(() => {});
-              await promptInsufficientCredits();
+              await promptInsufficientCredits(cost, 'برنامه');
               return;
             }
             throw x;
           }
           leaveGuard = null;
+          clearDraft();
           await refreshMe();
           toast('برنامه ذخیره شد.', 'ok');
           tab = 'plans';
           show(PAGES.plan(saved), false);
         }, '', 'check'),
         btn('انصراف', () => pop(), 'alt', 'x')));
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ training cycles */
+const cycleCost = key => Number(me.creditCosts?.[key] ?? 1);
+const cycleCostText = key => { const n = cycleCost(key); return n > 0 ? `${fa(n)} اعتبار` : 'رایگان'; };
+const cycleUid = prefix => prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const cloneData = value => (value == null ? value : JSON.parse(JSON.stringify(value)));
+const cycleDateText = value => (value ? faText(String(value)) : '');
+
+function slotFromServer(s) {
+  if (!s) return null;
+  if (s.source === 'ref') {
+    return {source: 'ref', plan_id: s.plan_id, title: s.title || '', sessions: s.sessions || 0,
+      items: s.items || 0, has_nutrition: !!s.has_nutrition};
+  }
+  const d = s.data || {};
+  return {source: 'owned', program_id: s.program_id || null, title: s.title || '',
+    sessions: s.sessions || 0, items: s.items || 0, has_nutrition: !!s.has_nutrition,
+    data: {title: d.title || s.title || '', notes: d.notes || '',
+      sessionsData: d.sessionsData || [], nutrition: d.nutrition || null}};
+}
+function sanitizeSlot(s) {
+  if (!s || typeof s !== 'object') return null;
+  if (s.source === 'ref' && Number(s.plan_id) > 0) {
+    return {source: 'ref', plan_id: Number(s.plan_id), title: String(s.title || ''),
+      sessions: Number(s.sessions || 0), items: Number(s.items || 0), has_nutrition: !!s.has_nutrition};
+  }
+  if (s.source === 'owned') {
+    const d = s.data && typeof s.data === 'object' ? s.data : {};
+    return {source: 'owned', program_id: s.program_id || null, title: String(s.title || d.title || ''),
+      sessions: Number(s.sessions || 0), items: Number(s.items || 0), has_nutrition: !!s.has_nutrition,
+      data: {title: String(d.title || s.title || ''), notes: String(d.notes || ''),
+        sessionsData: Array.isArray(d.sessionsData) ? d.sessionsData : [],
+        nutrition: d.nutrition && typeof d.nutrition === 'object' ? d.nutrition : null}};
+  }
+  return null;
+}
+function cloneSlot(slot) {
+  if (!slot) return null;
+  if (slot.source === 'ref') return {...slot};
+  return {...cloneData(slot), program_id: null};
+}
+function stateFromCycle(d) {
+  return {
+    id: d.id, title: d.title || '', notes: d.notes || '', start_date: d.start_date || '',
+    phases: (d.phases || []).map(p => ({key: 'p' + p.id, title: p.title || '', objective: p.objective || ''})),
+    weeks: (d.weeks || []).map(w => ({key: 'w' + w.id, phase_key: w.phase_id ? 'p' + w.phase_id : null,
+      title: w.title || '', notes: w.notes || '', start_date: w.start_date || '',
+      workout: slotFromServer(w.workout), nutrition: slotFromServer(w.nutrition)})),
+    copy_from: null, link_url: d.link_url || null, has_link: !!d.has_link, until: d.until || null,
+  };
+}
+function slotPayload(slot) {
+  if (!slot) return null;
+  if (slot.source === 'ref') return {source: 'ref', plan_id: slot.plan_id};
+  const d = slot.data || {};
+  return {source: 'owned', ...(slot.program_id ? {program_id: slot.program_id} : {}),
+    title: d.title || slot.title || '', notes: d.notes || '',
+    sessions: Array.isArray(d.sessionsData) ? d.sessionsData : [],
+    nutrition: d.nutrition && typeof d.nutrition === 'object' ? d.nutrition : null};
+}
+function cycleOrderedWeeks(state) {
+  const keys = new Set(state.phases.map(p => p.key));
+  const out = [];
+  state.phases.forEach(p => state.weeks.filter(w => w.phase_key === p.key).forEach(w => out.push(w)));
+  state.weeks.filter(w => !w.phase_key || !keys.has(w.phase_key)).forEach(w => out.push(w));
+  return out;
+}
+function cyclePayload(state, requestId, editId) {
+  return {title: state.title, notes: state.notes, start_date: state.start_date || null,
+    request_id: requestId, edit_id: editId, ...(state.copy_from ? {copy_from: state.copy_from} : {}),
+    phases: state.phases.map(p => ({key: p.key, title: p.title, objective: p.objective || ''})),
+    weeks: cycleOrderedWeeks(state).map(w => ({phase_key: w.phase_key || null, title: w.title || '',
+      notes: w.notes || '', start_date: w.start_date || null,
+      workout: slotPayload(w.workout), nutrition: slotPayload(w.nutrition)}))};
+}
+
+async function duplicatePlanIntoSlot(week, kind, planRef, done) {
+  const d = await api('plans/' + planRef.id);
+  let initial;
+  if (kind === 'nutrition') {
+    const n = nutritionState(d.nutrition);
+    initial = {title: (n.title || d.title || 'برنامه‌ی غذایی') + ' (کپی)', notes: '', sessionsData: [],
+      nutrition: n, program_id: null};
+  } else {
+    initial = {title: (d.title || 'برنامه‌ی تمرینی') + ' (کپی)', notes: d.notes || '',
+      sessionsData: (d.sessionsData || []).map(s => ({title: s.title || '', notes: s.notes || '',
+        items: (s.items || []).map(it => ({exercise_id: it.exercise_id, name: it.name, sets: it.sets ?? '',
+          reps: it.reps ?? '', rest: it.rest ?? '', notes: it.notes ?? ''}))})),
+      nutrition: null, program_id: null};
+  }
+  const itemCount = initial.sessionsData.reduce((n, s) => n + (s.items || []).length, 0);
+  week[kind] = {source: 'owned', program_id: null, title: initial.title,
+    sessions: initial.sessionsData.length, items: itemCount,
+    has_nutrition: kind === 'nutrition' || hasNutritionData(nutritionState(initial.nutrition)),
+    data: {title: initial.title, notes: initial.notes, sessionsData: initial.sessionsData, nutrition: initial.nutrition}};
+  done();
+  openSlotEditor(week, kind, initial, done);
+}
+
+async function openCyclePlanPicker(week, kind, done) {
+  const plans = await api('plans');
+  const usable = plans.filter(p => (kind === 'nutrition' ? p.has_nutrition : p.items > 0));
+  openSheet((body, close) => {
+    body.append(T('h3', {}, ico(kind === 'nutrition' ? 'food' : 'dumbbell'),
+      kind === 'nutrition' ? 'انتخاب برنامه‌ی غذایی' : 'انتخاب برنامه‌ی تمرینی'),
+      T('p', '«استفاده» برنامه‌ی عادی را بدون کپی به این هفته وصل می‌کند و برنامه‌ی اصلی را تغییر نمی‌دهد. «کپی» یک نسخه‌ی مستقل داخل چرخه می‌سازد که جداگانه ویرایش می‌شود.', 'muted small'));
+    if (!usable.length) {
+      body.append(T('p', 'برنامه‌ی مناسبی در برنامه‌های عادی ندارید. از «ساخت برنامه‌ی جدید» استفاده کنید.', 'muted'));
+      body.append(btn('ساخت برنامه‌ی جدید', () => { close(); openSlotEditor(week, kind, {title: '', notes: '', sessionsData: [], nutrition: null, program_id: null}, done); }, 'wide', 'plus'));
+      return;
+    }
+    const list = el('div', {className: 'cycle-pick-list'});
+    usable.forEach(p => {
+      list.append(el('div', {className: 'cycle-pick'},
+        el('div', {className: 'grow'}, T('strong', p.title),
+          T('div', [`${fa(p.sessions)} جلسه`, `${fa(p.items)} حرکت`, p.has_nutrition ? 'با تغذیه' : null]
+            .filter(Boolean).join(' · '), 'muted small')),
+        el('div', {className: 'btnrow'},
+          btn('استفاده', () => {
+            week[kind] = {source: 'ref', plan_id: p.id, title: p.title, sessions: p.sessions,
+              items: p.items, has_nutrition: !!p.has_nutrition};
+            close(); done();
+          }, 'sm', 'check'),
+          btn('کپی', async () => { close(); await duplicatePlanIntoSlot(week, kind, {id: p.id, title: p.title}, done); }, 'sm alt', 'copy'))));
+    });
+    body.append(list);
+  });
+}
+
+function openSlotEditor(week, kind, initial, rerender) {
+  const slot = week[kind];
+  const data = slot?.data || initial || {};
+  show(buildPlanEditor({title: data.title ?? initial?.title ?? '', notes: data.notes ?? initial?.notes ?? '',
+    sessionsData: data.sessionsData || [], nutrition: data.nutrition ?? initial?.nutrition ?? null}, 'edit', null, null, {
+    kind,
+    onSave: async payload => {
+      const itemCount = payload.sessionsData.reduce((n, s) => n + (s.items || []).length, 0);
+      week[kind] = {source: 'owned', program_id: slot?.program_id || null, title: payload.title,
+        sessions: payload.sessionsData.length, items: itemCount, has_nutrition: !!payload.nutrition,
+        data: {title: payload.title, notes: payload.notes, sessionsData: payload.sessionsData, nutrition: payload.nutrition}};
+      rerender();
+    },
+  }), true);
+}
+
+function openCycleSlotSheet(week, kind, rerender, weekLabel) {
+  const slot = week[kind];
+  const label = kind === 'nutrition' ? 'برنامه‌ی غذایی' : 'برنامه‌ی تمرینی';
+  openSheet((body, close) => {
+    body.append(T('h3', {}, ico(kind === 'nutrition' ? 'food' : 'dumbbell'), `${label} · ${weekLabel}`));
+    if (slot) {
+      body.append(T('p', slot.title || label, 'small'),
+        T('p', slot.source === 'ref'
+          ? 'برنامه‌ی عادی (استفاده‌ی مشترک): با ویرایش برنامه‌ی عادی، این هفته هم همان نسخه را نشان می‌دهد و ویرایش داخل چرخه روی برنامه‌ی اصلی اثری ندارد.'
+          : 'برنامه‌ی اختصاصی داخل چرخه: ویرایش آن فقط همین چرخه را تغییر می‌دهد و اعتبار جداگانه‌ای مصرف نمی‌کند.', 'muted small'));
+      if (slot.source === 'ref') {
+        body.append(btn('کپی و ویرایش مستقل', async () => { close(); await duplicatePlanIntoSlot(week, kind, {id: slot.plan_id, title: slot.title}, rerender); }, 'wide', 'copy'));
+      } else {
+        body.append(btn('ویرایش برنامه', () => { close(); openSlotEditor(week, kind, null, rerender); }, 'wide', 'edit'));
+      }
+      body.append(btn('جایگزینی با برنامه‌ی دیگر', () => { close(); openCyclePlanPicker(week, kind, rerender); }, 'wide alt', 'refresh'),
+        btn('حذف از این هفته', () => { week[kind] = null; close(); rerender(); }, 'wide danger-text', 'trash'));
+    } else {
+      body.append(T('p', 'هنوز برنامه‌ای برای این بخش انتخاب نشده است.', 'muted small'),
+        btn('ساخت برنامه‌ی جدید', () => {
+          close();
+          openSlotEditor(week, kind, {title: `${label} ${weekLabel}`, notes: '', sessionsData: [], nutrition: null, program_id: null}, rerender);
+        }, 'wide', 'plus'),
+        btn('انتخاب از برنامه‌های من', () => { close(); openCyclePlanPicker(week, kind, rerender); }, 'wide alt', 'copy'));
+    }
+  });
+}
+
+async function openCycleLinkModal(c, refresh) {
+  if (!c.id) return;
+  if (!await confirmDialog({title: 'اشتراک‌گذاری چرخه',
+    text: `لینک عمومی چرخه «${c.title}» ساخته یا به‌روز شود؟ بازدیدکننده ساختار چرخه و برنامه‌های هر هفته را می‌بیند.`,
+    confirmText: 'ادامه'})) return;
+  let link;
+  try {
+    link = await api(`cycles/${c.id}/link`, 'POST');
+  } catch (x) { toast(x.message || String(x), 'bad'); return; }
+  openSheet((body, close) => {
+    const input = el('input', {value: link.url, readOnly: true, dir: 'ltr'});
+    body.append(el('h3', {}, ico('link'), 'لینک عمومی چرخه'),
+      T('p', `چرخه «${c.title}» · فعال تا ${link.until}`, 'muted small'),
+      card(T('h4', 'لینک چرخه آماده است'), input,
+        el('div', {className: 'btnrow'},
+          btn('کپی لینک', () => copyText(link.url, 'لینک کپی شد'), '', 'copy'),
+          btn('ارسال در تلگرام', () => shareUrl(link.url), 'alt', 'link'))),
+      btn('لغو لینک', async () => {
+        if (!await confirmDialog({title: 'لغو لینک', text: 'لینک چرخه لغو شود؟ صفحه‌ی عمومی دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
+        await api(`cycles/${c.id}/link`, 'DELETE'); close(); if (refresh) refresh();
+      }, 'sm danger-text', 'ban'));
+  });
+}
+
+async function deleteCycleFlow(c, refresh) {
+  if (!await confirmDialog({title: 'حذف چرخه',
+    text: 'چرخه و برنامه‌های اختصاصی داخل آن حذف می‌شوند. برنامه‌های عادی که فقط استفاده شده‌اند حذف نمی‌شوند. اعتبار مصرف‌شده برنمی‌گردد. ادامه می‌دهید؟',
+    confirmText: 'حذف چرخه', danger: true})) return;
+  await api(`cycles/${c.id}`, 'DELETE');
+  toast('چرخه حذف شد.', 'ok');
+  refresh();
+}
+
+function cycleRowActions(c, refresh) {
+  const more = () => openSheet((body, close) => {
+    const act = (label, fn, iconName, cls = 'wide alt') => btn(label, async () => { close(); await fn(); }, cls, iconName);
+    body.append(T('h3', c.title),
+      act('کپی چرخه', () => show(buildCycleEditor('copy', null, c.id), true), 'copy'),
+      act('حذف چرخه', () => deleteCycleFlow(c, refresh), 'trash', 'wide danger-text'));
+  });
+  return el('div', {className: 'btnrow'},
+    btn('مدیریت چرخه', () => show(buildCycleEditor('edit', c.id), true), 'sm', 'edit'),
+    btn('لینک عمومی', () => openCycleLinkModal(c, refresh), 'sm alt', 'link'),
+    el('button', {type: 'button', className: 'iconbtn', textContent: '⋯', title: 'گزینه‌های بیشتر',
+      'aria-label': 'گزینه‌های بیشتر', onclick: more}));
+}
+
+function buildCycleEditor(mode, cycleId = null, sourceId = null) {
+  const editId = 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  const requestId = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  const store = storageAvailable();
+  const storeKey = DRAFT_PREFIX + draftOwner() + ':cycle:' +
+    (mode === 'edit' ? cycleId : mode === 'copy' ? ('copy-' + sourceId) : 'new');
+  let state = null, baseSnap = '', loaded = false, restored = false, restoredNotified = false, draftTimer = null;
+  let redraw = () => {};
+  const snap = () => JSON.stringify([state.title, state.notes, state.start_date, state.phases, state.weeks]);
+  const isDirty = () => snap() !== baseSnap;
+  const saveDraftNow = () => {
+    if (!store) return false;
+    try {
+      if (!isDirty()) { store.removeItem(storeKey); return true; }
+      store.setItem(storeKey, JSON.stringify({v: 1, base: baseSnap, savedAt: Date.now(), state}));
+      return true;
+    } catch (_) { return false; }
+  };
+  const clearDraft = () => {
+    if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+    activeDraftFlush = null;
+    if (!store) return;
+    try { store.removeItem(storeKey); } catch (_) {}
+  };
+  const scheduleDraft = () => {
+    if (!store) return;
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => { draftTimer = null; saveDraftNow(); }, 600);
+  };
+  const blankWeek = phaseKey => ({key: cycleUid('w'), phase_key: phaseKey || null, title: '', notes: '',
+    start_date: '', workout: null, nutrition: null});
+
+  const ensureLoaded = async () => {
+    if (loaded) return;
+    if (mode === 'edit') {
+      state = stateFromCycle(await api('cycles/' + cycleId));
+      state.id = cycleId;
+    } else if (mode === 'copy' && sourceId) {
+      state = stateFromCycle(await api('cycles/' + sourceId));
+      state.id = null;
+      state.copy_from = sourceId;
+      state.title = ((state.title || '') + ' (کپی)').slice(0, 120);
+      state.link_url = null; state.has_link = false; state.until = null;
+    } else {
+      state = {id: null, title: '', notes: '', start_date: '', phases: [], weeks: [],
+        copy_from: null, link_url: null, has_link: false, until: null};
+    }
+    baseSnap = snap();
+    if (store) {
+      try {
+        const saved = JSON.parse(store.getItem(storeKey) || 'null');
+        if (saved && saved.base === baseSnap && saved.state && typeof saved.state === 'object') {
+          const s = saved.state;
+          if (typeof s.title === 'string') state.title = s.title;
+          if (typeof s.notes === 'string') state.notes = s.notes;
+          if (typeof s.start_date === 'string') state.start_date = s.start_date;
+          if (Array.isArray(s.phases)) state.phases = s.phases.filter(p => p && typeof p === 'object').map(p => ({
+            key: String(p.key || cycleUid('p')), title: String(p.title || ''), objective: String(p.objective || '')}));
+          if (Array.isArray(s.weeks)) state.weeks = s.weeks.filter(w => w && typeof w === 'object').map(w => ({
+            key: String(w.key || cycleUid('w')), phase_key: w.phase_key ? String(w.phase_key) : null,
+            title: String(w.title || ''), notes: String(w.notes || ''), start_date: String(w.start_date || ''),
+            workout: sanitizeSlot(w.workout), nutrition: sanitizeSlot(w.nutrition)}));
+          restored = isDirty();
+        }
+      } catch (_) { /* ignore unreadable drafts */ }
+    }
+    loaded = true;
+  };
+
+  return {
+    title: mode === 'edit' ? 'مدیریت چرخه‌ی تمرینی' : mode === 'copy' ? 'کپی چرخه‌ی تمرینی' : 'ساخت چرخه‌ی تمرینی',
+    tab: 'plans',
+    subtitle: mode === 'edit' ? `ذخیره‌ی موفق = ${cycleCostText('cycle_edit')}`
+      : `ذخیره = ${cycleCostText(mode === 'copy' ? 'cycle_copy' : 'cycle_create')}`,
+    build: async m => {
+      await ensureLoaded();
+      m.classList.add('editor-page');
+      activeDraftFlush = saveDraftNow;
+      leaveGuard = store ? () => { saveDraftNow(); return false; } : isDirty;
+      if (restored && !restoredNotified) { restoredNotified = true; toast('پیش‌نویس ذخیره‌شده‌ی چرخه بازیابی شد.'); }
+      m.addEventListener('input', scheduleDraft);
+      m.addEventListener('change', scheduleDraft);
+
+      const phaseKeys = () => new Set(state.phases.map(p => p.key));
+      const eff = w => {
+        const keys = phaseKeys();
+        return (w.phase_key && keys.has(w.phase_key)) ? w.phase_key : null;
+      };
+      const groupWeeks = w => state.weeks.filter(x => eff(x) === eff(w));
+      const moveWeek = (w, dir) => {
+        const group = groupWeeks(w);
+        const i = group.indexOf(w), j = i + dir;
+        if (i < 0 || j < 0 || j >= group.length) return;
+        const a = state.weeks.indexOf(group[i]), b = state.weeks.indexOf(group[j]);
+        [state.weeks[a], state.weeks[b]] = [state.weeks[b], state.weeks[a]];
+        redraw();
+      };
+      const copyWeek = (w, phaseKey) => ({...blankWeek(phaseKey), title: w.title || '', notes: w.notes || '',
+        start_date: w.start_date || '', workout: cloneSlot(w.workout), nutrition: cloneSlot(w.nutrition)});
+
+      const openWeekMenu = w => {
+        const group = groupWeeks(w);
+        const pos = group.indexOf(w);
+        const no = cycleOrderedWeeks(state).indexOf(w) + 1;
+        openSheet((body, close) => {
+          const run = fn => async () => { close(); await fn(); };
+          body.append(T('h3', {}, `هفته ${fa(no)}`));
+          if (pos > 0) body.append(btn('انتقال به بالا', run(() => moveWeek(w, -1)), 'wide alt'));
+          if (pos >= 0 && pos < group.length - 1) body.append(btn('انتقال به پایین', run(() => moveWeek(w, 1)), 'wide alt'));
+          const sel = el('select', {}, el('option', {value: ''}, 'بدون فاز (هفته‌ی مستقل)'),
+            ...state.phases.map(p => el('option', {value: p.key}, p.title || 'فاز بدون نام')));
+          sel.value = eff(w) || '';
+          sel.onchange = () => { w.phase_key = sel.value || null; close(); redraw(); };
+          body.append(T('label', 'انتقال به فاز'), sel);
+          body.append(btn('تکثیر هفته', run(() => {
+            const copy = copyWeek(w, eff(w));
+            const i = state.weeks.indexOf(w);
+            state.weeks.splice(i + 1, 0, copy);
+            redraw();
+          }), 'wide alt', 'copy'));
+          body.append(btn('حذف هفته', run(async () => {
+            if ((w.workout || w.nutrition || w.title || w.notes) && !await confirmDialog({
+              title: 'حذف هفته', text: 'این هفته و برنامه‌های پیوست آن از چرخه حذف شود؟',
+              confirmText: 'حذف هفته', danger: true})) return;
+            state.weeks.splice(state.weeks.indexOf(w), 1);
+            redraw();
+          }), 'wide danger-text', 'trash'));
+        });
+      };
+
+      const openPhaseMenu = idx => {
+        openSheet((body, close) => {
+          const run = fn => () => { close(); fn(); };
+          const p = state.phases[idx];
+          body.append(T('h3', {}, p.title || `فاز ${fa(idx + 1)}`));
+          if (idx > 0) body.append(btn('انتقال به بالا', run(() => {
+            [state.phases[idx - 1], state.phases[idx]] = [state.phases[idx], state.phases[idx - 1]]; redraw();
+          }), 'wide alt'));
+          if (idx < state.phases.length - 1) body.append(btn('انتقال به پایین', run(() => {
+            [state.phases[idx + 1], state.phases[idx]] = [state.phases[idx], state.phases[idx + 1]]; redraw();
+          }), 'wide alt'));
+          body.append(btn('تکثیر فاز', run(() => {
+            const src = state.phases[idx], newKey = cycleUid('p');
+            const cloned = state.weeks.filter(w => w.phase_key === src.key).map(w => copyWeek(w, newKey));
+            state.phases.splice(idx + 1, 0, {key: newKey, title: (src.title || 'فاز') + ' (کپی)', objective: src.objective || ''});
+            state.weeks.push(...cloned);
+            redraw();
+          }), 'wide alt', 'copy'));
+          body.append(T('p', 'با حذف فاز، هفته‌های آن به‌عنوان هفته‌ی مستقل در چرخه می‌مانند.', 'muted small'));
+          body.append(btn('حذف فاز', run(() => {
+            state.weeks.forEach(w => { if (w.phase_key === p.key) w.phase_key = null; });
+            state.phases.splice(idx, 1);
+            redraw();
+          }), 'wide danger-text', 'trash'));
+        });
+      };
+
+      const paint = () => {
+        const keys = phaseKeys();
+        const effective = w => (w.phase_key && keys.has(w.phase_key)) ? w.phase_key : null;
+        const ordered = cycleOrderedWeeks(state);
+        const orderNo = new Map(ordered.map((w, i) => [w, i + 1]));
+        const weekLabel = w => `هفته ${fa(orderNo.get(w) || 0)}`;
+        const workoutCount = ordered.filter(w => w.workout).length;
+        const nutritionCount = ordered.filter(w => w.nutrition).length;
+        const emptyCount = ordered.filter(w => !w.workout && !w.nutrition).length;
+
+        const slotRow = (w, kind) => {
+          const slot = w[kind];
+          const label = kind === 'nutrition' ? 'برنامه‌ی غذایی' : 'برنامه‌ی تمرینی';
+          return el('button', {type: 'button', className: 'cycle-slot' + (slot ? ' filled' : ' empty'),
+            onclick: () => openCycleSlotSheet(w, kind, redraw, weekLabel(w))},
+            el('span', {className: 'cycle-slot-ic'}, ico(kind === 'nutrition' ? 'food' : 'dumbbell')),
+            el('span', {className: 'grow'}, T('span', label, 'cycle-slot-label'),
+              T('span', slot ? (slot.title || label) : `افزودن ${label}`, 'cycle-slot-title')),
+            slot ? T('span', slot.source === 'ref' ? 'مرجع' : 'اختصاصی', 'tag ' + (slot.source === 'ref' ? '' : 'ok'))
+              : T('span', '+', 'tag'));
+        };
+
+        const weekCard = w => {
+          const titleInput = el('input', {className: 'cycle-week-title-input', placeholder: 'عنوان هفته (اختیاری)',
+            maxLength: 80, value: w.title || ''});
+          titleInput.oninput = () => { w.title = titleInput.value; };
+          const extras = el('details', {className: 'cycle-week-extra'},
+            el('summary', {}, 'یادداشت و تاریخ شروع هفته'));
+          const notes = el('textarea', {placeholder: 'یادداشت این هفته (اختیاری)', maxLength: 1000, rows: 2});
+          notes.value = w.notes || ''; notes.oninput = () => { w.notes = notes.value; };
+          const start = el('input', {type: 'date', value: w.start_date || '', dir: 'ltr'});
+          start.oninput = () => { w.start_date = start.value; };
+          extras.append(notes, T('label', 'تاریخ شروع هفته (اختیاری)'), start);
+          extras.open = !!(w.notes || w.start_date);
+          const missing = [];
+          if (!w.workout) missing.push('بدون تمرین');
+          if (!w.nutrition) missing.push('بدون تغذیه');
+          return el('div', {className: 'cycle-week'},
+            el('div', {className: 'cycle-week-head'}, T('span', `هفته ${fa(orderNo.get(w) || 0)}`, 'cycle-week-num'),
+              titleInput, iconBtn('sliders', 'گزینه‌های هفته', () => openWeekMenu(w), 'iconbtn')),
+            missing.length ? el('div', {className: 'cycle-week-status'}, ...missing.map(t => T('span', t, 'tag warn'))) : null,
+            el('div', {className: 'cycle-week-slots'}, slotRow(w, 'workout'), slotRow(w, 'nutrition')), extras);
+        };
+
+        const weekList = list => {
+          const box = el('div', {className: 'cycle-week-list'});
+          list.forEach(w => box.append(weekCard(w)));
+          return box;
+        };
+
+        const phaseCard = (p, idx) => {
+          const titleInput = el('input', {placeholder: `نام فاز ${fa(idx + 1)}`, maxLength: 120, value: p.title || ''});
+          titleInput.oninput = () => { p.title = titleInput.value; };
+          const objective = el('textarea', {placeholder: 'هدف، تمرکز و توضیحات این فاز (اختیاری)', maxLength: 1000, rows: 2});
+          objective.value = p.objective || ''; objective.oninput = () => { p.objective = objective.value; };
+          const obj = el('details', {className: 'cycle-week-extra'},
+            el('summary', {}, p.objective ? 'هدف و توضیحات فاز' : 'افزودن هدف و توضیحات فاز'), objective);
+          obj.open = !!p.objective;
+          const weeks = state.weeks.filter(w => effective(w) === p.key);
+          const box = el('section', {className: 'cycle-phase-card'},
+            el('div', {className: 'cycle-phase-head'}, T('span', fa(idx + 1), 'cycle-phase-num'),
+              el('div', {className: 'grow'}, titleInput), iconBtn('sliders', 'گزینه‌های فاز', () => openPhaseMenu(idx), 'iconbtn')),
+            obj);
+          if (weeks.length) box.append(weekList(weeks));
+          else box.append(T('p', 'این فاز هنوز هفته‌ای ندارد.', 'muted small'));
+          box.append(btn('افزودن هفته به این فاز', () => {
+            const w = blankWeek(p.key); state.weeks.push(w); redraw();
+          }, 'wide alt editor-add', 'plus'));
+          return box;
+        };
+
+        const cycleTitle = el('input', {placeholder: 'نام چرخه (مثلاً دوره‌ی آماده‌سازی قدرت)', maxLength: 120, value: state.title || ''});
+        cycleTitle.oninput = () => { state.title = cycleTitle.value; };
+        const startDate = el('input', {type: 'date', value: state.start_date || '', dir: 'ltr'});
+        startDate.oninput = () => { state.start_date = startDate.value; };
+        const notes = el('textarea', {placeholder: 'توضیحات کلی چرخه (اختیاری)', maxLength: 2000, rows: 2});
+        notes.value = state.notes || ''; notes.oninput = () => { state.notes = notes.value; };
+        const cover = (label, value) => el('div', {className: 'cycle-cover'},
+          el('div', {className: 'row between'}, T('span', label, 'muted small'), T('strong', `${fa(value)}/${fa(ordered.length)}`)),
+          el('div', {className: 'feature-track'}, el('span', {style: `width:${ordered.length ? Math.round(value / ordered.length * 100) : 0}%`})));
+        const actions = [];
+        if (state.id) {
+          actions.push(btn('لینک عمومی', () => openCycleLinkModal({id: state.id, title: state.title}, null), 'sm alt', 'link'));
+          actions.push(btn('کپی چرخه', async () => {
+            if (!await canLeave()) return;
+            show(buildCycleEditor('copy', null, state.id), true);
+          }, 'sm alt', 'copy'));
+          actions.push(btn('حذف چرخه', async () => {
+            if (!await confirmDialog({title: 'حذف چرخه',
+              text: 'چرخه و برنامه‌های اختصاصی داخل آن حذف می‌شوند. برنامه‌های عادی که فقط استفاده شده‌اند حذف نمی‌شوند. اعتبار مصرف‌شده برنمی‌گردد. ادامه می‌دهید؟',
+              confirmText: 'حذف چرخه', danger: true})) return;
+            await api(`cycles/${state.id}`, 'DELETE');
+            clearDraft(); leaveGuard = null;
+            toast('چرخه حذف شد.', 'ok');
+            show(PAGES.cycles(), false);
+          }, 'sm danger-text', 'trash'));
+        }
+        const top = card(el('h3', {}, ico('activity'), 'مشخصات چرخه'), cycleTitle, notes,
+          el('div', {className: 'row'}, el('div', {className: 'grow'}, T('label', 'تاریخ شروع (اختیاری)'), startDate)),
+          T('p', `${fa(ordered.length)} هفته · ${fa(state.phases.length)} فاز · ${fa(workoutCount)} با تمرین · ${fa(nutritionCount)} با تغذیه${emptyCount ? ` · ${fa(emptyCount)} بدون برنامه` : ''}`, 'small'),
+          el('div', {className: 'cycle-coverage'}, cover('پوشش تمرین', workoutCount), cover('پوشش تغذیه', nutritionCount)),
+          T('p', 'چرخه از برنامه‌های عادی جداست. فازها و هفته‌ها را آزادانه بسازید؛ برنامه‌های داخل چرخه اعتبار جداگانه ندارند.', 'muted small'),
+          actions.length ? el('div', {className: 'btnrow'}, ...actions) : null);
+
+        const nodes = [top];
+        if (!state.phases.length && !state.weeks.length) {
+          nodes.push(card(EMPTY('چرخه هنوز ساختاری ندارد. با افزودن فاز یا هفته شروع کنید.', 'activity',
+            el('div', {className: 'btnrow'},
+              btn('افزودن فاز', () => { state.phases.push({key: cycleUid('p'), title: 'فاز ۱', objective: ''}); redraw(); }, '', 'plus'),
+              btn('افزودن هفته‌ی مستقل', () => { state.weeks.push(blankWeek(null)); redraw(); }, 'alt', 'plus')))));
+        } else {
+          state.phases.forEach((p, idx) => nodes.push(phaseCard(p, idx)));
+          nodes.push(btn('افزودن فاز جدید', () => {
+            state.phases.push({key: cycleUid('p'), title: `فاز ${fa(state.phases.length + 1)}`, objective: ''}); redraw();
+          }, 'wide', 'plus'));
+          const loose = state.weeks.filter(w => effective(w) === null);
+          const looseSection = el('section', {className: 'cycle-loose-section'},
+            el('div', {className: 'cycle-loose-head'}, ico('clock'), T('h3', 'هفته‌های مستقل (خارج از فاز)')),
+            loose.length ? weekList(loose) : T('p', 'هفته‌ی مستقلی وجود ندارد.', 'muted small'),
+            btn('افزودن هفته‌ی مستقل', () => { state.weeks.push(blankWeek(null)); redraw(); }, 'wide alt editor-add', 'plus'));
+          nodes.push(looseSection);
+        }
+
+        const costKey = state.id ? 'cycle_edit' : (state.copy_from ? 'cycle_copy' : 'cycle_create');
+        const cost = cycleCost(costKey);
+        const costTxt = cost > 0 ? `${fa(cost)} اعتبار` : 'رایگان';
+        const saveBtn = btn(state.id ? `ذخیره‌ی تغییرات (${costTxt})`
+          : state.copy_from ? `ذخیره‌ی کپی چرخه (${costTxt})` : `ذخیره‌ی چرخه (${costTxt})`, async () => {
+          if ((state.title || '').trim().length < 2) throw new Error('نام چرخه را وارد کنید (حداقل ۲ نویسه).');
+          if (state.phases.some(p => !(p.title || '').trim())) throw new Error('نام همه‌ی فازها را وارد کنید.');
+          if (!cycleOrderedWeeks(state).length) throw new Error('حداقل یک هفته به چرخه اضافه کنید.');
+          if (cost > 0 && ((me.credits || {}).remaining || 0) < cost) {
+            await promptInsufficientCredits(cost, 'چرخه'); return;
+          }
+          const body = cyclePayload(state, requestId, editId);
+          let saved;
+          try {
+            saved = state.id ? await api(`cycles/${state.id}`, 'PUT', body) : await api('cycles', 'POST', body);
+          } catch (x) {
+            if (x && x.code === 'insufficient_credit') {
+              await refreshMe().catch(() => {});
+              await promptInsufficientCredits(cost, 'چرخه');
+              return;
+            }
+            throw x;
+          }
+          leaveGuard = null;
+          clearDraft();
+          await refreshMe();
+          toast(state.id ? 'چرخه ذخیره شد.' : state.copy_from ? 'کپی چرخه ساخته شد.' : 'چرخه ساخته شد.', 'ok');
+          tab = 'plans';
+          show(PAGES.cycles(), false);
+        }, '', 'check');
+        nodes.push(el('div', {className: 'savebar'}, saveBtn, btn('انصراف', () => pop(), 'alt', 'x')));
+        m.replaceChildren(...nodes);
+      };
+      redraw = () => { saveDraftNow(); paint(); };
+      paint();
     },
   };
 }
@@ -1467,11 +2287,49 @@ const PAGES = {
         planRowActions(p, refresh))));
     };
     q.oninput = draw; draw();
+    m.append(card(el('h3', {}, ico('plus'), 'ساخت جدید'),
+      T('p', 'برنامه‌ی عادی و چرخه‌ی تمرینی دو مسیر جدا هستند؛ برنامه‌ی عادی همان ساخت قبلی است و چرخه‌ی تمرینی برای فازبندی و برنامه‌ریزی دوره‌ای است.', 'muted small'),
+      el('div', {className: 'cycle-launch-grid'},
+        btn('برنامه‌ی عادی جدید', () => route('new'), '', 'dumbbell'),
+        btn('چرخه‌ی تمرینی جدید', () => show(buildCycleEditor('new'), true), 'alt', 'activity')),
+      btn('مدیریت چرخه‌های تمرینی', () => route('cycles'), 'wide alt', 'clipboard')));
     m.append(el('div', {className: 'row'},
       T('span', `اعتبار: ${fa((me.credits || {}).remaining || 0)}`, 'tag'),
-      T('span', me.subscriptionActive ? `اشتراک تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز)' : ''}` : 'اشتراک فعال ندارید', me.subscriptionActive ? 'tag ok' : 'tag bad')));
+      T('span', me.subscriptionActive ? `اشتراک تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز)' : ''}` : 'اشتراک فعال ندارید', me.subscriptionActive ? 'tag ok' : 'tag bad'),
+      btn('گزارش تحلیلی', () => show(PAGES.analytics(), true), 'sm alt', 'chart')));
     if (d.length > 3) m.append(q);
     m.append(list);
+  }}),
+
+  cycles: () => ({title: 'چرخه‌های تمرینی', tab: 'plans', subtitle: 'برنامه‌ریزی حرفه‌ای دوره‌ها', build: async m => {
+    const rows = await api('cycles');
+    const refresh = () => reload('cycles');
+    m.append(card(el('h3', {}, ico('activity'), 'چرخه‌های تمرینی'),
+      T('p', 'چرخه‌ی تمرینی یک دوره‌ی چندفازی با هفته‌های مستقل و برنامه‌های تمرینی/غذایی است؛ از برنامه‌های عادی جدا می‌ماند. ساخت و ذخیره‌ی موفق چرخه اعتبار دارد و فازها، هفته‌ها و برنامه‌های داخل آن هزینه‌ی جدا ندارند.', 'muted small'),
+      btn(`ساخت چرخه‌ی جدید (${cycleCostText('cycle_create')})`, () => show(buildCycleEditor('new'), true), 'wide', 'plus')));
+    if (!rows.length) {
+      m.append(card(EMPTY('هنوز چرخه‌ی تمرینی نساخته‌اید. با ساخت چرخه، فازها و هفته‌ها را آزادانه طراحی کنید.', 'activity',
+        btn('ساخت اولین چرخه', () => show(buildCycleEditor('new'), true), '', 'plus'))));
+      return;
+    }
+    rows.forEach(c => {
+      const total = c.weeks || 0;
+      const cover = (label, value) => el('div', {className: 'cycle-cover'},
+        el('div', {className: 'row between'}, T('span', label, 'muted small'), T('strong', `${fa(value)}/${fa(total)}`)),
+        el('div', {className: 'feature-track'}, el('span', {style: `width:${total ? Math.round(value / total * 100) : 0}%`})));
+      m.append(card(
+        el('div', {className: 'row between'}, el('h3', {className: 'grow'}, c.title), T('span', 'چرخه‌ی تمرینی', 'tag')),
+        T('p', [`${fa(c.phases)} فاز`, `${fa(c.weeks)} هفته`, c.start_date ? `شروع از ${cycleDateText(c.start_date)}` : null,
+          c.empty_weeks ? `${fa(c.empty_weeks)} هفته بدون برنامه` : null].filter(Boolean).join(' · '), 'muted small'),
+        el('div', {className: 'cycle-coverage'}, cover('تمرین', c.workout_weeks), cover('تغذیه', c.nutrition_weeks)),
+        T('p', `آخرین ویرایش: ${c.updated || c.created}`, 'muted small'),
+        cycleRowActions(c, refresh)));
+    });
+  }}),
+
+  cycle: () => ({title: 'چرخه‌ی تمرینی', tab: 'plans', build: async m => {
+    m.append(card(EMPTY('این صفحه فقط برای میان‌بر است؛ از مدیریت چرخه‌ها استفاده کنید.', 'activity',
+      btn('مدیریت چرخه‌ها', () => route('cycles'), '', 'activity'))));
   }}),
 
   plan: p => ({title: p.title, tab: 'plans', subtitle: '', build: async (m, frame) => {
@@ -1486,7 +2344,8 @@ const PAGES = {
       btn('ارسال برنامه', () => openPlanLinkModal(p, refresh), 'wide', 'upload'),
       el('div', {className: 'btnrow'},
         btn('ویرایش', () => openEditConfirm(p), 'sm alt', 'edit'),
-        btn('کپی', () => openCopyFlow(p), 'sm alt', 'copy')),
+        btn('کپی', () => openCopyFlow(p), 'sm alt', 'copy'),
+        btn('ذخیره قالب', () => saveTemplate(p), 'sm alt', 'copy')),
       T('h4', 'خروجی در چت ربات (گزینه‌ی فرعی)'),
       el('div', {className: 'btnrow'}, ...['pdf', 'xlsx', 'txt'].map(k => btn(k.toUpperCase(), () => exportPlan(p, k), 'alt sm')))));
     d.sessionsData.forEach(s => {
@@ -1560,6 +2419,64 @@ const PAGES = {
       btn('ذخیره‌ی نام نمایشی', async () => {
         await api('profile', 'POST', {display_name: name.value}); toast('نام ذخیره شد.', 'ok'); reload('account');
       })));
+    const brand = me.branding || {};
+    const colorList = brand.colors && brand.colors.length ? brand.colors : [
+      {key: 'teal', label: 'فیروزه‌ای', main: '#0f766e'}, {key: 'blue', label: 'آبی', main: '#1d4ed8'},
+      {key: 'green', label: 'سبز', main: '#15803d'}, {key: 'orange', label: 'نارنجی', main: '#9a3412'}];
+    const logoImg = el('img', {src: '/logo.png', alt: 'لوگوی مربی'});
+    const logoBox = el('div', {className: 'brand-preview'}, logoImg);
+    if (brand.has_logo) apiBlob('profile/logo').then(url => { logoImg.src = url; }).catch(() => {});
+    const logoInput = el('input', {type: 'file', accept: 'image/png,image/jpeg', className: 'file-hidden'});
+    logoInput.setAttribute('tabindex', '-1');
+    const logoPick = el('button', {type: 'button', className: 'sm alt'},
+      ico('upload'), el('span', {className: 'btn-label'}, brand.has_logo ? 'تغییر لوگو' : 'انتخاب لوگو'));
+    logoPick.onclick = () => logoInput.click();
+    logoInput.onchange = async () => {
+      const f = logoInput.files && logoInput.files[0];
+      if (!f) return;
+      if (!/^image\/(png|jpeg)$/.test(f.type)) { toast('فقط تصویر PNG یا JPG مجاز است.', 'bad'); logoInput.value = ''; return; }
+      if (f.size > 2 * 1024 * 1024) { toast('حجم لوگو حداکثر ۲ مگابایت است.', 'bad'); logoInput.value = ''; return; }
+      logoPick.disabled = true; logoPick.classList.add('loading');
+      try {
+        const form = new FormData(); form.append('image', f, f.name || 'logo.png');
+        await api('profile/logo', 'POST', form);
+        toast('لوگو ذخیره شد.', 'ok');
+        reload('account');
+      } catch (x) { toast(x.message || String(x), 'bad'); }
+      finally { logoPick.disabled = false; logoPick.classList.remove('loading'); }
+    };
+    const logoRemove = brand.has_logo ? btn('حذف لوگو', async () => {
+      if (!await confirmDialog({title: 'حذف لوگو', text: 'لوگوی صفحه‌ی عمومی حذف شود؟', confirmText: 'حذف', danger: true})) return;
+      await api('profile/logo', 'DELETE'); toast('لوگو حذف شد.', 'ok'); reload('account');
+    }, 'sm danger-text', 'trash') : null;
+    const phone = el('input', {value: brand.contact_phone || '', placeholder: 'مثلاً 09121234567', inputMode: 'tel', dir: 'ltr', maxLength: 24});
+    const telegram = el('input', {value: brand.contact_telegram || '', placeholder: 'username (بدون @)', dir: 'ltr', maxLength: 32});
+    const instagram = el('input', {value: brand.contact_instagram || '', placeholder: 'username (بدون @)', dir: 'ltr', maxLength: 30});
+    let color = brand.brand_color || 'teal';
+    const colorBar = el('div', {className: 'scroll-x'});
+    const drawColors = () => {
+      colorBar.replaceChildren(...colorList.map(c => el('button', {type: 'button', className: color === c.key ? 'on' : '',
+        onclick: () => { color = c.key; drawColors(); }},
+        el('span', {className: 'color-dot', style: 'background:' + c.main}), T('span', c.label))));
+    };
+    drawColors();
+    m.append(card(el('h3', {}, ico('star'), 'برندینگ صفحه‌ی عمومی'),
+      T('p', 'این موارد در صفحه‌ی لینک برنامه به ورزشکار نمایش داده می‌شود.', 'muted small'),
+      el('div', {className: 'brand-logo-edit'}, logoBox,
+        el('div', {className: 'grow'},
+          el('div', {className: 'btnrow'}, logoPick, logoRemove),
+          T('p', 'لوگوی مربی: PNG یا JPG تا ۲ مگابایت. مربع بهتر دیده می‌شود. بدون لوگو، نشان FitCoach نمایش داده می‌شود.', 'muted small'))),
+      logoInput,
+      T('label', 'شماره تماس (اختیاری)'), phone,
+      T('label', 'نام کاربری تلگرام (اختیاری)'), telegram,
+      T('label', 'نام کاربری اینستاگرام (اختیاری)'), instagram,
+      T('label', 'رنگ صفحه'), colorBar,
+      btn('ذخیره‌ی برندینگ', async () => {
+        await api('profile', 'POST', {contact_phone: phone.value.trim(), contact_telegram: telegram.value.trim(),
+          contact_instagram: instagram.value.trim(), brand_color: color});
+        toast('برندینگ ذخیره شد.', 'ok');
+        reload('account');
+      }, 'wide', 'check')));
     const refCodeInput = el('input', {value: me.activeReferralCode || '', placeholder: 'کد معرف (اختیاری)', dir: 'ltr', maxLength: 24});
     m.append(card(el('h3', {}, ico('gift'), 'کد معرف فعال'),
       T('p', me.activeReferralCode ? `کد فعال فعلی: ${me.activeReferralCode}` : 'هنوز کد معرفی ذخیره نشده است.', 'muted small'),
@@ -1582,9 +2499,83 @@ const PAGES = {
       el('div', {className: 'btnrow'}, btn(me.demoActive ? 'تبدیل به حساب دائمی / خرید اشتراک' : 'تمدید / خرید اشتراک', () => route('shop'), '', 'cart'),
         btn('کیف پول', () => route('wallet'), 'alt', 'wallet'),
         btn('کد معرف', () => show(PAGES.referral(), true), 'alt', 'gift'),
-        btn('تاریخچه فعالیت', () => show(PAGES.activity(), true), 'alt', 'clock'))));
+        btn('تاریخچه فعالیت', () => show(PAGES.activity(), true), 'alt', 'clock'),
+        btn('گزارش تحلیلی', () => show(PAGES.analytics(), true), 'alt', 'chart'))));
     const rows = await api('invoices');
     if (rows.length) rows.slice(0, 12).forEach(i => m.append(invoiceCard(i, {noPay: true})));
+  }}),
+
+  analytics: () => ({title: 'گزارش تحلیلی', tab: 'plans', subtitle: 'روند فعالیت و استفاده از امکانات', build: async m => {
+    const d = await api('analytics');
+    const statBox = (label, value, delta) => el('div', {className: 'stat'},
+      T('div', fa(value || 0), 'n'), T('div', label, 'l'), delta || null);
+    const deltaLine = cmp => {
+      if (!cmp) return null;
+      if (cmp.change_pct == null) return T('div', cmp.current > 0 ? 'جدید' : '—', 'analytics-delta delta-new');
+      if (cmp.change_pct > 0) return T('div', `▲ ${fa(cmp.change_pct)}٪ نسبت به ماه قبل`, 'analytics-delta delta-up');
+      if (cmp.change_pct < 0) return T('div', `▼ ${fa(Math.abs(cmp.change_pct))}٪ نسبت به ماه قبل`, 'analytics-delta delta-down');
+      return T('div', 'بدون تغییر نسبت به ماه قبل', 'analytics-delta delta-flat');
+    };
+    const p = d.plans || {};
+    m.append(card(T('h3', {}, ico('dumbbell'), 'برنامه‌ها'),
+      el('div', {className: 'grid three'},
+        statBox('کل برنامه‌ها', p.total || 0), statBox('فعال', p.active || 0),
+        statBox('غیرفعال', p.inactive || 0), statBox('قالب‌های ذخیره‌شده', p.templates || 0))));
+    m.append(card(T('h3', {}, ico('chart'), 'ماه جاری'),
+      T('p', 'مقایسه‌ی ماه جاری تا امروز با ماه قبل', 'muted small'),
+      el('div', {className: 'grid three'},
+        statBox('برنامه‌های ساخته‌شده', d.comparison.plans.current, deltaLine(d.comparison.plans)),
+        statBox('بازدید لینک عمومی', d.comparison.visits.current, deltaLine(d.comparison.visits)),
+        statBox('خروجی آفلاین', d.comparison.exports.current, deltaLine(d.comparison.exports)))));
+    const f = d.features || {};
+    const featureRows = [
+      ['برنامه‌های دارای بخش تغذیه', f.nutrition_plans || 0],
+      ['قالب‌های ذخیره‌شده', f.templates || 0],
+      ['لینک‌های عمومی ساخته‌شده', f.public_links || 0],
+      ['خروجی‌های آفلاین موفق', f.exports || 0],
+    ];
+    const maxF = Math.max(1, ...featureRows.map(r => r[1]));
+    m.append(card(T('h3', {}, ico('activity'), 'استفاده از امکانات'),
+      el('div', {className: 'feature-list'}, ...featureRows.map(([label, value]) =>
+        el('div', {className: 'feature-row'},
+          el('div', {className: 'feature-row-top'}, T('span', label, 'grow'), T('strong', fa(value), 'feature-val')),
+          el('div', {className: 'feature-track'}, el('span', {style: `width:${value ? Math.max(4, Math.round(value / maxF * 100)) : 0}%`})))))));
+    const v = d.visits || {};
+    const visitsCard = card(T('h3', {}, ico('eye'), 'بازدید لینک‌های عمومی'),
+      el('div', {className: 'grid'},
+        statBox('کل بازدیدها', v.total || 0), statBox('بازدید ماه جاری', d.comparison.visits.current)),
+      T('p', 'فقط بازدید واقعی انسان شمرده می‌شود؛ ربات‌ها و پیش‌نمایش‌ها حساب نمی‌شوند.', 'muted small'));
+    if ((v.top || []).length) {
+      visitsCard.append(el('div', {className: 'top-list'}, ...v.top.slice(0, 3).map((x, i) =>
+        el('div', {className: 'line'}, T('span', `${fa(i + 1)}. ${x.title}`, 'grow'), T('span', `${fa(x.visits)} بازدید`, 'tag')))));
+    } else {
+      visitsCard.append(T('p', 'هنوز بازدیدی از لینک‌های عمومی ثبت نشده است.', 'muted center'));
+    }
+    m.append(visitsCard);
+    const metrics = {plans: 'برنامه‌های ساخته‌شده', visits: 'بازدید لینک عمومی', exports: 'خروجی آفلاین'};
+    const monthly = d.monthly || [];
+    let metric = 'plans';
+    const chartWrap = el('div');
+    const metricBar = el('div', {className: 'scroll-x'});
+    const drawChart = () => {
+      metricBar.replaceChildren(...Object.entries(metrics).map(([k, label]) =>
+        el('button', {type: 'button', className: k === metric ? 'on' : '', textContent: label,
+          onclick: () => { metric = k; drawChart(); }})));
+      const max = Math.max(1, ...monthly.map(x => Number(x[metric] || 0)));
+      const bars = el('div', {className: 'chart-bars'}, ...monthly.map(x => {
+        const value = Number(x[metric] || 0);
+        const parts = String(x.label || '').split(' ');
+        return el('div', {className: 'chart-col', title: `${x.label}: ${value}`},
+          T('span', fa(value), 'chart-val'),
+          el('div', {className: 'chart-bar', style: `height:${Math.max(4, Math.round(value / max * 96))}px`}),
+          T('span', faText(parts[0] || ''), 'chart-mon'),
+          T('span', faText(parts[1] || ''), 'chart-mon chart-year'));
+      }));
+      chartWrap.replaceChildren(el('div', {className: 'chart-note'}, T('span', `${metrics[metric]} · ۶ ماه اخیر`, 'muted small')), bars);
+    };
+    drawChart();
+    m.append(card(T('h3', {}, ico('chart'), 'گزارش ماهانه'), metricBar, chartWrap,
+      T('p', 'هر ستون یک ماه شمسی است؛ عدد بالای ستون تعداد همان ماه را نشان می‌دهد.', 'muted small')));
   }}),
 
   activity: () => ({title: 'تاریخچه فعالیت', tab: 'account', build: async m => {
@@ -1879,6 +2870,80 @@ const PAGES = {
       el('div', {className: 'btnrow'},
         btn('پیام همگانی', () => { pendingMsgMode = 'broadcast'; route('messages'); }, '', 'inbox'),
         btn('پیام خصوصی', () => { pendingMsgMode = 'private'; route('messages'); }, 'alt', 'user'))));
+    const pricingBox = el('div', {className: 'notif-settings'});
+    let pricingFields = [];
+    const paintPricing = data => {
+      pricingFields = (data.settings || []).map(item => {
+        const inp = el('input', {value: String(item.value), inputMode: 'numeric', dir: 'ltr'});
+        return {item, input: inp, node: el('div', {className: 'notif-field'},
+          T('label', `${item.label} (${item.unit})`), inp,
+          item.hint ? T('p', item.hint, 'muted small') : null)};
+      });
+      const save = btn('ذخیره‌ی هزینه‌های اعتباری', async () => {
+        const body = {};
+        pricingFields.forEach(f => {
+          const raw = String(f.input.value || '').trim();
+          if (!/^\d+$/.test(raw)) throw new Error(`مقدار «${f.item.label}» باید عدد صحیح نامنفی باشد.`);
+          const n = Number(raw);
+          if (n < f.item.min || n > f.item.max)
+            throw new Error(`مقدار «${f.item.label}» باید بین ${fa(f.item.min)} و ${fa(f.item.max)} باشد.`);
+          body[f.item.key] = raw;
+        });
+        const res = await api('admin/credit-pricing', 'POST', body);
+        await refreshMe().catch(() => {});
+        toast('هزینه‌های اعتباری ذخیره شد.', 'ok');
+        paintPricing(res);
+      }, '', 'check');
+      pricingBox.replaceChildren(
+        T('p', 'این هزینه‌ها فقط روی عملیات جدید اثر دارند و تراکنش‌های قبلی را تغییر نمی‌دهند. صفر یعنی رایگان. محاسبه و کسر اعتبار در سرور انجام می‌شود.', 'muted small'),
+        ...pricingFields.map(f => f.node), save);
+    };
+    paintPricing(await api('admin/credit-pricing'));
+    m.append(card(el('h3', {}, ico('bolt'), 'هزینه‌های اعتباری عملیات'),
+      T('p', 'هزینه‌ی ساخت و ویرایش برنامه‌ی عادی و چرخه‌ی تمرینی را جداگانه تنظیم کنید. قیمت اشتراک و بسته‌های اعتبار در بخش محصولات مدیریت می‌شوند.', 'muted small'),
+      pricingBox));
+    const notif = details('اعلان‌ها و یادآوری‌ها', 'bell', false);
+    let notifLoaded = false;
+    const notifBox = el('div');
+    notif.append(notifBox);
+    const paintNotif = d2 => {
+      const s = d2.stats || {};
+      const statsLine = `ارسال‌شده: ${fa(s.sent || 0)} · در صف: ${fa(s.pending || 0)} · ناموفق: ${fa(s.failed || 0)} · منقضی: ${fa(s.expired || 0)}`;
+      const fields = (d2.settings || []).map(item => {
+        if (item.kind === 'bool') {
+          const cb = el('input', {type: 'checkbox', checked: !!item.value});
+          return {item, input: cb, node: el('label', {className: 'check'}, cb, el('span', item.label))};
+        }
+        const inp = el('input', {value: String(item.value), inputMode: 'numeric', dir: 'ltr'});
+        return {item, input: inp, node: el('div', {className: 'notif-field'},
+          T('label', item.unit ? `${item.label} (${item.unit})` : item.label), inp,
+          item.hint ? T('p', item.hint, 'muted small') : null)};
+      });
+      const save = btn('ذخیره‌ی تنظیمات اعلان‌ها', async () => {
+        const body = {};
+        fields.forEach(f => { body[f.item.key] = f.item.kind === 'bool' ? f.input.checked : f.input.value.trim(); });
+        const res = await api('admin/notifications', 'POST', body);
+        toast('تنظیمات اعلان‌ها ذخیره شد.', 'ok');
+        paintNotif(res);
+      }, '', 'check');
+      notifBox.replaceChildren(
+        T('p', 'یادآوری‌های تکراری ارسال نمی‌شوند و ارسال ناموفق با تلاش دوباره پیگیری می‌شود.', 'muted small'),
+        T('p', statsLine, 'small'), el('div', {className: 'notif-settings'}, ...fields.map(f => f.node)), save);
+    };
+    const loadNotif = async () => {
+      if (notifLoaded) return;
+      notifLoaded = true;
+      notifBox.replaceChildren(SKELETON());
+      try {
+        paintNotif(await api('admin/notifications'));
+      } catch (x) {
+        notifLoaded = false;
+        notifBox.replaceChildren(el('div', {className: 'error-box'}, x.message || String(x)),
+          btn('تلاش دوباره', () => loadNotif(), 'alt', 'refresh'));
+      }
+    };
+    notif.addEventListener('toggle', () => { if (notif.open) loadNotif(); });
+    m.append(notif);
   }}),
 
   messages: () => ({title: 'پیام‌ها به کاربران', tab: 'messages', build: async m => {

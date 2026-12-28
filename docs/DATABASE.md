@@ -99,6 +99,26 @@ a new revision instead.
 - The container starts as root only to give the `bot` user (uid 1000)
   ownership of `./storage`, then drops privileges.
 
+### Automatic database backup
+
+- The scheduler creates one daily backup of the database in `STORAGE_ROOT/backups/`:
+  `fitcoach-latest.sqlite3` (SQLite) or `fitcoach-latest.dump` (PostgreSQL).
+- The new copy is written to a temporary file and validated first. SQLite checks
+  `PRAGMA integrity_check` and the FitCoach schema/revision. PostgreSQL checks the
+  archive header and `pg_restore --list` when available.
+- Only after validation does the new file replace the previous one by atomic rename.
+  A failed backup keeps the last valid backup untouched. Only one backup is kept.
+- If a backup fails, the job retries after one hour and logs the error.
+- SQLite restore: stop the bot, replace the database file with
+  `STORAGE_ROOT/backups/fitcoach-latest.sqlite3`, then start the bot (with
+  `AUTO_MIGRATE=true` if revisions differ).
+- PostgreSQL restore: stop the bot and run
+  `pg_restore --clean --if-exists -d <database> storage/backups/fitcoach-latest.dump`,
+  then start the bot.
+- Backups contain user data. Copy them to another disk or host if you need
+  protection against disk loss. For a full manual backup including media files,
+  use `python scripts/backup.py`.
+
 ### SQLite (development / small installs)
 
 - Before auto-upgrade: automatic copy in `STORAGE_ROOT/backups/`.

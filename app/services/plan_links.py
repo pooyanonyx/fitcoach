@@ -9,9 +9,9 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 
-from app.database.models import Program, WorkoutLog
+from app.database.models import PlanLinkVisit, Program, WorkoutLog
 from app.services import nutrition_service, program_service as ps
 from app.utils.dates import as_utc, utcnow
 
@@ -127,6 +127,12 @@ async def delete_plan(session, p: Program) -> None:
     """حذف فوری برنامه با وابسته‌هایش؛ لینک همان لحظه باطل، کتابخانه و سوابق مالی دست نمی‌خورند."""
     p.share_token = None
     await session.flush()
+    # If a regular plan is removed, cycle weeks that reuse it become empty; cycle-owned copies are hidden assets.
+    from app.database.models import CycleWeek
+    await session.execute(update(CycleWeek).where(CycleWeek.program_id == p.id).values(program_id=None))
+    await session.execute(update(CycleWeek).where(CycleWeek.nutrition_program_id == p.id)
+                          .values(nutrition_program_id=None))
+    await session.execute(delete(PlanLinkVisit).where(PlanLinkVisit.program_id == p.id))
     await session.execute(delete(WorkoutLog).where(WorkoutLog.program_id == p.id))
     if await nutrition_service.current(session, p.id) is not None:
         p.nutrition = None   # delete-orphan cascade removes the plan, meals and items

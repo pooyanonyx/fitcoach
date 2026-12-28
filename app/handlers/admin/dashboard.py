@@ -332,7 +332,12 @@ async def _render_settings(target, session, settings: Settings, group: str):
         if d.group != group:
             continue
         v = await cfg.get_value(session, d.key)
-        shown = ("روشن" if v else "خاموش") if d.kind == "bool" else (money(v) if d.kind == "int" else (v or "—"))
+        if d.kind == "bool":
+            shown = "روشن" if v else "خاموش"
+        elif d.kind == "int":
+            shown = f"{v:,} {d.unit}".strip()
+        else:
+            shown = v or "—"
         lines.append(f"• {d.label}: <b>{esc(shown)}</b>")
         rows.append([btn(f"✏️ {d.label}", f"adm:se:{d.key}")])
     if group == "payment":
@@ -347,8 +352,11 @@ async def _render_settings(target, session, settings: Settings, group: str):
             rows.append([btn(f"✏️ قیمت {p.title[:18]}", f"af:pe:{p.id}"),
                          btn(f"✏️ نام/نوع #{p.id}", f"af:pedit:{p.id}")])
         rows.append([btn("📦 مدیریت کامل محصولات", "af:p"), btn("➕ محصول جدید", "af:pn")])
+    if group == "limits":
+        rows.append([btn("🔔 اعلان‌ها و یادآوری‌ها", "adm:ng")])
     rows.append([btn("🏠 منوی اصلی", "nv:home")])
-    title = "تنظیمات پرداخت" if group == "payment" else "تنظیمات ربات و محدودیت‌ها"
+    title = {"payment": "تنظیمات پرداخت", "notifications": "تنظیمات اعلان‌ها و یادآوری‌ها"}.get(
+        group, "تنظیمات ربات و محدودیت‌ها")
     await show(target, f"<b>{title}</b>\n" + "\n".join(lines), kb(rows))
 
 
@@ -362,6 +370,12 @@ async def payset_cb(cb: CallbackQuery, session: AsyncSession, settings: Settings
 async def botset_cb(cb: CallbackQuery, session: AsyncSession, settings: Settings, state: FSMContext):
     await state.clear()
     await _render_settings(cb, session, settings, "limits")
+
+
+@router.callback_query(F.data == "adm:ng")
+async def notifset_cb(cb: CallbackQuery, session: AsyncSession, settings: Settings, state: FSMContext):
+    await state.clear()
+    await _render_settings(cb, session, settings, "notifications")
 
 
 @router.message(F.text == M.A_PAYSET)

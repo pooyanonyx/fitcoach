@@ -14,11 +14,43 @@ from app.utils.dates import utcnow
 PER_SUBSCRIPTION = 15
 RULES = (
     "هر اشتراک ماهانه یا سالانه ۱۵ اعتبار دارد و مانده‌ی قبلی با تمدید حفظ می‌شود. "
-    "ساخت و ذخیره‌ی برنامه‌ی تازه ۱ اعتبار مصرف می‌کند. ویرایش هر برنامه‌ی ذخیره‌شده "
-    "(نام، توضیحات، جلسه‌ها، حرکات، وزن و قد یا واگذاری به ورزشکار دیگر) هم ۱ اعتبار می‌خواهد و "
-    "پیش از شروع ویرایش تأیید گرفته می‌شود. کپی‌کردن برنامه برای ورزشکار دیگر ۱ اعتبار جدید می‌خواهد. "
-    "اگر ویرایش لغو یا ناموفق باشد اعتباری مصرف نمی‌شود. حذف یا انقضای برنامه اعتبار را برنمی‌گرداند."
+    "هزینه‌ی ساخت و ویرایش برنامه‌ی عادی و چرخه‌ی تمرینی طبق بخش «هزینه‌های اعتباری» پنل مدیریت "
+    "محاسبه می‌شود؛ هزینه‌ی صفر یعنی رایگان. اگر ویرایش لغو، ناموفق یا بدون تغییر باشد اعتباری مصرف نمی‌شود. "
+    "حذف یا انقضای برنامه یا چرخه اعتبار را برنمی‌گرداند."
 )
+_COST_KEYS = {
+    "plan_create": "cost_plan_create",
+    "plan_edit": "cost_plan_edit",
+    "cycle_create": "cost_cycle_create",
+    "cycle_edit": "cost_cycle_edit",
+    "cycle_copy": "cost_cycle_copy",
+}
+
+
+def _fa_num(value: int) -> str:
+    return str(int(value)).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
+async def pricing(session: AsyncSession) -> dict[str, int]:
+    """Current backend credit prices. The client only displays these; it never sends prices."""
+    from app.services import settings_service as cfg
+    return {name: int(await cfg.get_value(session, key)) for name, key in _COST_KEYS.items()}
+
+
+def _cost_text(value: int) -> str:
+    return "رایگان" if value <= 0 else f"{_fa_num(value)} اعتبار"
+
+
+async def rules(session: AsyncSession) -> str:
+    p = await pricing(session)
+    return (
+        "هر اشتراک ماهانه یا سالانه ۱۵ اعتبار دارد و مانده‌ی قبلی با تمدید حفظ می‌شود. "
+        f"هزینه‌ی ساخت برنامه‌ی عادی {_cost_text(p['plan_create'])} و ویرایش آن {_cost_text(p['plan_edit'])} است. "
+        f"ساخت چرخه‌ی تمرینی {_cost_text(p['cycle_create'])}، ویرایش آن {_cost_text(p['cycle_edit'])} و "
+        f"ساخت چرخه‌ی جدید از روی چرخه‌ی موجود {_cost_text(p['cycle_copy'])} است. "
+        "فازها، هفته‌ها و برنامه‌های داخل چرخه هزینه‌ی جدا ندارند. هزینه‌ی صفر یعنی رایگان. "
+        "اگر ویرایش لغو یا ناموفق باشد اعتباری کم نمی‌شود. حذف یا انقضای برنامه اعتبار را برنمی‌گرداند."
+    )
 
 
 async def _forfeited(session: AsyncSession, coach_id: int) -> int:
@@ -109,19 +141,26 @@ async def add(session: AsyncSession, coach_id: int, amount: int, source: str, re
     return entry
 
 
-async def consume(session: AsyncSession, coach_id: int, ref: str) -> bool:
-    """مصرف ۱ اعتبار با ref یکتا (idempotent): اگر قبلاً با همین ref مصرف شده باشد True برمی‌گردد."""
+async def consume(session: AsyncSession, coach_id: int, ref: str, amount: int = 1) -> bool:
+    """مصرف تعداد مشخص اعتبار با ref یکتا (idempotent).
+
+    amount=0 رایگان است و هیچ ردیفی ثبت نمی‌کند. اگر قبلاً با همین ref مصرف شده باشد
+    True برمی‌گردد. مانده برای amount و اعتبار سوخته‌ی دمو با هم بررسی می‌شود.
+    """
+    amount = int(amount)
+    if amount <= 0:
+        return True
     existing = (await session.execute(select(CreditEntry.id).where(CreditEntry.ref == ref))).first()
     if existing is not None:
         return True   # این عملیات قبلاً ثبت شده؛ مصرف دوباره انجام نمی‌شود
     await session.execute(select(Coach.id).where(Coach.id == coach_id).with_for_update())
-    needed = 1 + await _forfeited(session, coach_id)
+    needed = amount + await _forfeited(session, coach_id)
     have = select(func.coalesce(func.sum(CreditEntry.amount), 0)).where(CreditEntry.coach_id == coach_id)
     try:
         async with session.begin_nested():
             result = await session.execute(insert(CreditEntry).from_select(
                 ["coach_id", "amount", "source", "ref", "created_at"],
-                select(literal(coach_id), literal(-1), literal("plan"), literal(ref),
+                select(literal(coach_id), literal(-amount), literal("plan"), literal(ref),
                        literal(utcnow(), CreditEntry.created_at.type)).where(have.scalar_subquery() >= needed)))
             return result.rowcount == 1
     except IntegrityError:

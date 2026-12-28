@@ -58,7 +58,7 @@ async def _wallet_screen(target, session, auth):
              "<b>🎯 اعتبار ساخت برنامه</b>",
              f"باقی‌مانده: <b>{b['remaining']}</b> (اشتراک: {b['included']}، بسته: {b['purchased']}، "
              f"ادمین: {b['admin']}، مصرف‌شده: {b['used']})",
-             f"<i>{esc(credit_service.RULES)}</i>\n"]
+             f"<i>{esc(await credit_service.rules(session))}</i>\n"]
     txs = await wallet.history(session, coach.id, 10)
     if txs:
         lines.append("<b>آخرین تراکنش‌ها</b>")

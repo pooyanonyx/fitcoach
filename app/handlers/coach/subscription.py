@@ -105,7 +105,7 @@ async def _sub_menu_payload(session: AsyncSession, auth: AuthContext, settings: 
                        ". با خرید اشتراک، حساب شما دائمی می‌شود و داده‌هایتان حفظ می‌شود.")
         elif coach.demo_expires_at is not None and coach.demo_converted_at is None:
             status += "\n⌛ دوره‌ی آزمایشی ۳ روزه به پایان رسیده است."
-    status += f"\n<i>{credit_service.RULES}</i>"
+    status += f"\n<i>{await credit_service.rules(session)}</i>"
     products = await pay.list_products(session, kind="subscription", active_only=True)
     monthly = next((p for p in products if p.plan == Plan.MONTHLY), None)
     yearly = next((p for p in products if p.plan == Plan.YEARLY), None)

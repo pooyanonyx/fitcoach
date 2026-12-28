@@ -25,20 +25,22 @@ from app.database.models import (
 from app.security.audit import record_audit
 from app.security.authorization import AuthContext
 from app.services import (
-    activity_service, admin_message_service as amsg, admin_user_service, cleanup_service, credit_service, discount_service as disc, entitlement_service, exercise_service as es,
-    export_quota_service as eqs, export_service as ex_svc, gif, nutrition_service, payment_service as pay, plan_links,
+    activity_service, admin_message_service as amsg, admin_user_service, analytics_service, branding, cleanup_service, credit_service, cycle_service, discount_service as disc, entitlement_service, exercise_service as es,
+    export_quota_service as eqs, export_service as ex_svc, food_service, gif, notification_service, nutrition_service, payment_service as pay, plan_links,
     program_service as ps, referral_service as refs, settings_service as cfg, subscription_service as subs,
     user_service, wallet_service as wallet,
 )
 from app.services.notification_service import safe_send
 from app.services.payment_notify import review_caption, review_keyboard, send_review
-from app.services.storage import LocalStorage
+from app.services.storage import LocalStorage, delete_after_commit
 from datetime import timedelta, timezone
 from app.utils.dates import TEHRAN, as_utc, fmt_date, utcnow
 from app.utils.text import clean_text, format_card
 from app.webapp.auth import validate
 
 STATIC = Path(__file__).parent
+LOGO_FILE = Path(__file__).resolve().parents[2] / "assets" / "logo.png"
+LOGO_MAX_BYTES = 2 * 1024 * 1024
 REQUEST_REPLAY_SECONDS = 24 * 3600
 MAX_ROW_ID = 2**31 - 1
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; object-src 'none'; "
@@ -288,6 +290,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         plans = [await plan_summary(s, p, end) for p in rows]
         code = await refs.get_or_create_code(s, coach)
         return base | {
+            "branding": branding.branding_dict(coach),
             "subscription": fmt_date(end) if end else None,
             "subscriptionActive": snap["active"],
             "subscriptionDaysLeft": snap["days_left"],
@@ -298,7 +301,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             "subscriptionPlan": snap["plan"],
             "credits": await credit_service.breakdown(s, coach.id),
             "creditSummary": await credit_service.summary(s, coach.id),
-            "rules": credit_service.RULES, "linkRules": plan_links.RULES,
+            "creditCosts": await credit_service.pricing(s),
+            "rules": await credit_service.rules(s), "linkRules": plan_links.RULES,
             "retention": cleanup_service.NOTICE,
             "wallet": await wallet.balance(s, coach.id),
             "referral_code": code, "referral_link": refs.referral_link(code),
@@ -309,16 +313,77 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         if not isinstance(who, Coach):
             raise ps.ProgramError("فقط مربی می‌تواند پروفایل را تغییر دهد.")
         body = await json_body(request)
-        name = clean_text(body.get("display_name") or "", 100)
-        if len(name) < 2:
-            raise ps.ProgramError("نام نمایشی خیلی کوتاه است.")
-        old = who.display_name
-        who.display_name = name
+        old = {"display_name": who.display_name, "contact_phone": who.contact_phone,
+               "contact_telegram": who.contact_telegram, "contact_instagram": who.contact_instagram,
+               "brand_color": who.brand_color}
+        changed = False
+        try:
+            if "display_name" in body:
+                who.display_name = branding.clean_display_name(body.get("display_name"))
+                changed = True
+            if "contact_phone" in body:
+                who.contact_phone = branding.clean_phone(body.get("contact_phone"))
+                changed = True
+            if "contact_telegram" in body:
+                who.contact_telegram = branding.clean_telegram(body.get("contact_telegram"))
+                changed = True
+            if "contact_instagram" in body:
+                who.contact_instagram = branding.clean_instagram(body.get("contact_instagram"))
+                changed = True
+            if "brand_color" in body:
+                who.brand_color = branding.clean_color(body.get("brand_color"))
+                changed = True
+        except ValueError as exc:
+            raise ps.ProgramError(str(exc)) from exc
+        if not changed:
+            raise ps.ProgramError("داده‌ای برای ذخیره ارسال نشد.")
+        new = {"display_name": who.display_name, "contact_phone": who.contact_phone,
+               "contact_telegram": who.contact_telegram, "contact_instagram": who.contact_instagram,
+               "brand_color": who.brand_color}
         await activity_service.record(s, actor_user_id=who.user_id, target_coach_id=who.id,
                                      event_type="profile.updated", entity_type="coach", entity_id=str(who.id),
-                                     summary="نام نمایشی تغییر کرد", old_value={"display_name": old},
-                                     new_value={"display_name": name})
-        return {"display_name": name}
+                                     summary="پروفایل مربی به‌روزرسانی شد", old_value=old, new_value=new)
+        return {"display_name": who.display_name or "", "branding": branding.branding_dict(who)}
+
+    async def profile_logo(request, s, coach, _):
+        if request.method == "GET":
+            if not coach.logo_path or not storage.exists(coach.logo_path):
+                raise web.HTTPNotFound(text="not found", headers=HEAD)
+            raw = storage.read(coach.logo_path)
+            ftype = es.detect_file_type(raw)
+            return web.Response(body=raw, content_type=MEDIA_TYPES.get(ftype, "application/octet-stream"),
+                                headers=HEAD)
+        if request.method == "DELETE":
+            old = coach.logo_path
+            coach.logo_path = None
+            delete_after_commit(s, storage, old)
+            await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                         event_type="profile.updated", entity_type="coach", entity_id=str(coach.id),
+                                         summary="لوگوی صفحه‌ی عمومی حذف شد")
+            return {"has_logo": False}
+        form = await request.post()
+        upload = form.get("image") or form.get("file")
+        if upload is None or not getattr(upload, "file", None):
+            raise ps.ProgramError("فایل لوگو را انتخاب کنید.")
+        raw = upload.file.read(LOGO_MAX_BYTES + 1)
+        if len(raw) > LOGO_MAX_BYTES:
+            raise ps.ProgramError("حجم لوگو حداکثر ۲ مگابایت است.")
+        if es.detect_file_type(raw) not in ("jpg", "png"):
+            raise ps.ProgramError("فقط تصویر JPG یا PNG برای لوگو مجاز است.")
+        rel = storage.new_path("branding", es.detect_file_type(raw))
+        storage.write(rel, raw)
+        old = coach.logo_path
+        try:
+            coach.logo_path = rel
+            await s.flush()
+            delete_after_commit(s, storage, old)
+        except Exception:
+            storage.delete(rel)
+            raise
+        await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                     event_type="profile.updated", entity_type="coach", entity_id=str(coach.id),
+                                     summary="لوگوی صفحه‌ی عمومی به‌روزرسانی شد")
+        return {"has_logo": True}
 
     # ---------------- plans ----------------
     async def plan_list(request, s, coach, _):
@@ -333,52 +398,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         return await plan_detail_for(s, p)
 
     async def _apply_sessions(s, p, sessions, notes_fallback=None):
-        if not isinstance(sessions, list) or not 0 <= len(sessions) <= ps.MAX_SESSIONS:
-            raise ps.ProgramError(f"حداکثر {ps.MAX_SESSIONS} جلسه مجاز است.")
-        # Exercises archived after being added stay editable in this plan (never addable elsewhere).
-        kept = {it.exercise_id: it.exercise for it in p.items
-                if it.exercise is not None and it.exercise.coach_id is None}
-        for it in list(p.items):
-            p.items.remove(it)   # delete-orphan
-        await s.flush()
-        await s.refresh(p, ["items", "days"])
-        if p.days:
-            await ps._drop_days(s, list(p.days))
-        await s.refresh(p, ["items", "days"])
-        if len(sessions) > 1:
-            await ps.set_session_count(s, p, len(sessions))
-        for idx, data in enumerate(sessions):
-            if not isinstance(data, dict):
-                raise ps.ProgramError("ساختار جلسه نامعتبر است.")
-            day_id = p.days[idx].id if p.days else None
-            if day_id:
-                await ps.set_session(s, p, day_id, title=str(data.get("title") or ""),
-                                     notes=str(data.get("notes") or ""))
-            elif notes_fallback is False and data.get("notes"):
-                await ps.set_notes(s, p, str(data["notes"]))
-            items = data.get("items") or []
-            if not isinstance(items, list) or len(items) > ps.MAX_ITEMS:
-                raise ps.ProgramError(f"تعداد حرکات هر جلسه حداکثر {ps.MAX_ITEMS} است.")
-            for it in items:
-                if not isinstance(it, dict):
-                    raise ps.ProgramError("ساختار حرکت نامعتبر است.")
-                try:
-                    ex_id = int(it.get("id") or it.get("exercise_id") or 0)
-                except (TypeError, ValueError):
-                    raise ps.ProgramError("شناسه‌ی حرکت نامعتبر است.")
-                ex = await es.get_central(s, ex_id) or kept.get(ex_id)
-                if ex is None:
-                    raise ps.ProgramError("یکی از حرکات دیگر در کتابخانه نیست.")
-                item = await ps.add_exercise(s, p, ex, day_id, allow_archived=ex_id in kept)
-                sets = str(it.get("sets") or "").strip()
-                rest = str(it.get("rest") or "").strip()
-                reps = str(it.get("reps") or "").strip()[:30] or None
-                note = str(it.get("notes") or "").strip()[:ps.ITEM_NOTES_MAX] or None
-                await ps.update_item(
-                    s, p, item.id,
-                    sets=min(max(int(sets), 1), 99) if sets.isdigit() else None,
-                    reps=reps, rest_seconds=min(int(rest), 3600) if rest.isdigit() else None, notes=note)
-        await s.flush()
+        await ps.apply_sessions(s, p, sessions, notes_fallback=notes_fallback)
 
     def _athlete_from_body(body):
         a = body.get("athlete") if isinstance(body.get("athlete"), dict) else {}
@@ -451,15 +471,59 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             await s.commit()
             return await plan_detail_for(s, p)
 
+    def _sessions_data(p):
+        return [{"title": d.title if d else "", "label": ps.session_label(n, d), "notes": d.notes if d else None,
+                 "items": [{"id": it.id, "exercise_id": it.exercise_id, "name": it.exercise_name,
+                            "sets": it.sets, "reps": it.reps, "rest": it.rest_seconds, "notes": it.notes,
+                            "media": ([k for k in es.KINDS if es.has_kind(it.exercise, k)] if it.exercise else [])}
+                           for it in items]}
+                for n, d, items in ps.sessions(p, with_empty=True)]
+
+    async def template_summary(s, t):
+        return {"id": t.id, "title": t.title, "sessions": max(len(t.days), 1), "items": len(t.items),
+                "has_nutrition": nutrition_service.has_content(await nutrition_service.current(s, t.id)),
+                "updated": fmt_date(t.updated_at)}
+
+    async def templates(request, s, coach, _):
+        if request.method == "GET":
+            return [await template_summary(s, t) for t in await ps.list_templates(s, coach.id)]
+        body = await json_body(request)
+        try:
+            plan_id = int(body.get("plan_id") or 0)
+        except (TypeError, ValueError):
+            raise ps.ProgramError("برنامه پیدا نشد.")
+        source = await ps.get_for_coach(s, coach.id, plan_id, fresh=True)
+        if source is None:
+            raise ps.ProgramError("برنامه پیدا نشد.")
+        t = await ps.save_as_template(s, coach.id, source)
+        await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                     event_type="template.saved", entity_type="program", entity_id=str(t.id),
+                                     summary=f"قالب «{t.title}» ذخیره شد")
+        return await template_summary(s, t)
+
+    async def template_detail(request, s, coach, _):
+        t = await ps.get_template(s, coach.id, int(request.match_info["id"]))
+        if t is None:
+            raise ps.ProgramError("قالب پیدا نشد.")
+        if request.method == "DELETE":
+            await ps.delete_template(s, coach.id, t.id)
+            await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                         event_type="template.deleted", entity_type="program", entity_id=str(t.id),
+                                         summary=f"قالب «{t.title}» حذف شد")
+            return {}
+        nutrition = await nutrition_service.current(s, t.id)
+        return {"id": t.id, "title": t.title, "notes": t.notes or "",
+                "sessionsData": _sessions_data(t), "nutrition": nutrition_service.as_dict(nutrition)}
+
+    async def food_search(request, s, coach, _):
+        return food_service.search(request.query.get("q", "")[:60], request.query.get("category", "")[:24],
+                                   limit=int(request.query.get("limit", 20) or 20),
+                                   offset=int(request.query.get("offset", 0) or 0))
+
     async def plan_detail_for(s, p):
         athlete = await ps.athlete_of_program(s, p)
         sub_ends_at = await subs.active_until(s, p.coach_id)
-        sessions = [{"title": d.title if d else "", "label": ps.session_label(n, d), "notes": d.notes if d else None,
-                     "items": [{"id": it.id, "exercise_id": it.exercise_id, "name": it.exercise_name,
-                                "sets": it.sets, "reps": it.reps, "rest": it.rest_seconds, "notes": it.notes,
-                                "media": ([k for k in es.KINDS if es.has_kind(it.exercise, k)] if it.exercise else [])}
-                               for it in items]}
-                    for n, d, items in ps.sessions(p, with_empty=True)]
+        sessions = _sessions_data(p)
         out = await plan_summary(s, p, sub_ends_at)
         nutrition = await nutrition_service.current(s, p.id)
         return out | {"notes": p.notes, "athlete_name": p.athlete_name or ps.athlete_display(p, athlete),
@@ -546,6 +610,106 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         return {"url": plan_links.ensure(p, sub_ends_at),
                 "until": fmt_date(plan_links.expires_at(p, sub_ends_at), True)}
 
+    # ---------------- training cycles ----------------
+    async def owned_cycle(request, s, coach):
+        c = await cycle_service.get_for_coach(s, coach.id, int(request.match_info["id"]), fresh=True)
+        if c is None:
+            raise cycle_service.CycleError("چرخه پیدا نشد.")
+        return c
+
+    async def cycle_detail_for(s, c):
+        d = await cycle_service.detail(s, c)
+        end = await subs.active_until(s, c.coach_id)
+        retention = plan_links.retention_until(c, end)
+        return {
+            "id": d["id"], "title": d["title"], "notes": d["notes"], "start_date": d["start_date"],
+            "phases": d["phases"], "weeks": d["weeks"],
+            "created": fmt_date(d["created_at"]), "updated": fmt_date(d["updated_at"]),
+            "has_link": bool(c.share_token), "link_url": plan_links.current_url(c, end),
+            "until": fmt_date(plan_links.expires_at(c, end), True) if plan_links.alive(c, end) else None,
+            "retention": fmt_date(retention, True) if retention else None,
+        }
+
+    async def cycle_list(request, s, coach, _):
+        rows = await cycle_service.list_for_coach(s, coach.id)
+        counts = await cycle_service.counts(s, [c.id for c in rows])
+        end = await subs.active_until(s, coach.id)
+        out = []
+        for c in rows:
+            k = counts.get(c.id, {})
+            retention = plan_links.retention_until(c, end)
+            out.append({
+                "id": c.id, "title": c.title, "notes": c.notes or "",
+                "start_date": c.start_date.isoformat() if c.start_date else None,
+                "phases": k.get("phases", 0), "weeks": k.get("weeks", 0),
+                "workout_weeks": k.get("workout_weeks", 0), "nutrition_weeks": k.get("nutrition_weeks", 0),
+                "filled_weeks": k.get("filled_weeks", 0), "empty_weeks": k.get("empty_weeks", 0),
+                "created": fmt_date(c.created_at), "updated": fmt_date(c.updated_at),
+                "has_link": bool(c.share_token), "link_url": plan_links.current_url(c, end),
+                "retention": fmt_date(retention, True) if retention else None,
+            })
+        return out
+
+    async def cycle_create(request, s, coach, _):
+        body = await json_body(request)
+        async with lock_for(coach.id):
+            await need_sub(s, coach)
+            if body.get("copy_from") not in (None, ""):
+                try:
+                    source_id = int(body["copy_from"])
+                except (TypeError, ValueError):
+                    raise cycle_service.CycleError("چرخه‌ی مبدأ پیدا نشد.")
+                if await cycle_service.get_for_coach(s, coach.id, source_id) is None:
+                    raise cycle_service.CycleError("چرخه‌ی مبدأ پیدا نشد.")
+                if "phases" in body or "weeks" in body:
+                    c = await cycle_service.create(s, coach.id, body, cost_key="cost_cycle_copy")
+                else:
+                    c = await cycle_service.copy(s, coach.id, source_id, body)
+            else:
+                c = await cycle_service.create(s, coach.id, body)
+            plan_links.touch(c)
+            await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                         event_type="cycle.created", entity_type="cycle", entity_id=str(c.id),
+                                         summary=f"چرخه‌ی «{c.title}» ساخته شد")
+            return await cycle_detail_for(s, c)
+
+    async def cycle_detail(request, s, coach, _):
+        c = await owned_cycle(request, s, coach)
+        if c.confirmed_at is not None:
+            plan_links.touch(c)
+        return await cycle_detail_for(s, c)
+
+    async def cycle_edit(request, s, coach, _):
+        body = await json_body(request)
+        async with lock_for(coach.id):
+            await need_sub(s, coach)
+            c = await owned_cycle(request, s, coach)
+            _, changed = await cycle_service.update(s, c, body)
+            if changed:
+                plan_links.touch(c)
+                await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                             event_type="cycle.updated", entity_type="cycle", entity_id=str(c.id),
+                                             summary=f"چرخه‌ی «{c.title}» ویرایش شد")
+            return await cycle_detail_for(s, c)
+
+    async def cycle_delete(request, s, coach, _):
+        c = await owned_cycle(request, s, coach)
+        await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
+                                     event_type="cycle.deleted", entity_type="cycle", entity_id=str(c.id),
+                                     summary=f"چرخه‌ی «{c.title}» حذف شد")
+        await cycle_service.delete_cycle(s, c)
+        return {}
+
+    async def cycle_link(request, s, coach, _):
+        c = await owned_cycle(request, s, coach)
+        if request.method == "DELETE":
+            c.share_token = None
+            return {}
+        await need_sub(s, coach)
+        sub_ends_at = await subs.active_until(s, coach.id)
+        return {"url": plan_links.ensure(c, sub_ends_at),
+                "until": fmt_date(plan_links.expires_at(c, sub_ends_at), True)}
+
     async def export(request, s, coach, tg_id):
         p, kind = await owned(request, s, coach), request.match_info["kind"]
         if p.confirmed_at is not None:
@@ -577,6 +741,10 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 raise ps.ProgramError("ارسال فایل در تلگرام ناموفق بود؛ دوباره تلاش کنید.") from exc
             raise
         return {}
+
+    # ---------------- coach analytics ----------------
+    async def analytics_overview(request, s, coach, _):
+        return await analytics_service.coach_overview(s, coach.id)
 
     # ---------------- activity history ----------------
     async def my_activity(request, s, coach, _):
@@ -670,7 +838,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             "wallet": await wallet.balance(s, coach.id) if coach else 0,
             "referral_used": ref_status in ("REWARDED", "REVERSED"),
             "buyer_referral_reward": refs.BUYER_REWARD,
-            "rules": credit_service.RULES, "retention": cleanup_service.NOTICE,
+            "rules": await credit_service.rules(s), "retention": cleanup_service.NOTICE,
             "referralRules": refs.RULES, "walletRules": (
                 "موجودی کیف پول هنگام خرید فاکتور به‌صورت خودکار (کامل یا بخشی) کسر می‌شود. "
                 "کد تخفیف، کیف پول و کد معرف با هم قابل استفاده‌اند. "
@@ -767,7 +935,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def wallet_info(request, s, coach, _):
         return {"balance": await wallet.balance(s, coach.id),
                 "credits": await credit_service.breakdown(s, coach.id),
-                "creditRules": credit_service.RULES,
+                "creditRules": await credit_service.rules(s),
                 "creditHistory": [credit_row(e) for e in await credit_service.history(s, coach.id)],
                 "transactions": [wallet_row(t) for t in await wallet.history(s, coach.id)]}
 
@@ -942,7 +1110,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                               "reward": as_referred.referred_reward or refs.BUYER_REWARD}
                              if as_referred else None),
             "invoices": [inv_json(i) for i in invoices],
-            "rules": credit_service.RULES,
+            "rules": await credit_service.rules(s),
         }
 
     async def admin_action(request, s, admin, tg_id):
@@ -1051,6 +1219,73 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         await s.flush()
         return await admin_user_service.overview(s, u)
 
+    # ---------------- admin: notification settings ----------------
+    async def notification_settings(session, admin, tg_id, body=None):
+        changed = {}
+        if body is not None:
+            for d in (d for d in cfg.DEFS.values() if d.group == "notifications"):
+                if d.key not in body:
+                    continue
+                raw = body[d.key]
+                if d.kind == "bool":
+                    value = raw if isinstance(raw, bool) else str(raw).strip().lower() in ("1", "true", "on", "yes", "بله", "روشن")
+                else:
+                    try:
+                        value = cfg.parse_value(d, "" if raw is None else str(raw))
+                    except ValueError as exc:
+                        raise ps.ProgramError(str(exc)) from exc
+                await cfg.set_value(session, d.key, value)
+                changed[d.key] = value
+            if changed:
+                await record_audit(session, action="notification_settings.updated", actor_user_id=admin.id,
+                                   actor_telegram_id=tg_id, target_type="settings", target_id="notifications",
+                                   details=changed)
+                await activity_service.record(session, actor_user_id=admin.id, target_coach_id=None,
+                                             event_type="settings.updated", entity_type="settings",
+                                             entity_id="notifications", summary="تنظیمات اعلان‌ها به‌روزرسانی شد",
+                                             new_value=changed)
+        items = []
+        for d in (d for d in cfg.DEFS.values() if d.group == "notifications"):
+            items.append({"key": d.key, "label": d.label, "kind": d.kind, "unit": d.unit, "hint": d.hint,
+                          "value": await cfg.get_value(session, d.key)})
+        return {"settings": items, "stats": await notification_service.stats(session)}
+
+    async def admin_notifications(request, s, admin, tg_id):
+        body = None if request.method == "GET" else await json_body(request)
+        return await notification_settings(s, admin, tg_id, body)
+
+    # ---------------- admin: credit pricing ----------------
+    async def credit_settings(session, admin, tg_id, body=None):
+        changed = {}
+        if body is not None:
+            for d in (d for d in cfg.DEFS.values() if d.group == "credits"):
+                if d.key not in body:
+                    continue
+                raw = body[d.key]
+                try:
+                    value = cfg.parse_value(d, "" if raw is None else str(raw))
+                except ValueError as exc:
+                    raise ps.ProgramError(str(exc)) from exc
+                await cfg.set_value(session, d.key, value)
+                changed[d.key] = value
+            if changed:
+                await record_audit(session, action="credit_pricing.updated", actor_user_id=admin.id,
+                                   actor_telegram_id=tg_id, target_type="settings", target_id="credits",
+                                   details=changed)
+                await activity_service.record(session, actor_user_id=admin.id, target_coach_id=None,
+                                             event_type="settings.updated", entity_type="settings",
+                                             entity_id="credits", summary="هزینه‌های اعتباری به‌روزرسانی شد",
+                                             new_value=changed)
+        items = []
+        for d in (d for d in cfg.DEFS.values() if d.group == "credits"):
+            items.append({"key": d.key, "label": d.label, "kind": d.kind, "unit": d.unit, "hint": d.hint,
+                          "min": d.lo, "max": d.hi, "value": await cfg.get_value(session, d.key)})
+        return {"settings": items, "costs": await credit_service.pricing(session)}
+
+    async def admin_credit_pricing(request, s, admin, tg_id):
+        body = None if request.method == "GET" else await json_body(request)
+        return await credit_settings(s, admin, tg_id, body)
+
     # ---------------- admin: messaging (broadcast / private) ----------------
     async def admin_messages_summary(request, s, admin, _):
         return {"users": await amsg.count_users(s)}
@@ -1156,9 +1391,11 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                 expired_subs += 1
         new_coaches = (await s.execute(select(func.count()).select_from(User)
                         .where(User.role == Role.COACH, User.created_at >= since))).scalar_one()
-        total_plans = (await s.execute(select(func.count()).select_from(Program))).scalar_one()
+        total_plans = (await s.execute(select(func.count()).select_from(Program)
+                        .where(Program.is_template.is_(False), Program.cycle_id.is_(None)))).scalar_one()
         plans_since = (await s.execute(select(func.count()).select_from(Program)
-                        .where(Program.created_at >= since))).scalar_one()
+                        .where(Program.is_template.is_(False), Program.cycle_id.is_(None),
+                               Program.created_at >= since))).scalar_one()
         links = (await s.execute(select(func.count()).select_from(Program)
                   .where(Program.share_token.is_not(None)))).scalar_one()
         exports = (await s.execute(select(func.count()).select_from(ExportQuota)
@@ -1398,14 +1635,27 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         return web.FileResponse(FONTS / request.match_info["name"], headers={
             "Cache-Control": "public, max-age=2592000, immutable", "X-Content-Type-Options": "nosniff"})
 
+    async def logo_file(_request):
+        return web.FileResponse(LOGO_FILE, headers={"Cache-Control": "public, max-age=86400",
+                                                     "X-Content-Type-Options": "nosniff"})
+
     r = app.router
     r.add_get("/app", static("index.html", "text/html"))
     r.add_get("/app.js", static("app.js", "application/javascript"))
     r.add_get("/app.css", static("app.css", "text/css"))
+    r.add_get("/logo.png", logo_file)
     r.add_get(r"/fonts/{name:Vazirmatn-(?:Regular|Bold)\.ttf}", font)
     # identity/profile
     r.add_get("/api/me", api(me, "any"))
     r.add_post("/api/profile", api(profile, "coach"))
+    r.add_route("*", "/api/profile/logo", api(profile_logo, "coach"))
+    # shared food database for the nutrition planner
+    r.add_get("/api/foods", api(food_search, "coach"))
+    # reusable plan templates
+    r.add_get("/api/templates", api(templates, "coach"))
+    r.add_post("/api/templates", api(templates, "coach"))
+    r.add_get(r"/api/templates/{id:\d+}", api(template_detail, "coach"))
+    r.add_delete(r"/api/templates/{id:\d+}", api(template_detail, "coach"))
     # plans
     r.add_get("/api/plans", api(plan_list, "coach"))
     r.add_post("/api/plans", api(create_plan, "coach"))
@@ -1413,6 +1663,13 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_put(r"/api/plans/{id:\d+}", api(edit_plan, "coach"))
     r.add_delete(r"/api/plans/{id:\d+}", api(delete_plan, "coach"))
     r.add_route("*", r"/api/plans/{id:\d+}/link", api(link, "coach"))
+    # training cycles (separate professional workflow)
+    r.add_get("/api/cycles", api(cycle_list, "coach"))
+    r.add_post("/api/cycles", api(cycle_create, "coach"))
+    r.add_get(r"/api/cycles/{id:\d+}", api(cycle_detail, "coach"))
+    r.add_put(r"/api/cycles/{id:\d+}", api(cycle_edit, "coach"))
+    r.add_delete(r"/api/cycles/{id:\d+}", api(cycle_delete, "coach"))
+    r.add_route("*", r"/api/cycles/{id:\d+}/link", api(cycle_link, "coach"))
     r.add_post(r"/api/plans/{id:\d+}/{kind:pdf|xlsx|txt}", api(export, "coach"))
     # exercises (coach + admin preview)
     r.add_get("/api/exercises", api(exercises, "member"))
@@ -1427,6 +1684,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_post(r"/api/invoices/{id:\d+}/receipt", api(receipt, "buyer"))
     # wallet / referral
     r.add_get("/api/wallet", api(wallet_info, "coach"))
+    r.add_get("/api/analytics", api(analytics_overview, "coach"))
     r.add_get("/api/activity", api(my_activity, "coach"))
     r.add_get("/api/referral", api(referral_info, "coach"))
     r.add_get("/api/referral/status", api(referral_status, "any"))
@@ -1452,6 +1710,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_post("/api/admin/products", api(admin_products, "admin"))
     r.add_put(r"/api/admin/products/{id:\d+}", api(admin_product_edit, "admin"))
     r.add_get("/api/admin/dashboard", api(admin_dashboard, "admin"))
+    r.add_route("*", "/api/admin/notifications", api(admin_notifications, "admin"))
+    r.add_route("*", "/api/admin/credit-pricing", api(admin_credit_pricing, "admin"))
     r.add_get("/api/admin/finance", api(admin_finance, "admin"))
     r.add_get("/api/admin/activity", api(admin_activity, "admin"))
     r.add_get("/api/admin/discounts", api(admin_discounts, "admin"))

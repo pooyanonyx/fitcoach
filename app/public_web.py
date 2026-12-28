@@ -9,8 +9,11 @@ import re
 from aiohttp import web
 from sqlalchemy import select
 
-from app.database.models import Coach, Program
-from app.services import plan_links, plan_page, program_service as plan_service, subscription_service as subs
+from app.database.models import Coach, Program, TrainingCycle
+from app.services import (
+    analytics_service, cycle_page, cycle_service, plan_links, plan_page, program_service as plan_service,
+    subscription_service as subs,
+)
 from app.webapp.api import FONTS, add_routes
 
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex",
@@ -33,15 +36,25 @@ def _not_found() -> web.HTTPNotFound:
     return web.HTTPNotFound(text="این لینک در دسترس نیست.", headers=HEADERS)
 
 
-async def _live_plan(session, token: str) -> Program:
-    """برنامه‌ای که لینکش همین حالا معتبر است؛ وگرنه 404 (بدون فاش‌کردن دلیل)."""
+async def _live_target(session, token: str):
+    """Existing plan link or training-cycle link that is valid right now; otherwise 404."""
     p = (await session.execute(select(Program).where(Program.share_token == token))).scalar_one_or_none()
-    if p is None or not plan_links.alive(p, await subs.active_until(session, p.coach_id)):
+    target = p if p is not None else (await session.execute(
+        select(TrainingCycle).where(TrainingCycle.share_token == token))).scalar_one_or_none()
+    if target is None or not plan_links.alive(target, await subs.active_until(session, target.coach_id)):
         raise _not_found()
-    coach = await session.get(Coach, p.coach_id)
-    if not coach.user.is_active:
+    coach = await session.get(Coach, target.coach_id)
+    if coach is None or not coach.user.is_active:
         raise _not_found()
-    return p
+    return ("plan" if p is not None else "cycle"), target
+
+
+async def _live_plan(session, token: str) -> Program:
+    """Backward helper for callers that expect a regular program."""
+    kind, target = await _live_target(session, token)
+    if kind != "plan":
+        raise _not_found()
+    return target
 
 
 def _bytes_response(request: web.Request, media: plan_page.Media) -> web.Response:
@@ -114,10 +127,15 @@ def create_app(session_factory, storage, bot=None, settings=None) -> web.Applica
         allow(request)
         token = request.match_info["token"]
         async with page_limit, session_factory() as session:
-            p = await _live_plan(session, token)
-            body = await plan_page.render(session, storage, p, token, bot)
+            kind, target = await _live_target(session, token)
+            if kind == "cycle":
+                body = await cycle_page.render(session, storage, target, token, request.query, bot)
+            else:
+                body = await plan_page.render(session, storage, target, token, bot)
             if request.method == "GET" and is_human_visit(request):
-                plan_links.touch(p)
+                plan_links.touch(target)
+                if kind == "plan":
+                    await analytics_service.record_plan_visit(session, target)
                 await session.commit()
         return web.Response(text=body, content_type="text/html", charset="utf-8", headers=HEADERS)
 
@@ -125,12 +143,27 @@ def create_app(session_factory, storage, bot=None, settings=None) -> web.Applica
         allow(request)
         index = int(request.match_info["n"])
         async with session_factory() as session:
-            p = await _live_plan(session, request.match_info["token"])
-            items = [it for _, _, rows in plan_service.sessions(p) for it in rows]
+            kind, target = await _live_target(session, request.match_info["token"])
+            if kind == "cycle":
+                cycle_rows = await cycle_service.public_programs(session, target)
+                items = [it for _, program, _ in cycle_rows if program is not None
+                         for _, _, rows in plan_service.sessions(program) for it in rows]
+            else:
+                items = [it for _, _, rows in plan_service.sessions(target) for it in rows]
             exercise = items[index - 1].exercise if 1 <= index <= len(items) else None
         # بیرون از نشست دیتابیس: دانلود کند نباید اتصال‌ها را نگه دارد.
         async with media_limit:
             found = await plan_page.load_media(exercise, storage, bot) if exercise else None
+        if found is None:
+            raise _not_found()
+        return _bytes_response(request, found)
+
+    async def brand_logo(request: web.Request) -> web.Response:
+        allow(request)
+        async with session_factory() as session:
+            _, target = await _live_target(session, request.match_info["token"])
+            coach = await session.get(Coach, target.coach_id)
+        found = plan_page.brand_logo(coach, storage)
         if found is None:
             raise _not_found()
         return _bytes_response(request, found)
@@ -144,6 +177,7 @@ def create_app(session_factory, storage, bot=None, settings=None) -> web.Applica
         add_routes(app, session_factory, storage, bot, settings)
     app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}", plan)
     app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}/m/{n:\d{1,4}}", media)
+    app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}/brand/logo", brand_logo)
     app.router.add_get(r"/p/fonts/{name:Vazirmatn-(?:Regular|Bold)\.ttf}", font)
     return app
 

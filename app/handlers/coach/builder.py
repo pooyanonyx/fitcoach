@@ -80,14 +80,21 @@ def _building(p: Program) -> bool:
     return ps.is_building(p)
 
 
-async def _ask_edit_confirm(target, p: Program) -> None:
-    """تأیید صریح پیش از ویرایش برنامه‌ی ذخیره‌شده؛ ۱ اعتبار پس از اولین تغییر موفق مصرف می‌شود."""
+async def _ask_edit_confirm(target, session, p: Program) -> None:
+    """تأیید صریح پیش از ویرایش برنامه‌ی ذخیره‌شده؛ هزینه‌ی ویرایش پس از اولین تغییر موفق مصرف می‌شود."""
+    cost = (await credit_service.pricing(session))["plan_edit"]
+    if cost <= 0:
+        body = "ویرایش این برنامه <b>رایگان</b> است."
+        action = "✅ شروع ویرایش (رایگان)"
+    else:
+        text = credit_service._cost_text(cost)
+        body = (f"برای این ویرایش <b>{text}</b> مصرف می‌شود.\n"
+                f"اگر تغییر ندهید، لغو کنید یا ذخیره ناموفق باشد، اعتباری کم نمی‌شود.\n"
+                f"پس از تأیید، اولین تغییر موفق یک بار {text} مصرف می‌کند.")
+        action = f"✅ بله، ویرایش ({text})"
     await show(target,
-               f"✏️ <b>ویرایش برنامه «{esc(p.title)}»</b>\n\n"
-               "برای این ویرایش <b>۱ اعتبار</b> مصرف می‌شود.\n"
-               "اگر تغییر ندهید، لغو کنید یا ذخیره ناموفق باشد، اعتباری کم نمی‌شود.\n"
-               "پس از تأیید، اولین تغییر موفق یک بار ۱ اعتبار مصرف می‌کند.",
-               kb([[btn("✅ بله، ویرایش (۱ اعتبار)", f"bld:edy:{p.id}")],
+               f"✏️ <b>ویرایش برنامه «{esc(p.title)}»</b>\n\n{body}",
+               kb([[btn(action, f"bld:edy:{p.id}")],
                    [btn("⬅️ انصراف", f"prg:v:{p.id}:0")]]))
 
 
@@ -98,7 +105,7 @@ async def _editable_mut(target, session, auth, program_id):
         return None
     _, p = r
     if not _building(p) and not p.edit_token:
-        await _ask_edit_confirm(target, p)
+        await _ask_edit_confirm(target, session, p)
         return None
     return r
 
@@ -127,7 +134,7 @@ async def edit_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthContext):
     if _building(r[1]):
         await _program_screen(cb, session, r[1])
         return
-    await _ask_edit_confirm(cb, r[1])
+    await _ask_edit_confirm(cb, session, r[1])
 
 
 @router.callback_query(F.data.startswith("bld:edy:"))
@@ -139,9 +146,11 @@ async def edit_confirm(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
     if not _building(p):
         p.edit_token = secrets.token_hex(8)
         await session.flush()
-    await _program_screen(cb, session, p, 0,
-                          notice="✏️ حالت ویرایش فعال شد. اولین تغییر موفق ۱ اعتبار مصرف می‌کند؛ "
-                                 "اگر تغییری ذخیره نشود، اعتباری کم نمی‌شود.")
+    cost = (await credit_service.pricing(session))["plan_edit"]
+    notice = ("✏️ حالت ویرایش فعال شد؛ ویرایش رایگان است." if cost <= 0 else
+              f"✏️ حالت ویرایش فعال شد. اولین تغییر موفق {credit_service._cost_text(cost)} مصرف می‌کند؛ "
+              "اگر تغییری ذخیره نشود، اعتباری کم نمی‌شود.")
+    await _program_screen(cb, session, p, 0, notice=notice)
 
 
 def _sfx(sid: int) -> str:
@@ -830,9 +839,12 @@ async def athlete_info_ask(cb: CallbackQuery, session: AsyncSession, auth: AuthC
     rows = [[btn("⬅️ انصراف", f"bld:o:{p.id}:0")]]
     if p.athlete_name or p.athlete_weight or p.athlete_height:
         rows.insert(0, [btn("🧹 پاک‌کردن وزن/قد/توضیح", f"bld:aix:{p.id}")])
+    cost = (await credit_service.pricing(session))["plan_edit"] if not _building(p) else 0
+    cost_note = ("ویرایش رایگان است." if cost <= 0 else
+                 f"هر ویرایش برنامه‌ی ذخیره‌شده {credit_service._cost_text(cost)} می‌خواهد.")
     await show(cb, f"<b>👤 اطلاعات ورزشکار</b>\n{cur}\n\nنام ورزشکار را در <b>خط اول</b>، وزن را خط دوم، "
                    "قد را خط سوم و توضیح دلخواه را در خط‌های بعدی بنویسید.\n"
-                   "<i>وزن، قد و توضیح اختیاری‌اند. هر ویرایش برنامه‌ی ذخیره‌شده ۱ اعتبار می‌خواهد.</i>",
+                   f"<i>وزن، قد و توضیح اختیاری‌اند. {cost_note}</i>",
                kb(rows))
 
 
@@ -873,7 +885,9 @@ async def athlete_info_save(message: Message, session: AsyncSession, auth: AuthC
     saved = await _save_edit(session, p, message)
     if not saved:
         return
-    note = "✅ اطلاعات ورزشکار ذخیره شد." + (" (۱ اعتبار مصرف شد)" if not _building(p) else "")
+    cost = 0 if _building(p) else (await credit_service.pricing(session))["plan_edit"]
+    note = "✅ اطلاعات ورزشکار ذخیره شد." + (
+        f" ({credit_service._cost_text(cost)} مصرف شد)" if cost > 0 else "")
     await _program_screen(message, session, p, 0, notice=note)
 
 
@@ -887,9 +901,11 @@ async def copy_program(cb: CallbackQuery, session: AsyncSession, auth: AuthConte
     except ps.ProgramError as exc:
         await cb.answer(str(exc), show_alert=True)
         return
+    cost = (await credit_service.pricing(session))["plan_create"]
+    cost_note = "رایگان است" if cost <= 0 else f"{credit_service._cost_text(cost)} مصرف می‌کند"
     await _program_screen(cb, session, new_p, 0,
                           notice="📄 کپی ساخته شد. نام ورزشکار را عوض کنید و «تأیید و ذخیره» را بزنید "
-                                 "(کپی برای ورزشکار دیگر ۱ اعتبار مصرف می‌کند).")
+                                 f"(کپی برای ورزشکار دیگر {cost_note}).")
 
 
 # ======================= تأیید → نام → توضیحات → خروجی =======================

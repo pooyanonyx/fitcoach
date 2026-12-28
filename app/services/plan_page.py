@@ -10,14 +10,15 @@ import logging
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+import re
 from html import escape
 from itertools import groupby
 
 from aiogram import Bot
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import Exercise, Program
-from app.services import exercise_service as es, export_service as ex_svc, gif, library_service, nutrition_service
+from app.database.models import Coach, Exercise, Program
+from app.services import branding, exercise_service as es, export_service as ex_svc, gif, library_service, nutrition_service
 from app.services.storage import LocalStorage
 
 log = logging.getLogger(__name__)
@@ -189,6 +190,35 @@ footer{text-align:center;color:var(--soft);padding:20px 0 30px;font-size:.85rem}
 @media (max-width:420px){.foods{font-size:.78rem}.foods th,.foods td{padding:5px 3px}}
 @media print{.demo,.how>summary{display:none}article{break-inside:avoid}.tabs{display:none}
   .panel-workout,.panel-nutrition{display:block!important}}
+/* FitCoach brand layer: same palette as the Mini App, plus coach branding. */
+:root{color-scheme:light;--bg:#f3f5f7;--card:#fff;--ink:#101828;--soft:#5d6b7e;--line:#e4e8ee;--brand:#0f766e;--brand2:#0e8f9a;--brandSoft:#e6f4f2;--brandInk:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1220;--card:#121c2f;--ink:#e8eef7;--soft:#9aa9be;--line:#263652;--brandSoft:#123b3d;--brandInk:#04221f}}
+.head{background:linear-gradient(135deg,var(--brand),var(--brand2));border-bottom:0;padding:16px 0 20px}
+.coach-top{display:flex;align-items:center;gap:12px;min-width:0}
+.brand-logo{width:52px;height:52px;flex:0 0 52px;border-radius:14px;background:#fff;object-fit:contain;padding:5px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.fc-logo{width:46px;height:46px;flex:0 0 46px;border-radius:14px;background:rgba(255,255,255,.16);display:grid;place-items:center;color:#fff}
+.fc-logo svg{width:30px;height:30px}
+.brand-text{min-width:0;flex:1}
+.brand-name{font-size:1.15rem;font-weight:800;line-height:1.5;overflow-wrap:anywhere}
+.brand-sub{font-size:.82rem;opacity:.88}
+.brand-owner{flex:none;font-size:.72rem;font-weight:700;background:rgba(255,255,255,.16);border-radius:99px;padding:2px 9px;white-space:nowrap}
+h1{font-size:1.45rem;margin:14px 0 4px}
+.meta{font-size:.84rem;opacity:.92}
+.contacts{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0;padding:0;list-style:none}
+.contacts a{display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);color:#fff;text-decoration:none;border-radius:99px;padding:3px 11px;font-size:.8rem;font-weight:600}
+.plan-note{border-right-color:var(--brand)}
+h2{font-size:1.12rem;margin:22px 0 10px}
+article{border-radius:16px;box-shadow:0 1px 2px rgba(16,24,40,.06)}
+.n{background:var(--brand);color:#fff}
+.tabs label{border-radius:12px}
+#tab-workout:checked~.tabs label[for=tab-workout],#tab-nutrition:checked~.tabs label[for=tab-nutrition]{background:var(--brand);color:#fff}
+.demo>summary{background:var(--brand);color:#fff}
+.nutr-note{border-right-color:var(--brand)}
+.badge{background:var(--brand);color:#fff}
+.foods th{background:var(--brand);color:#fff}
+footer{display:flex;align-items:center;justify-content:center;gap:6px;font-size:.8rem}
+footer svg{width:16px;height:16px;color:var(--brand)}
+@media (prefers-color-scheme:dark){.tabs label{background:var(--card);color:var(--ink)}}
 """
 
 
@@ -319,6 +349,38 @@ def _nutrition_html(n) -> str:
     return "".join(out)
 
 
+_FC_SVG = ('<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M7 49C21 39 37 28 58 12c-5 18-15 28-29 33l-9 6z" '
+           'fill="currentColor"/><path d="M13 57c12-8 25-16 43-26-4 12-14 20-26 22z" fill="currentColor" '
+           'opacity=".72"/></svg>')
+
+
+def brand_logo(coach: Coach | None, storage: LocalStorage) -> Media | None:
+    if coach is None or not coach.logo_path or not storage.exists(coach.logo_path):
+        return None
+    try:
+        found = _valid(storage.read(coach.logo_path))
+    except (OSError, ValueError):
+        return None
+    return found if found and found.kind in ("jpg", "png") else None
+
+
+def _contacts_html(coach: Coach) -> str:
+    rows: list[str] = []
+    if coach.contact_phone:
+        digits = re.sub(r"[^0-9+]", "", coach.contact_phone)
+        rows.append(f'<li><a href="tel:{escape(digits)}"><span>تلفن</span> '
+                    f'<bdi dir="ltr">{escape(coach.contact_phone)}</bdi></a></li>')
+    if coach.contact_telegram:
+        user = escape(coach.contact_telegram)
+        rows.append(f'<li><a href="https://t.me/{user}" rel="noopener noreferrer" target="_blank">'
+                    f'<span>تلگرام</span> <bdi dir="ltr">@{user}</bdi></a></li>')
+    if coach.contact_instagram:
+        user = escape(coach.contact_instagram)
+        rows.append(f'<li><a href="https://instagram.com/{user}" rel="noopener noreferrer" target="_blank">'
+                    f'<span>اینستاگرام</span> <bdi dir="ltr">@{user}</bdi></a></li>')
+    return f'<ul class="contacts">{"".join(rows)}</ul>' if rows else ""
+
+
 async def render(session: AsyncSession, storage: LocalStorage, program: Program, token: str,
                  bot: Bot | None = None) -> str:
     view = await ex_svc.build_view(session, storage, program)
@@ -347,7 +409,16 @@ async def render(session: AsyncSession, storage: LocalStorage, program: Program,
                      '<p class="missing">برای این برنامه هنوز حرکتی ثبت نشده است.</p></section>')
     nutrition = await nutrition_service.current(session, program.id)
     nutrition_html = _nutrition_html(nutrition)
-    meta = [f"مربی: {view.coach_name}"] + ([f"ورزشکار: {view.athlete_name}"] if view.athlete_name else [])
+    coach = await session.get(Coach, program.coach_id)
+    brand = branding.BRAND_COLORS.get(getattr(coach, "brand_color", "") or "")
+    body_style = f' style="--brand:{brand["main"]};--brand2:{brand["dark"]}"' if brand else ""
+    if brand_logo(coach, storage) is not None:
+        logo_html = (f'<img class="brand-logo" src="{token}/brand/logo" '
+                     f'alt="لوگوی {escape(view.coach_name)}">')
+    else:
+        logo_html = f'<span class="fc-logo">{_FC_SVG}</span>'
+    contacts = _contacts_html(coach) if coach is not None else ""
+    meta = ([f"ورزشکار: {view.athlete_name}"] if view.athlete_name else [])
     if view.athlete_details:
         meta.append(f"مشخصات: {view.athlete_details}")
     meta.append(f"تاریخ: {ex_svc._fa(view.date)}")
@@ -356,10 +427,14 @@ async def render(session: AsyncSession, storage: LocalStorage, program: Program,
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self'; "
         "media-src 'self'; font-src 'self'; style-src 'unsafe-inline'; base-uri 'none'\">"
-        f"<title>{escape(view.title)}</title><style>{_font_faces()}{CSS}</style></head><body>"
-        '<header class="head"><div><div class="logo">FitCoach</div>'
-        f'<h1 dir="auto">{escape(view.title)}</h1><ul class="meta">'
-        + "".join(f"<li>{escape(m)}</li>" for m in meta) + "</ul></div></header><main>"
+        f"<title>{escape(view.title)}</title><style>{_font_faces()}{CSS}</style></head><body{body_style}>"
+        '<header class="head"><div><div class="coach-top">' + logo_html
+        + '<div class="brand-text"><div class="brand-name" dir="auto">'
+        + f'{escape(view.coach_name)}</div><div class="brand-sub">برنامه‌ی تمرینی و غذایی</div></div>'
+        + '<span class="brand-owner">FitCoach</span></div>'
+        + f'<h1 dir="auto">{escape(view.title)}</h1><ul class="meta">'
+        + "".join(f"<li>{escape(m)}</li>" for m in meta) + "</ul>" + contacts
+        + '</div></header><main>'
         '<input class="tab-radio" type="radio" name="ptab" id="tab-workout" checked>'
         '<input class="tab-radio" type="radio" name="ptab" id="tab-nutrition">'
         '<div class="tabs" role="tablist"><label for="tab-workout">برنامه تمرینی</label>'
@@ -367,4 +442,4 @@ async def render(session: AsyncSession, storage: LocalStorage, program: Program,
         '<div class="panel-workout">'
         + (f'<p class="plan-note" dir="auto">{escape(view.notes)}</p>' if view.notes else "")
         + "".join(parts) + "</div>" + nutrition_html
-        + "</main><footer>ساخته‌شده با FitCoach</footer></body></html>")
+        + f"</main><footer>{_FC_SVG}<span>ساخته‌شده با FitCoach</span></footer></body></html>")
