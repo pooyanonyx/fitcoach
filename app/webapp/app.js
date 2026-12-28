@@ -2259,10 +2259,13 @@ function createChoicePage() {
   return {
     title: 'ساخت جدید', tab: 'new', subtitle: 'برنامه‌ی عادی یا چرخه‌ی تمرینی',
     build: async m => {
-      const choice = (icon, title, text, cost, onclick) => {
+      const choice = (icon, title, text, cost, onclick, badge) => {
+        const titleNode = badge
+          ? el('span', {className: 'choice-title-row'}, T('strong', title), el('span', {className: 'choice-badge'}, badge))
+          : T('strong', title);
         const b = el('button', {type: 'button', className: 'choice-card', onclick});
         b.append(el('span', {className: 'choice-ic'}, ico(icon)),
-          el('span', {className: 'choice-copy'}, T('strong', title), T('span', text, 'muted small')),
+          el('span', {className: 'choice-copy'}, titleNode, T('span', text, 'muted small')),
           T('span', cost, 'tag'));
         return b;
       };
@@ -2272,9 +2275,10 @@ function createChoicePage() {
           choice('dumbbell', 'برنامه‌ی عادی', 'یک برنامه‌ی تمرینی و غذایی برای ورزشکار',
             (Number(me.creditCosts?.plan_create ?? 1) > 0 ? `${fa(Number(me.creditCosts?.plan_create ?? 1))} اعتبار` : 'رایگان'),
             () => show(buildPlanEditor({}, 'new'), true)),
-          choice('activity', 'چرخه‌ی تمرینی', 'دوره‌ی چندفازی با فازها و هفته‌های مستقل',
+          choice('activity', 'چرخه‌ی تمرینی', 'دوره‌ای چندفازی با فازها و هفته‌های مستقل، همراه با برنامه تمرینی و برنامه غذایی برای ورزشکار',
             cycleCostText('cycle_create'),
-            () => show(buildCycleEditor('new'), true)))));
+            () => show(buildCycleEditor('new'), true),
+            'حرفه‌ای'))));
     },
   };
 }
