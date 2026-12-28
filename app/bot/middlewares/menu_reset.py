@@ -4,8 +4,9 @@ from aiogram import BaseMiddleware
 from aiogram.types import Message
 
 from app.bot.keyboards.menus import BACK, MENUS, VISITOR_MENU
+from app.handlers.helpers import OPEN_APP_TEXT
 
-ALL_MENU_TEXTS = frozenset(t for items in (*MENUS.values(), VISITOR_MENU, [BACK]) for t in items)
+ALL_MENU_TEXTS = frozenset(t for items in (*MENUS.values(), VISITOR_MENU, [BACK], [OPEN_APP_TEXT]) for t in items)
 
 
 class MenuResetMiddleware(BaseMiddleware):

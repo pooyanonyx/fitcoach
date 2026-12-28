@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from aiogram.types import KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, WebAppInfo
+from aiogram.types import KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from aiogram.utils.keyboard import ReplyKeyboardBuilder
 
 from app.handlers.helpers import OPEN_APP_TEXT
@@ -61,7 +61,7 @@ V_HELP = "ℹ️ راهنمای خرید"
 
 ALL_CATEGORY_TEXTS = frozenset(ADMIN_MENU + COACH_MENU + [V_BUY])
 ALL_MENU_TEXTS = frozenset(t for items in (*MENUS.values(), VISITOR_MENU, [BACK],
-                                          _LEGACY_ADMIN, _LEGACY_COACH, [V_REF, V_HELP]) for t in items)
+                                          _LEGACY_ADMIN, _LEGACY_COACH, [V_REF, V_HELP], [OPEN_APP_TEXT]) for t in items)
 
 
 def _reply(texts: list[str], *sizes: int) -> ReplyKeyboardMarkup:
@@ -94,10 +94,11 @@ def menu_for_role(role: Role | None, active: bool = True, app_url: str = "",
     else:
         texts = list(MENUS.get(role, []))
     keyboard: list[list[KeyboardButton]] = []
+    # دکمه‌ی Reply با web_app در کیبورد Reply initData خالی می‌دهد و نشست نامعتبر
+    # می‌شود؛ بنابراین اینجا یک دکمه‌ی متنی ساده می‌گذاریم که هندلر open_app
+    # (در common.py) آن را به یک دکمه‌ی inline web_app (با initData معتبر) تبدیل می‌کند.
     if resolved:
-        base = resolved.rstrip("/")
-        keyboard.append([KeyboardButton(text=OPEN_APP_TEXT,
-                                       web_app=WebAppInfo(url=f"{base}/app"))])
+        keyboard.append([KeyboardButton(text=OPEN_APP_TEXT)])
     for i in range(0, len(texts), 2):
         row = [KeyboardButton(text=texts[i])]
         if i + 1 < len(texts):
