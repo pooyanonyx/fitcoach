@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot.keyboards.menus import BACK, V_CODE, V_REF, back_keyboard, menu_for_role
 from app.bot.states import UserStates
 from app.config import Settings
-from app.handlers.helpers import answer_cb, app_kb
+from app.handlers.helpers import OPEN_APP_TEXT, answer_cb, app_kb
 from app.database.models import Coach, Role, User
 from app.security.authorization import INACTIVE, AuthContext
 from app.services import code_service, exercise_service as es, public_links, referral_service as refs, settings_service as cfg
@@ -222,6 +222,7 @@ def build_router() -> Router:
     router.message.register(go_home, F.text == BACK)
     router.message.register(go_home, Command("cancel"))
     router.message.register(open_app, Command("app"))
+    router.message.register(open_app, F.text == OPEN_APP_TEXT)
     router.callback_query.register(go_home_cb, F.data == "nav:home")
     return router
 

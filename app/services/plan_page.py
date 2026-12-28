@@ -191,10 +191,11 @@ summary{cursor:pointer;list-style:none;border-radius:11px;padding:9px 12px;font-
   text-align:center;transition:background .15s,transform .12s}
 summary::-webkit-details-marker{display:none}
 summary:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
-.demo>summary{background:var(--brand);color:var(--brandInk);border:1px solid transparent;box-shadow:0 4px 12px -6px var(--brand)}
-.demo>summary:hover{filter:brightness(.92)}
+.demo>summary{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;border:1px solid transparent;
+  box-shadow:0 6px 16px -4px var(--brand);font-weight:800;padding:10px 14px}
+.demo>summary:hover{filter:brightness(.9)}
 .demo[open]>summary .show,.demo:not([open])>summary .hide{display:none}
-.demo[open]>summary{background:var(--brand);color:var(--brandInk)}
+.demo[open]>summary{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff}
 .how>summary{border:1px solid var(--line);background:var(--card2);color:var(--soft);text-align:right}
 .how[open]>summary{border-radius:11px 11px 0 0}
 .how ol{margin:0;padding:12px 30px 12px 14px;border:1px solid var(--line);border-top:0;

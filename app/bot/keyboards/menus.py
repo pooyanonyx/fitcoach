@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from aiogram.types import ReplyKeyboardMarkup, ReplyKeyboardRemove
+from aiogram.types import KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, WebAppInfo
 from aiogram.utils.keyboard import ReplyKeyboardBuilder
+
+from app.handlers.helpers import OPEN_APP_TEXT
 
 from app.database.models import Role
 
@@ -21,6 +23,10 @@ ATHLETE_MENU = []
 # کاربری که هنوز فعال نشده است
 VISITOR_MENU = ["🛒 خرید اشتراک", "🧾 فاکتورهای من", "🔑 وارد کردن کد", "🎫 پشتیبانی"]
 BACK = "🏠 منوی اصلی"
+
+# آدرس پایه‌ی Mini App برای نمایش دکمه‌ی «باز کردن Fit Coach» در کیبورد Reply.
+# در زمان راه‌اندازی ربات از تنظیمات پر می‌شود؛ در تست‌ها خالی می‌ماند.
+DEFAULT_APP_URL = ""
 
 MENUS: dict[Role, list[str]] = {
     Role.ADMIN: ADMIN_MENU,
@@ -69,12 +75,36 @@ def _reply(texts: list[str], *sizes: int) -> ReplyKeyboardMarkup:
     return builder.as_markup(resize_keyboard=True, is_persistent=False, one_time_keyboard=True)
 
 
-def menu_for_role(role: Role | None, active: bool = True) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:
+def _resolve_app_url(app_url: str = "", public_base_url: str = "", base_url: str = "",
+                    **kwargs) -> str:
+    return (app_url or public_base_url or base_url
+            or kwargs.get("app_url") or kwargs.get("public_base_url") or kwargs.get("base_url")
+            or DEFAULT_APP_URL or "")
+
+
+def menu_for_role(role: Role | None, active: bool = True, app_url: str = "",
+                  public_base_url: str = "", base_url: str = "", **kwargs) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:
+    """کیبورد Reply برای نقش؛ در صورت وجود آدرس وب، دکمه‌ی «باز کردن Fit Coach»
+    (Web App) هم به بالای کیبورد اضافه می‌شود."""
+    resolved = _resolve_app_url(app_url, public_base_url, base_url, **kwargs)
     if not active:
         return ReplyKeyboardRemove()
     if role is None:
-        return _reply(VISITOR_MENU, 2, 2)
-    return _reply(MENUS[role], 2, 2, 2) if len(MENUS[role]) == 6 else _reply(MENUS[role], 2)
+        texts = list(VISITOR_MENU)
+    else:
+        texts = list(MENUS.get(role, []))
+    keyboard: list[list[KeyboardButton]] = []
+    if resolved:
+        base = resolved.rstrip("/")
+        keyboard.append([KeyboardButton(text=OPEN_APP_TEXT,
+                                       web_app=WebAppInfo(url=f"{base}/app"))])
+    for i in range(0, len(texts), 2):
+        row = [KeyboardButton(text=texts[i])]
+        if i + 1 < len(texts):
+            row.append(KeyboardButton(text=texts[i + 1]))
+        keyboard.append(row)
+    return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True,
+                               is_persistent=False, one_time_keyboard=True)
 
 
 def back_keyboard() -> ReplyKeyboardMarkup:

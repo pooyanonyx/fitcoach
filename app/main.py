@@ -183,6 +183,9 @@ async def run() -> int:
 
     bot = create_bot(settings)
     dp = create_dispatcher(settings, session_factory, files)
+    # دکمه‌ی «باز کردن Fit Coach» در کیبوردهای Reply هم نمایش داده شود.
+    from app.bot.keyboards import menus as _menus
+    _menus.DEFAULT_APP_URL = settings.public_base_url or ""
     task = web_runner = None
     try:
         me = await bot.get_me()
