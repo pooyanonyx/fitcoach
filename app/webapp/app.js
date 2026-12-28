@@ -1868,25 +1868,47 @@ function openCycleSlotSheet(week, kind, rerender, weekLabel) {
 
 async function openCycleLinkModal(c, refresh) {
   if (!c.id) return;
-  if (!await confirmDialog({title: 'اشتراک‌گذاری چرخه',
-    text: `لینک عمومی چرخه «${c.title}» ساخته یا به‌روز شود؟ بازدیدکننده ساختار چرخه و برنامه‌های هر هفته را می‌بیند.`,
-    confirmText: 'ادامه'})) return;
-  let link;
-  try {
-    link = await api(`cycles/${c.id}/link`, 'POST');
-  } catch (x) { toast(x.message || String(x), 'bad'); return; }
-  openSheet((body, close) => {
-    const input = el('input', {value: link.url, readOnly: true, dir: 'ltr'});
-    body.append(el('h3', {}, ico('link'), 'لینک عمومی چرخه'),
-      T('p', `چرخه «${c.title}» · فعال تا ${link.until}`, 'muted small'),
-      card(T('h4', 'لینک چرخه آماده است'), input,
+  openSheet(async (body, close) => {
+    let d;
+    try { d = await api(`cycles/${c.id}`); }
+    catch (x) { toast(x.message || String(x), 'bad'); close(); return; }
+    const title = d.title || c.title || '';
+    const linkBox = el('div');
+    const showLink = (url, until) => {
+      const input = el('input', {value: url, readOnly: true, dir: 'ltr'});
+      linkBox.replaceChildren(card(T('h4', 'لینک چرخه آماده است'), T('p', 'فعال تا ' + until, 'muted small'), input,
         el('div', {className: 'btnrow'},
-          btn('کپی لینک', () => copyText(link.url, 'لینک کپی شد'), '', 'copy'),
-          btn('ارسال در تلگرام', () => shareUrl(link.url), 'alt', 'link'))),
-      btn('لغو لینک', async () => {
-        if (!await confirmDialog({title: 'لغو لینک', text: 'لینک چرخه لغو شود؟ صفحه‌ی عمومی دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
-        await api(`cycles/${c.id}/link`, 'DELETE'); close(); if (refresh) refresh();
-      }, 'sm danger-text', 'ban'));
+          btn('کپی لینک', () => copyText(url, 'لینک کپی شد'), '', 'copy'),
+          btn('ارسال در تلگرام', () => shareUrl(url), 'alt', 'link'),
+          btn('لغو لینک', async () => {
+            if (!await confirmDialog({title: 'لغو لینک', text: 'لینک چرخه لغو شود؟ صفحه‌ی عمومی دیگر باز نمی‌شود.', confirmText: 'لغو لینک', danger: true})) return;
+            await api(`cycles/${c.id}/link`, 'DELETE'); close(); if (refresh) refresh();
+          }, 'sm danger-text', 'ban'))));
+    };
+    body.append(el('div', {}, el('h3', {}, ico('link'), `ارسال چرخه «${title}»`),
+      d.link_url ? T('p', 'لینک فعال تا ' + d.until, 'tag ok') : T('p', 'لینکی ساخته نشده است.', 'muted small')));
+    if (d.link_url) {
+      // Reuse the valid existing link instead of asking to create it again.
+      showLink(d.link_url, d.until);
+    } else {
+      body.append(el('div', {className: 'btnrow'},
+        btn('ساخت لینک عمومی و اشتراک‌گذاری', async () => {
+          if (!await confirmDialog({title: 'ساخت لینک', text: (me.linkRules || '') + '\nلینک همیشه آخرین نسخه‌ی ذخیره‌شده را نشان می‌دهد. ادامه می‌دهید؟', confirmText: 'ادامه'})) return;
+          let created;
+          try {
+            created = await api(`cycles/${c.id}/link`, 'POST');
+          } catch (x) {
+            toast(x.message || String(x), 'bad');
+            return;
+          }
+          showLink(created.url, created.until);
+        }, 'wide', 'upload'),
+        d.has_link ? btn('لغو لینک', async () => {
+          if (!await confirmDialog({title: 'لغو لینک', text: 'لینک چرخه لغو شود؟', confirmText: 'بله', danger: true})) return;
+          await api(`cycles/${c.id}/link`, 'DELETE'); close(); if (refresh) refresh();
+        }, 'alt', 'ban') : null));
+    }
+    body.append(linkBox);
   });
 }
 
