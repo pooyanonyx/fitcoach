@@ -7,8 +7,8 @@ cycle uses the configurable credit costs exactly once.
 """
 from __future__ import annotations
 
-import hashlib
 import json
+import secrets
 from datetime import date
 
 from sqlalchemy import case, delete, func, or_, select, update
@@ -204,8 +204,10 @@ async def _validate_ref(session: AsyncSession, coach_id: int, kind: str, plan_id
 
 
 async def _owned_asset(session: AsyncSession, cycle: TrainingCycle, kind: str, raw: dict,
-                       existing_ids: set[int]) -> Program:
+                       existing_ids: set[int], used_ids: set[int] | None = None) -> Program:
     pid = raw.get("program_id")
+    if pid is not None and used_ids and pid in used_ids:
+        pid = None   # an owned plan is never shared by two slots; the duplicate gets its own copy
     asset = None
     if pid is not None:
         if pid not in existing_ids:
@@ -271,7 +273,7 @@ async def _replace_structure(session: AsyncSession, cycle: TrainingCycle, data: 
                 else:
                     nutrition_id = ref.id
             else:
-                asset = await _owned_asset(session, cycle, kind, slot, old_ids)
+                asset = await _owned_asset(session, cycle, kind, slot, old_ids, used_owned)
                 used_owned.add(asset.id)
                 if target == "program_id":
                     workout_id = asset.id
@@ -333,12 +335,14 @@ async def update(session: AsyncSession, cycle: TrainingCycle, body: dict) -> tup
     cost = int(await cfg.get_value(session, "cost_cycle_edit"))
     if cost > 0:
         if edit_id:
-            ref = f"cycle_edit:{cycle.id}:{edit_id}"[:60]
+            prefix = f"cycle_edit:{cycle.id}:"
+            ref = (prefix + edit_id)[:60]
             prior = (await session.execute(select(CreditEntry.id).where(CreditEntry.ref == ref))).first()
             if prior is not None:
-                # Replaying an id for different content is a new paid edit.
-                token = hashlib.sha256((ref + after).encode()).hexdigest()[:16]
-                ref = f"cycle_edit:{cycle.id}:{token}"[:60]
+                # Same edit_id is free only for the already-applied state (no-op above).
+                # A real new change under a reused id gets a fresh non-colliding ref.
+                room = max(4, 60 - len(prefix) - 1 - 12)
+                ref = (prefix + edit_id[:room] + ":" + secrets.token_hex(6))[:60]
         else:
             ref = f"cycle_edit:{cycle.id}:{utcnow().timestamp():.6f}"[:60]
         if not await credit_service.consume(session, cycle.coach_id, ref, amount=cost):
@@ -370,6 +374,23 @@ async def delete_cycle(session: AsyncSession, cycle: TrainingCycle) -> None:
         await plan_links.delete_plan(session, asset)
     await session.delete(cycle)
     await session.flush()
+
+
+async def touch_references(session: AsyncSession, cycle: TrainingCycle, now=None) -> None:
+    """Keep referenced regular plans alive while the cycle is viewed or edited."""
+    from app.utils.dates import as_utc
+    now = as_utc(now) if now is not None else utcnow()
+    rows = (await session.execute(select(CycleWeek.program_id, CycleWeek.nutrition_program_id)
+                                  .where(CycleWeek.cycle_id == cycle.id))).all()
+    ids = {int(pid) for pair in rows for pid in pair if pid}
+    if not ids:
+        return
+    await session.execute(
+        update(Program).where(
+            Program.id.in_(ids), Program.cycle_id.is_(None), Program.confirmed_at.is_not(None),
+            func.coalesce(Program.share_active_at, Program.created_at) > now - plan_links.IDLE,
+        ).values(share_active_at=now)
+    )
 
 
 async def _slot_view(session: AsyncSession, program_id: int | None, *, include_editor: bool) -> dict | None:

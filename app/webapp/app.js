@@ -1301,8 +1301,8 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
       : mode === 'edit' ? `ویرایش موفق = ${costLabel(planCost())}` : `ذخیره = ${costLabel(planCost())}`,
     build: async m => {
       m.classList.add('editor-page');
-      activeDraftFlush = embedded ? null : saveDraftNow;
-      leaveGuard = embedded ? isDirty : (store ? () => { saveDraftNow(); return false; } : isDirty);
+      if (!embedded) activeDraftFlush = saveDraftNow;
+      leaveGuard = embedded ? isDirty : (store ? () => { saveDraftNow(); return !isDirty(); } : isDirty);
       if (restored && !restoredNotified) { restoredNotified = true; toast('پیش‌نویس ذخیره‌شده بازیابی شد.'); }
       if (!embedded) {
         m.addEventListener('input', scheduleDraft);
@@ -1979,7 +1979,7 @@ function buildCycleEditor(mode, cycleId = null, sourceId = null) {
       await ensureLoaded();
       m.classList.add('editor-page');
       activeDraftFlush = saveDraftNow;
-      leaveGuard = store ? () => { saveDraftNow(); return false; } : isDirty;
+      leaveGuard = store ? () => { saveDraftNow(); return !isDirty(); } : isDirty;
       if (restored && !restoredNotified) { restoredNotified = true; toast('پیش‌نویس ذخیره‌شده‌ی چرخه بازیابی شد.'); }
       m.addEventListener('input', scheduleDraft);
       m.addEventListener('change', scheduleDraft);

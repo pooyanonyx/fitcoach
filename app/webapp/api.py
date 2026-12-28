@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import secrets
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -20,7 +21,7 @@ from sqlalchemy import and_, case, func, select
 
 from app.database.models import (
     ActivityEvent, Coach, CreditEntry, DiscountCode, Exercise, ExportQuota, Invoice, InvoiceStatus, Plan, Product, Program,
-    Referral, Role, User, WalletTransaction,
+    Referral, Role, TrainingCycle, User, WalletTransaction,
 )
 from app.security.audit import record_audit
 from app.security.authorization import AuthContext
@@ -585,7 +586,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
                         # Replaying an id for different content is a new paid edit.
                         if edit_id and (await s.execute(select(CreditEntry.id).where(
                                 CreditEntry.ref == f"edit:{p.id}:{edit_id}"[:60]))).first():
-                            token = digest({"id": edit_id, "state": after})
+                            token = (edit_id[:20] + ":" + secrets.token_hex(6))[:40]
                         await ps.charge_edit(s, p, token)
             if p.confirmed_at is not None:
                 plan_links.touch(p)
@@ -653,6 +654,13 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     async def cycle_create(request, s, coach, _):
         body = await json_body(request)
         async with lock_for(coach.id):
+            request_id = str(body.get("request_id") or "").strip()[:64] or None
+            if request_id:
+                done = (await s.execute(select(TrainingCycle).where(
+                    TrainingCycle.coach_id == coach.id, TrainingCycle.request_id == request_id).limit(1)
+                )).scalar_one_or_none()
+                if done is not None:
+                    return await cycle_detail_for(s, done)
             await need_sub(s, coach)
             if body.get("copy_from") not in (None, ""):
                 try:
@@ -668,6 +676,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             else:
                 c = await cycle_service.create(s, coach.id, body)
             plan_links.touch(c)
+            await cycle_service.touch_references(s, c)
             await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
                                          event_type="cycle.created", entity_type="cycle", entity_id=str(c.id),
                                          summary=f"چرخه‌ی «{c.title}» ساخته شد")
@@ -677,6 +686,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         c = await owned_cycle(request, s, coach)
         if c.confirmed_at is not None:
             plan_links.touch(c)
+            await cycle_service.touch_references(s, c)
         return await cycle_detail_for(s, c)
 
     async def cycle_edit(request, s, coach, _):
@@ -687,6 +697,7 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             _, changed = await cycle_service.update(s, c, body)
             if changed:
                 plan_links.touch(c)
+                await cycle_service.touch_references(s, c)
                 await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
                                              event_type="cycle.updated", entity_type="cycle", entity_id=str(c.id),
                                              summary=f"چرخه‌ی «{c.title}» ویرایش شد")
@@ -707,8 +718,9 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             return {}
         await need_sub(s, coach)
         sub_ends_at = await subs.active_until(s, coach.id)
-        return {"url": plan_links.ensure(c, sub_ends_at),
-                "until": fmt_date(plan_links.expires_at(c, sub_ends_at), True)}
+        url = plan_links.ensure(c, sub_ends_at)
+        await cycle_service.touch_references(s, c)
+        return {"url": url, "until": fmt_date(plan_links.expires_at(c, sub_ends_at), True)}
 
     async def export(request, s, coach, tg_id):
         p, kind = await owned(request, s, coach), request.match_info["kind"]

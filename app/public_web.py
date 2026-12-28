@@ -136,6 +136,8 @@ def create_app(session_factory, storage, bot=None, settings=None) -> web.Applica
                 plan_links.touch(target)
                 if kind == "plan":
                     await analytics_service.record_plan_visit(session, target)
+                else:
+                    await cycle_service.touch_references(session, target)
                 await session.commit()
         return web.Response(text=body, content_type="text/html", charset="utf-8", headers=HEADERS)
 

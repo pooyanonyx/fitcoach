@@ -7,7 +7,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.locks import lock_coaches
-from app.database.models import Coach, Plan, Program, Subscription
+from app.database.models import Coach, Plan, Program, Subscription, TrainingCycle
 from app.security.audit import record_audit
 from app.services import credit_service
 from app.utils.dates import as_utc, fmt_date, utcnow
@@ -150,6 +150,8 @@ async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan
     if was_expired and plan != Plan.TRIAL:
         # تمدید پس از پایان اشتراک: برنامه‌ها و لینک‌های موجود دوباره فعال می‌شوند.
         await session.execute(update(Program).where(Program.coach_id == coach_id)
+                              .values(share_active_at=now))
+        await session.execute(update(TrainingCycle).where(TrainingCycle.coach_id == coach_id)
                               .values(share_active_at=now))
     if plan in (Plan.MONTHLY, Plan.YEARLY):   # تمدید: به مانده‌ی قبلی اضافه می‌شود
         await credit_service.add(session, coach_id, credit_service.PER_SUBSCRIPTION, "sub", f"sub:{sub.id}")

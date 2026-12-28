@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
@@ -44,10 +44,13 @@ async def purge_plans(session: AsyncSession, now=None) -> int:
     last_activity = func.coalesce(Program.share_active_at, Program.created_at)
     idle_cutoff = now - plan_links.IDLE
     grace_cutoff = now - plan_links.GRACE
+    # A regular plan reused by a cycle must stay while that cycle exists; the cycle has its own lifecycle.
+    referenced = exists(select(CycleWeek.id).where(
+        or_(CycleWeek.program_id == Program.id, CycleWeek.nutrition_program_id == Program.id)))
     rows = (await session.execute(
         select(Program, ends.c.ends_at)
         .outerjoin(ends, ends.c.coach_id == Program.coach_id)
-        .where(Program.is_template.is_(False), Program.cycle_id.is_(None), or_(
+        .where(Program.is_template.is_(False), Program.cycle_id.is_(None), ~referenced, or_(
             and_(or_(ends.c.ends_at.is_(None), ends.c.ends_at > now), last_activity <= idle_cutoff),
             and_(ends.c.ends_at.is_not(None), ends.c.ends_at <= grace_cutoff),
         ))

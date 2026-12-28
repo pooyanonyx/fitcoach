@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,27 +80,54 @@ async def deliver_pending(bot: Bot, session: AsyncSession, now: datetime, *,
     """
     now = as_utc(now) if now is not None else utcnow()
     expired = (await session.execute(
-        select(Notification).where(Notification.status == "PENDING", Notification.expires_at.is_not(None),
-                                   Notification.expires_at <= now).limit(200)
+        select(Notification).where(Notification.status.in_(("PENDING", "SENDING")),
+                                   Notification.expires_at.is_not(None), Notification.expires_at <= now).limit(200)
     )).scalars().all()
     for row in expired:
         row.status = "EXPIRED"
+        row.next_attempt_at = None
     due = (await session.execute(
-        select(Notification).where(Notification.status == "PENDING",
-                                   or_(Notification.next_attempt_at.is_(None), Notification.next_attempt_at <= now))
-        .order_by(Notification.id).limit(max(1, limit))
+        select(Notification).where(
+            or_(and_(Notification.status == "PENDING",
+                     or_(Notification.next_attempt_at.is_(None), Notification.next_attempt_at <= now)),
+                and_(Notification.status == "SENDING", Notification.next_attempt_at.is_not(None),
+                     Notification.next_attempt_at <= now,
+                     or_(Notification.expires_at.is_(None), Notification.expires_at > now)))
+        ).order_by(Notification.id).limit(max(1, limit))
     )).scalars().all()
-    if not due:
-        if expired:
-            await session.commit()
-        return {"sent": 0, "failed": 0}
     retry = max(1, int(retry_minutes))
+    claimed: list[Notification] = []
+    failed = 0
     for row in due:
-        row.attempts = (row.attempts or 0) + 1
-        row.next_attempt_at = now + timedelta(minutes=retry)
-    await session.commit()   # flags + claimed attempts are durable before any send
-    sent = failed = 0
-    for row in due:
+        old_status, old_attempts = row.status, int(row.attempts or 0)
+        if old_status == "SENDING" and old_attempts >= max_attempts:
+            res = await session.execute(
+                update(Notification).where(Notification.id == row.id, Notification.status == "SENDING",
+                                           Notification.attempts == old_attempts)
+                .values(status="FAILED", next_attempt_at=None)
+                .execution_options(synchronize_session=False)
+            )
+            if res.rowcount == 1:
+                row.status, row.next_attempt_at = "FAILED", None
+                failed += 1
+            continue
+        claim_until = now + timedelta(minutes=retry)
+        # Conditional claim: two workers or two hosts cannot claim and send the same row twice.
+        res = await session.execute(
+            update(Notification).where(Notification.id == row.id, Notification.status == old_status,
+                                       Notification.attempts == old_attempts)
+            .values(status="SENDING", attempts=old_attempts + 1, next_attempt_at=claim_until)
+            .execution_options(synchronize_session=False)
+        )
+        if res.rowcount != 1:
+            continue
+        row.status, row.attempts, row.next_attempt_at = "SENDING", old_attempts + 1, claim_until
+        claimed.append(row)
+    if not claimed and not expired and not failed:
+        return {"sent": 0, "failed": 0}
+    await session.commit()   # expiry + claimed attempts are durable before any send
+    sent = 0
+    for row in claimed:
         try:
             await bot.send_message(row.recipient_telegram_id, row.text, parse_mode=None)
         except Exception as exc:  # noqa: BLE001 (notification failure must not stop other rows)
@@ -110,6 +137,7 @@ async def deliver_pending(bot: Bot, session: AsyncSession, now: datetime, *,
                 row.status = "FAILED"
                 row.next_attempt_at = None
             else:
+                row.status = "PENDING"
                 delay = retry * (2 ** min(row.attempts - 1, 6))
                 row.next_attempt_at = now + timedelta(minutes=delay)
             log.warning("اعلان ارسال نشد | id=%s | chat=%s | attempt=%s | %s",
