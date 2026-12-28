@@ -43,8 +43,21 @@ def _cost_text(value: int) -> str:
 
 async def rules(session: AsyncSession) -> str:
     p = await pricing(session)
+    try:
+        from app.services import payment_service as pay
+        from app.database.models import Plan
+        monthly = await pay.subscription_product(session, Plan.MONTHLY)
+        yearly = await pay.subscription_product(session, Plan.YEARLY)
+        mc = int(monthly.credits or 0) if monthly is not None else 15
+        yc = int(yearly.credits or 0) if yearly is not None else 15
+        if mc == yc:
+            sub_text = f"هر اشتراک ماهانه یا سالانه {mc} اعتبار دارد"
+        else:
+            sub_text = f"اشتراک ماهانه {mc} اعتبار و سالانه {yc} اعتبار دارد"
+    except Exception:
+        sub_text = "هر اشتراک ماهانه یا سالانه ۱۵ اعتبار دارد"
     return (
-        "هر اشتراک ماهانه یا سالانه ۱۵ اعتبار دارد و مانده‌ی قبلی با تمدید حفظ می‌شود. "
+        f"{sub_text} و مانده‌ی قبلی با تمدید حفظ می‌شود. "
         f"هزینه‌ی ساخت برنامه‌ی عادی {_cost_text(p['plan_create'])} و ویرایش آن {_cost_text(p['plan_edit'])} است. "
         f"ساخت چرخه‌ی تمرینی {_cost_text(p['cycle_create'])}، ویرایش آن {_cost_text(p['cycle_edit'])} و "
         f"ساخت چرخه‌ی جدید از روی چرخه‌ی موجود {_cost_text(p['cycle_copy'])} است. "

@@ -66,7 +66,7 @@ async def ensure_default_products(session: AsyncSession) -> None:
         exists = (await session.execute(select(Product.id).where(Product.code == code))).first()
         if exists is None:
             session.add(Product(code=code, kind="subscription", title=title, plan=plan,
-                                 credits=0, price=default_price, active=True, sort=sort * 10))
+                                 credits=15, price=default_price, active=True, sort=sort * 10))
     # فقط بسته‌های اعتباری قدیمیِ پیش‌فرض از فروش خارج می‌شوند؛ محصولات ساخته‌شده‌ی ادمین حفظ می‌شوند.
     await session.execute(
         update(Product).where(Product.kind == "credits", Product.code.like("credits_%"),
@@ -110,7 +110,10 @@ async def create_product(session: AsyncSession, *, title: str, credits: int = 0,
     if kind == "subscription":
         if plan not in PLAN_DAYS:
             raise PaymentError("طرح محصول نامعتبر است.")
-        credits = 0
+        c = int(credits)
+        if c < 0 or c > 1000:
+            raise PaymentError("تعداد اعتبار باید بین ۰ تا ۱۰۰۰ باشد.")
+        credits = c
         code = (code or f"sub_{plan.value.lower()}_{utcnow():%Y%m%d%H%M%S%f}")[:32]
     else:
         plan = None
@@ -131,10 +134,14 @@ async def create_product(session: AsyncSession, *, title: str, credits: int = 0,
 async def update_product(session: AsyncSession, product: Product, **fields) -> Product:
     if "title" in fields and fields["title"] is not None:
         product.title = _clean_product_title(fields["title"])
-    if "credits" in fields and fields["credits"] is not None and product.kind == "credits":
+    if "credits" in fields and fields["credits"] is not None:
         c = int(fields["credits"])
-        if not 1 <= c <= 1000:
-            raise PaymentError("تعداد اعتبار باید بین ۱ تا ۱۰۰۰ باشد.")
+        if product.kind == "credits":
+            if not 1 <= c <= 1000:
+                raise PaymentError("تعداد اعتبار باید بین ۱ تا ۱۰۰۰ باشد.")
+        else:
+            if c < 0 or c > 1000:
+                raise PaymentError("تعداد اعتبار باید بین ۰ تا ۱۰۰۰ باشد.")
         product.credits = c
     if "price" in fields and fields["price"] is not None:
         v = int(fields["price"])
@@ -170,7 +177,7 @@ async def _resolve_purchase(session: AsyncSession, settings: Settings, plan: Pla
             credits = int(product.credits)
         else:
             plan = product.plan or plan
-            credits = 0
+            credits = int(product.credits or 0)
         if plan not in PLAN_DAYS and plan != Plan.CREDITS:
             raise PaymentError("طرح محصول نامعتبر است.")
         price = int(product.price)
@@ -184,7 +191,7 @@ async def _resolve_purchase(session: AsyncSession, settings: Settings, plan: Pla
         if product is None:
             raise PaymentError("این طرح هنوز تنظیم نشده است.")
         price = int(product.price)
-        credits = 0
+        credits = int(product.credits or 0)
     if price <= 0:
         raise PaymentError("قیمت این طرح هنوز تنظیم نشده است.")
     return plan, price, credits, product
@@ -499,7 +506,14 @@ async def reverse_invoice(session: AsyncSession, invoice_id: int, admin_user_id:
         if sub is not None and days:
             await _reduce_subscription(session, inv.coach_id, days)
         have = await credit_service.balance(session, inv.coach_id)
-        deduct = min(have, credit_service.PER_SUBSCRIPTION)
+        revoke_amount = int(inv.credits or 0)
+        if revoke_amount <= 0:
+            prod = getattr(inv, "product", None)
+            if prod is not None:
+                revoke_amount = int(prod.credits or 0)
+            else:
+                revoke_amount = credit_service.PER_SUBSCRIPTION
+        deduct = min(have, revoke_amount) if revoke_amount > 0 else 0
         if deduct > 0:
             await credit_service.add(session, inv.coach_id, -deduct, "admin",
                                      ref=f"inv:{inv.id}:revoke_credits", actor=admin_user_id)

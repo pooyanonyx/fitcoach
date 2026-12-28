@@ -7,7 +7,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.locks import lock_coaches
-from app.database.models import Coach, Plan, Program, Subscription, TrainingCycle
+from app.database.models import Coach, Invoice, Plan, Program, Subscription, TrainingCycle
 from app.security.audit import record_audit
 from app.services import credit_service
 from app.utils.dates import as_utc, fmt_date, utcnow
@@ -134,7 +134,7 @@ async def require_active(session: AsyncSession, coach_id: int) -> None:
 
 
 async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan,
-                     invoice_id: int | None = None) -> Subscription:
+                     invoice_id: int | None = None, credits: int | None = None) -> Subscription:
     """تمدید از max(اکنون، پایان فعلی) تا روزهای باقی‌مانده از دست نروند."""
     await lock_coaches(session, coach_id)   # two grants at once must add up, not overlap
     if plan != Plan.TRIAL:   # purchases AND admin grants
@@ -154,7 +154,19 @@ async def grant_days(session: AsyncSession, coach_id: int, days: int, plan: Plan
         await session.execute(update(TrainingCycle).where(TrainingCycle.coach_id == coach_id)
                               .values(share_active_at=now))
     if plan in (Plan.MONTHLY, Plan.YEARLY):   # تمدید: به مانده‌ی قبلی اضافه می‌شود
-        await credit_service.add(session, coach_id, credit_service.PER_SUBSCRIPTION, "sub", f"sub:{sub.id}")
+        amount = credits
+        if amount is None:
+            if invoice_id is not None:
+                inv = await session.get(Invoice, invoice_id)
+                amount = int(getattr(inv, "credits", 0) or 0) if inv is not None else 0
+                if amount <= 0 and inv is not None and getattr(inv, "product", None) is not None:
+                    amount = int(inv.product.credits or 0)
+                if amount <= 0 and inv is not None and getattr(inv, "product", None) is None:
+                    amount = credit_service.PER_SUBSCRIPTION
+            else:
+                amount = credit_service.PER_SUBSCRIPTION
+        if amount and amount > 0:
+            await credit_service.add(session, coach_id, int(amount), "sub", f"sub:{sub.id}")
     return sub
 
 

@@ -643,7 +643,7 @@ async function buildShop(m) {
     m.append(card(T('p', 'اشتراک فعال ندارید؛ برای دسترسی به همه‌ی امکانات یکی از طرح‌ها را بخرید.', 'muted small')));
   }
   const subs = s.subscriptions || [];
-  const subDesc = p => p.plan === 'YEARLY' ? '۳۶۵ روز دسترسی · ۱۵ اعتبار ساخت برنامه' : '۳۰ روز دسترسی · ۱۵ اعتبار ساخت برنامه';
+  const subDesc = p => `${p.plan === 'YEARLY' ? '۳۶۵' : '۳۰'} روز دسترسی · ${fa(p.credits || 15)} اعتبار ساخت برنامه`;
   if (subs.length) {
     m.append(shopSection('star', 'اشتراک مربی', 'دسترسی به همه‌ی امکانات مربی؛ یکی از طرح‌ها را انتخاب کنید.',
       subs.map(p => productCard({icon: 'star', title: p.title, desc: subDesc(p), price: p.price, cta: 'خرید',
@@ -2775,15 +2775,15 @@ const PAGES = {
       el('option', {value: 'subscription:YEARLY', textContent: 'اشتراک سالانه'}));
     const nc = el('input', {placeholder: 'تعداد اعتبار', inputMode: 'numeric'});
     const np = el('input', {placeholder: 'قیمت (تومان)', inputMode: 'numeric'});
-    const ncWrap = el('div', {className: 'grow'}, T('label', 'تعداد اعتبار'), nc);
-    const syncKind = () => { ncWrap.style.display = nk.value === 'credits' ? '' : 'none'; };
+    const ncWrap = el('div', {className: 'grow'}, T('label', 'تعداد اعتبار (برای اشتراک: پاداش)'), nc);
+    const syncKind = () => { ncWrap.style.display = ''; };
     nk.onchange = syncKind; syncKind();
     m.append(details('افزودن محصول جدید (مشترک با ربات)', 'plus', false,
       T('label', 'نوع محصول'), nk, nt, el('div', {className: 'row'}, ncWrap, el('div', {className: 'grow'}, T('label', 'قیمت (تومان)'), np)),
       btn('افزودن محصول', async () => {
         const [kind, plan] = nk.value.split(':');
         await api('admin/products', 'POST', {title: nt.value, kind, plan: plan || undefined,
-          credits: kind === 'credits' ? Number(nc.value) : 0, price: Number(np.value)});
+          credits: Number(nc.value || 0), price: Number(np.value)});
         toast('محصول اضافه شد.', 'ok'); reload('products');
       })), list);
   }}),

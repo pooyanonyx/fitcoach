@@ -201,7 +201,7 @@ async def product_edit_menu(cb: CallbackQuery, session: AsyncSession):
     await show(cb, f"<b>ویرایش محصول #{p.id}</b>\n{esc(p.title)} | {kind} | {money(p.price)} تومان | "
                    f"{'فعال' if p.active else 'غیرفعال'}",
                kb([[btn("✏️ تغییر نام", f"af:ptitle:{p.id}")],
-                   [btn("✏️ تغییر تعداد اعتبار", f"af:pcred:{p.id}")] if p.kind == "credits" else [],
+                   [btn("✏️ تغییر تعداد اعتبار", f"af:pcred:{p.id}")],
                    [btn("✏️ تغییر قیمت", f"af:pe:{p.id}")],
                    [btn("⬅️ بازگشت", "af:p")]]))
 
@@ -239,9 +239,9 @@ async def product_credits_ask(cb: CallbackQuery, state: FSMContext):
 
 @router.message(AdminStates.product_edit_credits, F.text)
 async def product_credits_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    credits = parse_int(message.text, 1, 1000)
+    credits = parse_int(message.text, 0, 1000)
     if credits is None:
-        await message.answer("عدد ۱ تا ۱۰۰۰ بفرستید.",
+        await message.answer("عدد ۰ تا ۱۰۰۰ بفرستید.",
                              reply_markup=kb([[btn("❌ انصراف", "af:p")]]))
         return
     pid = (await state.get_data()).get("product_id")
@@ -316,19 +316,18 @@ async def product_new_title(message: Message, state: FSMContext):
                              reply_markup=kb([[btn("❌ انصراف", "af:p")]]))
         return
     await state.update_data(title=title)
-    if (await state.get_data()).get("kind") == "subscription":
-        await state.set_state(AdminStates.product_price)
-        await message.answer("قیمت اشتراک را به تومان بفرستید:", reply_markup=M.back_keyboard())
-        return
     await state.set_state(AdminStates.product_credits)
-    await message.answer("تعداد اعتبار بسته را بفرستید (عدد ۱ تا ۱۰۰۰):", reply_markup=M.back_keyboard())
+    if (await state.get_data()).get("kind") == "subscription":
+        await message.answer("تعداد اعتبار پاداش اشتراک را بفرستید (۰ تا ۱۰۰۰):", reply_markup=M.back_keyboard())
+    else:
+        await message.answer("تعداد اعتبار بسته را بفرستید (عدد ۱ تا ۱۰۰۰):", reply_markup=M.back_keyboard())
 
 
 @router.message(AdminStates.product_credits, F.text)
 async def product_new_credits(message: Message, state: FSMContext):
-    credits = parse_int(message.text, 1, 1000)
+    credits = parse_int(message.text, 0, 1000)
     if credits is None:
-        await message.answer("عدد ۱ تا ۱۰۰۰ بفرستید.", reply_markup=M.back_keyboard())
+        await message.answer("عدد ۰ تا ۱۰۰۰ بفرستید.", reply_markup=M.back_keyboard())
         return
     await state.set_state(AdminStates.product_price)
     await state.update_data(credits=credits)
