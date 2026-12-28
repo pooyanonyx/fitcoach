@@ -186,12 +186,13 @@ dd{margin:0;font-size:1.12rem;font-weight:800;overflow-wrap:anywhere}
 .missing{color:var(--soft);text-align:center;margin:12px 0 0;font-size:.9rem}
 /* collapsible demo / instructions */
 details.demo{margin-top:10px}
+details.how{margin-top:8px}
 summary{cursor:pointer;list-style:none;border-radius:11px;padding:9px 12px;font-weight:700;font-size:.9rem;
   text-align:center;transition:background .15s,transform .12s}
 summary::-webkit-details-marker{display:none}
 summary:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
-.demo>summary{background:var(--brandSoft);color:var(--brand);border:1px solid transparent}
-.demo>summary:hover{filter:brightness(.97)}
+.demo>summary{background:var(--brand);color:var(--brandInk);border:1px solid transparent;box-shadow:0 4px 12px -6px var(--brand)}
+.demo>summary:hover{filter:brightness(.92)}
 .demo[open]>summary .show,.demo:not([open])>summary .hide{display:none}
 .demo[open]>summary{background:var(--brand);color:var(--brandInk)}
 .how>summary{border:1px solid var(--line);background:var(--card2);color:var(--soft);text-align:right}
