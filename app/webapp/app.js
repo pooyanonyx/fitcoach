@@ -1225,7 +1225,7 @@ function openFoodPicker(onPick, onManual) {
       pickBox.scrollIntoView && pickBox.scrollIntoView({block: 'nearest'});
     }
     input.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => load(), 180); };
-    body.append(T('h3', {}, ico('food'), 'افزودن غذا به وعده'),
+    body.append(el('h3', {}, ico('food'), 'افزودن غذا به وعده'),
       T('p', 'نام غذا را جستجو کنید یا دسته را انتخاب کنید. مقادیر برای هر ۱۰۰ گرم است و بر اساس مقدار شما حساب می‌شود.', 'muted small'),
       input, pickBox, cats, results);
     await load();
@@ -1360,7 +1360,7 @@ function buildPlanEditor(initial = {}, mode = 'new', planId = null, editId = nul
       function openTemplatePicker() {
         openSheet(async (body, close) => {
           const wrap = el('div', {className: 'tpl-list'});
-          body.append(T('h3', {}, ico('copy'), 'شروع از قالب'),
+          body.append(el('h3', {}, ico('copy'), 'شروع از قالب'),
             T('p', 'قالب انتخاب‌شده در ویرایشگر باز می‌شود؛ بعد از آن می‌توانید آن را تغییر دهید.', 'muted small'), wrap);
           const useTemplate = async t => {
             if (isDirty() && !await confirmDialog({title: 'جایگزینی با قالب',
@@ -1796,7 +1796,7 @@ async function openCyclePlanPicker(week, kind, done) {
   const plans = await api('plans');
   const usable = plans.filter(p => (kind === 'nutrition' ? p.has_nutrition : p.items > 0));
   openSheet((body, close) => {
-    body.append(T('h3', {}, ico(kind === 'nutrition' ? 'food' : 'dumbbell'),
+    body.append(el('h3', {}, ico(kind === 'nutrition' ? 'food' : 'dumbbell'),
       kind === 'nutrition' ? 'انتخاب برنامه‌ی غذایی' : 'انتخاب برنامه‌ی تمرینی'),
       T('p', '«استفاده» برنامه‌ی عادی را بدون کپی به این هفته وصل می‌کند و برنامه‌ی اصلی را تغییر نمی‌دهد. «کپی» یک نسخه‌ی مستقل داخل چرخه می‌سازد که جداگانه ویرایش می‌شود.', 'muted small'));
     if (!usable.length) {
@@ -1842,7 +1842,7 @@ function openCycleSlotSheet(week, kind, rerender, weekLabel) {
   const slot = week[kind];
   const label = kind === 'nutrition' ? 'برنامه‌ی غذایی' : 'برنامه‌ی تمرینی';
   openSheet((body, close) => {
-    body.append(T('h3', {}, ico(kind === 'nutrition' ? 'food' : 'dumbbell'), `${label} · ${weekLabel}`));
+    body.append(el('h3', {}, ico(kind === 'nutrition' ? 'food' : 'dumbbell'), `${label} · ${weekLabel}`));
     if (slot) {
       body.append(T('p', slot.title || label, 'small'),
         T('p', slot.source === 'ref'
@@ -2041,7 +2041,7 @@ function buildCycleEditor(mode, cycleId = null, sourceId = null) {
         const no = cycleOrderedWeeks(state).indexOf(w) + 1;
         openSheet((body, close) => {
           const run = fn => async () => { close(); await fn(); };
-          body.append(T('h3', {}, `هفته ${fa(no)}`));
+          body.append(T('h3', `هفته ${fa(no)}`));
           if (pos > 0) body.append(btn('انتقال به بالا', run(() => moveWeek(w, -1)), 'wide alt'));
           if (pos >= 0 && pos < group.length - 1) body.append(btn('انتقال به پایین', run(() => moveWeek(w, 1)), 'wide alt'));
           const sel = el('select', {}, el('option', {value: ''}, 'بدون فاز (هفته‌ی مستقل)'),
@@ -2069,7 +2069,7 @@ function buildCycleEditor(mode, cycleId = null, sourceId = null) {
         openSheet((body, close) => {
           const run = fn => () => { close(); fn(); };
           const p = state.phases[idx];
-          body.append(T('h3', {}, p.title || `فاز ${fa(idx + 1)}`));
+          body.append(T('h3', p.title || `فاز ${fa(idx + 1)}`));
           if (idx > 0) body.append(btn('انتقال به بالا', run(() => {
             [state.phases[idx - 1], state.phases[idx]] = [state.phases[idx], state.phases[idx - 1]]; redraw();
           }), 'wide alt'));
