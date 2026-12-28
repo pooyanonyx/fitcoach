@@ -19,7 +19,7 @@ class SettingDef:
     key: str
     label: str
     kind: str  # int | str | bool
-    group: str  # payment | limits | notifications | credits
+    group: str  # payment | limits | notifications | credits | contact
     default: object
     lo: int = 0
     hi: int = 10**12
@@ -61,6 +61,13 @@ DEFS: dict[str, SettingDef] = {d.key: d for d in [
                unit="ساعت", hint="از ارسال هشدار تکراری برای یک خطای پایدار جلوگیری می‌کند."),
     SettingDef("notify_retry_minutes", "فاصله تلاش دوباره برای اعلان ناموفق", "int", "notifications", 5, 1, 60,
                unit="دقیقه", hint="در صورت خطای موقت تلگرام، زمان انتظار هر تلاش دو برابر می‌شود."),
+    # Official FitCoach contact details shown on all public pages. Managed centrally by admins only.
+    SettingDef("official_phone", "شماره تماس رسمی FitCoach", "str", "contact", "09214435293",
+               hint="شماره‌ی رسمی پشتیبانی که در همه‌ی صفحه‌های عمومی نمایش داده می‌شود؛ برای خالی‌کردن «-» بفرستید."),
+    SettingDef("official_telegram", "نام کاربری تلگرام رسمی FitCoach", "str", "contact", "imfitcoach_bot",
+               hint="نام کاربری بدون @؛ برای خالی‌کردن «-» بفرستید."),
+    SettingDef("official_instagram", "نام کاربری اینستاگرام رسمی FitCoach", "str", "contact", "pooyanhz",
+               hint="نام کاربری بدون @؛ برای خالی‌کردن «-» بفرستید."),
 ]}
 
 

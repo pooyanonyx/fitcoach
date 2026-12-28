@@ -353,9 +353,10 @@ async def _render_settings(target, session, settings: Settings, group: str):
                          btn(f"✏️ نام/نوع #{p.id}", f"af:pedit:{p.id}")])
         rows.append([btn("📦 مدیریت کامل محصولات", "af:p"), btn("➕ محصول جدید", "af:pn")])
     if group == "limits":
-        rows.append([btn("🔔 اعلان‌ها و یادآوری‌ها", "adm:ng")])
+        rows.append([btn("🔔 اعلان‌ها و یادآوری‌ها", "adm:ng"), btn("📞 تماس رسمی FitCoach", "adm:cg")])
     rows.append([btn("🏠 منوی اصلی", "nv:home")])
-    title = {"payment": "تنظیمات پرداخت", "notifications": "تنظیمات اعلان‌ها و یادآوری‌ها"}.get(
+    title = {"payment": "تنظیمات پرداخت", "notifications": "تنظیمات اعلان‌ها و یادآوری‌ها",
+             "contact": "اطلاعات تماس رسمی FitCoach (صفحه‌های عمومی)"}.get(
         group, "تنظیمات ربات و محدودیت‌ها")
     await show(target, f"<b>{title}</b>\n" + "\n".join(lines), kb(rows))
 
@@ -376,6 +377,12 @@ async def botset_cb(cb: CallbackQuery, session: AsyncSession, settings: Settings
 async def notifset_cb(cb: CallbackQuery, session: AsyncSession, settings: Settings, state: FSMContext):
     await state.clear()
     await _render_settings(cb, session, settings, "notifications")
+
+
+@router.callback_query(F.data == "adm:cg")
+async def contactset_cb(cb: CallbackQuery, session: AsyncSession, settings: Settings, state: FSMContext):
+    await state.clear()
+    await _render_settings(cb, session, settings, "contact")
 
 
 @router.message(F.text == M.A_PAYSET)

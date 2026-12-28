@@ -5,6 +5,7 @@ import asyncio
 import ipaddress
 import time
 import re
+from pathlib import Path
 
 from aiohttp import web
 from sqlalchemy import select
@@ -14,7 +15,9 @@ from app.services import (
     analytics_service, cycle_page, cycle_service, plan_links, plan_page, program_service as plan_service,
     subscription_service as subs,
 )
-from app.webapp.api import FONTS, add_routes
+from app.webapp.api import FONTS, LOGO_FILE, add_routes
+
+PUBLIC_JS_FILE = Path(__file__).with_name("webapp") / "public.js"
 
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex",
            "X-Content-Type-Options": "nosniff", "Server": "web"}
@@ -161,14 +164,19 @@ def create_app(session_factory, storage, bot=None, settings=None) -> web.Applica
         return _bytes_response(request, found)
 
     async def brand_logo(request: web.Request) -> web.Response:
+        """Official FitCoach logo for a live public link (same asset as the Mini App)."""
         allow(request)
         async with session_factory() as session:
-            _, target = await _live_target(session, request.match_info["token"])
-            coach = await session.get(Coach, target.coach_id)
-        found = plan_page.brand_logo(coach, storage)
-        if found is None:
-            raise _not_found()
-        return _bytes_response(request, found)
+            await _live_target(session, request.match_info["token"])
+        return web.FileResponse(LOGO_FILE, headers={
+            "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer"})
+
+    async def public_js(_request: web.Request) -> web.Response:
+        res = web.Response(text=PUBLIC_JS_FILE.read_text("utf-8"), content_type="application/javascript",
+                           headers={**HEADERS, "Cache-Control": "public, max-age=3600"})
+        res.enable_compression()
+        return res
 
     async def font(request: web.Request) -> web.FileResponse:
         return web.FileResponse(FONTS / request.match_info["name"], headers={
@@ -179,7 +187,9 @@ def create_app(session_factory, storage, bot=None, settings=None) -> web.Applica
         add_routes(app, session_factory, storage, bot, settings)
     app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}", plan)
     app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}/m/{n:\d{1,4}}", media)
-    app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}/brand/logo", brand_logo)
+    app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}/logo", brand_logo)
+    app.router.add_get(r"/p/{token:[A-Za-z0-9_-]{32}}/brand/logo", brand_logo)  # legacy URL
+    app.router.add_get("/p/public.js", public_js)
     app.router.add_get(r"/p/fonts/{name:Vazirmatn-(?:Regular|Bold)\.ttf}", font)
     return app
 

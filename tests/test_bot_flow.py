@@ -182,7 +182,8 @@ async def test_coach_account_button_opens_without_validation_error(dp_and_bot, f
     last = fake.sent[-1]
     assert "حساب کاربری" in last.text
     rows = last.reply_markup.inline_keyboard
-    assert [b.text for b in rows[1]] == ["⬅️ بازگشت", "🏠 منوی اصلی"]
+    assert [b.text for b in rows[0]] == ["⬅️ بازگشت", "🏠 منوی اصلی"]
+    assert all("نام نمایشی" not in b.text for row in rows for b in row)
     assert all(isinstance(b, InlineKeyboardButton) for row in rows for b in row)
 
 

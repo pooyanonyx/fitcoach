@@ -39,13 +39,8 @@ class Coach(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
+    # نام داخلی مربی برای نمایش در خروجی‌ها و پنل مدیریت (قابل ویرایش نیست).
     display_name: Mapped[str | None] = mapped_column(String(100))
-    # برندینگ صفحه‌ی عمومی برنامه: لوگو، راه‌های تماس و رنگ انتخابی از پالت FitCoach.
-    logo_path: Mapped[str | None] = mapped_column(String(300))
-    contact_phone: Mapped[str | None] = mapped_column(String(32))
-    contact_telegram: Mapped[str | None] = mapped_column(String(64))
-    contact_instagram: Mapped[str | None] = mapped_column(String(64))
-    brand_color: Mapped[str] = mapped_column(String(16), default="teal", server_default="teal")
     referral_code: Mapped[str | None] = mapped_column(String(24), unique=True, index=True)
     # دوره‌ی آزمایشی سه‌روزه‌ی دعوت ادمین؛ پس از خرید اشتراک، demo_expires_at پاک می‌شود.
     demo_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

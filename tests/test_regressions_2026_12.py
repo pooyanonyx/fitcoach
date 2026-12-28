@@ -130,10 +130,17 @@ async def _credits(client):
     return (await (await client.get("/api/wallet", headers=auth(COACH_TG_ID))).json())["credits"]["remaining"]
 
 
-async def test_profile_rename_works(client, session_factory):
+async def test_coach_cannot_customize_branding_or_profile(client, session_factory):
     await seed_coach(session_factory)
     r = await client.post("/api/profile", headers=auth(COACH_TG_ID), json={"display_name": "New Name"})
-    assert r.status == 200, await r.text()
+    assert r.status in (404, 405)
+    r = await client.post("/api/profile", headers=auth(COACH_TG_ID),
+                          json={"contact_phone": "09120000000", "brand_color": "blue"})
+    assert r.status in (404, 405)
+    r = await client.post("/api/profile/logo", headers=auth(COACH_TG_ID))
+    assert r.status in (404, 405)
+    me = await (await client.get("/api/me", headers=auth(COACH_TG_ID))).json()
+    assert "branding" not in me
 
 
 async def test_reusing_edit_id_with_new_content_is_charged(client, session_factory):

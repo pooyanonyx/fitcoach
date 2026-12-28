@@ -8,12 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot.filters.role import RoleFilter
 from app.bot.keyboards import menus as M
 from app.bot.keyboards.menus import back_keyboard, menu_for_role
-from app.bot.states import CoachStates
 from app.database.models import Role
 from app.handlers.coach import builder
 from app.handlers.helpers import current_coach
 from app.security.authorization import AuthContext
-from app.utils.text import clean_text, esc
+from app.utils.text import esc
 
 HELP = (
     "<b>راهنمای مربی</b>\n"
@@ -35,21 +34,10 @@ async def help_(message: Message, state: FSMContext):
 
 async def account(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
     await state.clear()
-    coach = await current_coach(session, auth)
-    await state.set_state(CoachStates.display_name)
-    await message.answer(f"نام نمایشی فعلی: <b>{esc(coach.display_name or coach.user.full_name)}</b>\n"
-                         "این نام به ورزشکاران و در خروجی‌ها نشان داده می‌شود. نام جدید را بفرستید:",
-                         reply_markup=back_keyboard())
-
-
-async def account_save(message: Message, session: AsyncSession, auth: AuthContext, state: FSMContext):
-    name = clean_text(message.text, 100)
-    if len(name) < 2:
-        await message.answer("نام خیلی کوتاه است.", reply_markup=back_keyboard())
-        return
-    (await current_coach(session, auth)).display_name = name
-    await state.clear()
-    await message.answer("✅ ذخیره شد.", reply_markup=menu_for_role(Role.COACH))
+    await message.answer(
+        "صفحه‌های عمومی FitCoach با برند و اطلاعات تماس رسمی FitCoach نمایش داده می‌شوند و قابل تغییر توسط مربی نیستند. "
+        "کد شخصی و اشتراک خود را از Mini App ببینید.",
+        reply_markup=back_keyboard())
 
 
 def build_router() -> Router:
@@ -59,6 +47,5 @@ def build_router() -> Router:
     router.callback_query.filter(RoleFilter(Role.COACH))
     router.message.register(help_, F.text == M.C_HELP)
     router.message.register(account, F.text == M.C_ACCOUNT)
-    router.message.register(account_save, CoachStates.display_name, F.text)
     router.include_router(builder.build_router())
     return router

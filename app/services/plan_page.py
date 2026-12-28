@@ -1,5 +1,6 @@
-"""صفحه‌ی وب فقط‌خواندنیِ لینک عمومی برنامه (/p/<token>)؛ فارسی/راست‌به‌چپ و بدون جاوااسکریپت.
+"""صفحه‌ی وب فقط‌خواندنیِ لینک عمومی برنامه (/p/<token>)؛ فارسی/راست‌به‌چپ.
 
+صفحه‌ها همیشه با هویت رسمی FitCoach (لوگو، رنگ، فونت و اطلاعات تماس مرکزی) نمایش داده می‌شوند.
 فایل دانلودی ساخته نمی‌شود: فونت و رسانه‌ها از همان وب‌سرور و فقط در چارچوب همین لینک سرو می‌شوند.
 شناسه‌ی دیتابیس، توکن حرکت یا داده‌ی کاربر دیگری در صفحه نیست.
 """
@@ -17,8 +18,11 @@ from itertools import groupby
 from aiogram import Bot
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import Coach, Exercise, Program
-from app.services import branding, exercise_service as es, export_service as ex_svc, gif, library_service, nutrition_service
+from app.database.models import Exercise, Program
+from app.services import (
+    exercise_service as es, export_service as ex_svc, gif, library_service, nutrition_service,
+    settings_service as cfg,
+)
 from app.services.storage import LocalStorage
 
 log = logging.getLogger(__name__)
@@ -122,104 +126,165 @@ async def media_kind(ex: Exercise, storage: LocalStorage, bot: Bot | None) -> st
 
 
 CSS = """
-:root{color-scheme:light dark;--bg:#eef2f5;--card:#fff;--ink:#17212b;--soft:#566573;--line:#d8e0e6;--brand:#1b4f72;--accent:#f2b705}
-@media (prefers-color-scheme:dark){:root{--bg:#10171e;--card:#19232d;--ink:#e8eef3;--soft:#9fb0bd;--line:#2c3a47;--brand:#245f87}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:Vazirmatn,Tahoma,sans-serif;line-height:1.8}
-main,.head>div{max-width:760px;margin:0 auto;padding:0 14px}
-.head{background:var(--brand);color:#fff;padding:18px 0 22px;border-bottom:6px solid var(--accent)}
-.logo{font-weight:700;font-size:1rem;direction:ltr;text-align:right}
-h1{font-size:1.6rem;margin:10px 0 6px;line-height:1.5}
-.meta{display:flex;flex-wrap:wrap;gap:2px 20px;margin:0;padding:0;list-style:none}
-.plan-note{background:var(--card);border-right:4px solid var(--accent);border-radius:8px;padding:10px 14px;margin:16px 0 0;white-space:pre-wrap}
-section>.plan-note{margin:0 0 12px}
-section+section{border-top:2px solid var(--line);margin-top:28px}
-h2{font-size:1.15rem;margin:24px 0 10px}
-article{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
-h3{display:flex;gap:10px;align-items:flex-start;font-size:1.05rem;margin:0}
-.n{flex:none;min-width:32px;height:32px;border-radius:8px;background:var(--brand);color:#fff;text-align:center;line-height:32px}
-.tags{color:var(--soft);font-size:.85rem;margin:2px 0 0}
-dl{display:grid;grid-template-columns:repeat(3,1fr);margin:12px 0 0;text-align:center;border-block:1px solid var(--line)}
-dl div{padding:6px 2px}
-dt{color:var(--soft);font-size:.8rem}
-dd{margin:0;font-size:1.25rem;font-weight:700;overflow-wrap:anywhere}
-.note{margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
-summary{cursor:pointer;list-style:none;text-align:center;border-radius:10px;padding:10px;margin-top:12px;font-weight:700}
-summary::-webkit-details-marker{display:none}
-.demo>summary{background:var(--accent);color:#17212b}
-.demo[open]>summary .show,.demo:not([open])>summary .hide{display:none}
-.how>summary{border:1px solid var(--line)}
-summary:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
-.stage{background:#fff;border-radius:10px;margin-top:10px;padding:8px;text-align:center}
-.stage img,.stage video{max-width:100%;height:auto;vertical-align:middle}
-.missing{color:var(--soft);text-align:center;margin:12px 0 0}
+/* FitCoach public pages: official brand palette, typography and mobile-first layout. */
+:root{color-scheme:light;--bg:#f3f5f7;--card:#fff;--card2:#f7f9fb;--ink:#101828;--soft:#5d6b7e;--line:#e4e8ee;
+  --brand:#0f766e;--brand2:#0e8f9a;--brandSoft:#e6f4f2;--brandInk:#fff;--accent:#f2b705;
+  --ok:#15803d;--okBg:#e4f7ea;--warn:#a14c07;--warnBg:#fef3d6;--shadow:0 1px 2px rgba(16,24,40,.06);
+  --shadowLg:0 10px 30px -12px rgba(16,24,40,.18);--ease:cubic-bezier(.22,.68,0,1)}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b1220;--card:#121c2f;--card2:#18243a;
+  --ink:#e8eef7;--soft:#9aa9be;--line:#263652;--brandSoft:#123b3d;--brandInk:#04221f;
+  --okBg:#103a23;--warnBg:#3a2a08;--shadow:0 1px 2px rgba(0,0,0,.4);--shadowLg:0 14px 34px -14px rgba(0,0,0,.6)}}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Vazirmatn,Tahoma,system-ui,sans-serif;line-height:1.8;
+  font-variant-numeric:tabular-nums;overflow-x:clip}
+.shell{max-width:820px;margin:0 auto;padding:0 16px}
 a{color:inherit}
-ol{margin:8px 0 0;padding-right:22px}
-footer{text-align:center;color:var(--soft);padding:20px 0 30px;font-size:.85rem}
+[hidden]{display:none!important}
+.ico{width:18px;height:18px;flex:none;vertical-align:middle}
+/* header */
+.head{position:relative;background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;
+  padding:20px 0 24px;overflow:hidden}
+.head::after{content:"";position:absolute;inset:auto -60px -120px auto;width:280px;height:280px;border-radius:50%;
+  background:rgba(255,255,255,.06);pointer-events:none}
+.head-in{position:relative;z-index:1}
+.brand-row{display:flex;align-items:center;gap:12px;min-width:0}
+.brand-logo{width:52px;height:52px;flex:0 0 52px;border-radius:14px;background:#fff;object-fit:contain;padding:5px;
+  box-shadow:0 4px 14px rgba(0,0,0,.18)}
+.brand-text{min-width:0;flex:1}
+.brand-name{font-size:1.2rem;font-weight:800;line-height:1.3;direction:ltr;text-align:right}
+.brand-sub{font-size:.82rem;opacity:.9;margin-top:1px}
+.head h1{font-size:1.5rem;line-height:1.5;margin:16px 0 6px;overflow-wrap:anywhere}
+.meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0;list-style:none;font-size:.84rem;opacity:.94}
+.contacts{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0;padding:0;list-style:none}
+.contacts a{display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.14);color:#fff;
+  text-decoration:none;border:1px solid rgba(255,255,255,.26);border-radius:99px;padding:4px 11px;
+  font-size:.8rem;font-weight:600;transition:background .15s}
+.contacts a:hover,.contacts a:focus-visible{background:rgba(255,255,255,.26);outline:2px solid #fff;outline-offset:1px}
+.contacts .ico{width:14px;height:14px}
+/* main */
+main{padding-top:16px;padding-bottom:26px}
+.plan-note{background:var(--card);border:1px solid var(--line);border-right:4px solid var(--brand);
+  border-radius:12px;padding:11px 14px;margin:14px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;
+  box-shadow:var(--shadow)}
+main .plan-note{margin:0 0 14px}
+h2{font-size:1.12rem;margin:24px 0 10px;display:flex;align-items:center;gap:8px}
+h2::before{content:"";width:4px;height:1.05em;border-radius:99px;background:var(--brand);flex:none}
+section+section{margin-top:22px}
+article{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px;
+  box-shadow:var(--shadow)}
+article h3{display:flex;gap:10px;align-items:flex-start;font-size:1.02rem;margin:0;line-height:1.6}
+.n{flex:none;min-width:32px;height:32px;border-radius:10px;background:var(--brand);color:var(--brandInk);
+  text-align:center;line-height:32px;font-weight:800;font-size:.9rem}
+.tags{color:var(--soft);font-size:.84rem;margin:4px 0 0}
+dl{display:grid;grid-template-columns:repeat(3,1fr);margin:12px 0 0;text-align:center;
+  border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--card2);border-radius:10px}
+dl div{padding:7px 2px}
+dt{color:var(--soft);font-size:.78rem}
+dd{margin:0;font-size:1.12rem;font-weight:800;overflow-wrap:anywhere}
+.note{margin:10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.missing{color:var(--soft);text-align:center;margin:12px 0 0;font-size:.9rem}
+/* collapsible demo / instructions */
+details.demo{margin-top:10px}
+summary{cursor:pointer;list-style:none;border-radius:11px;padding:9px 12px;font-weight:700;font-size:.9rem;
+  text-align:center;transition:background .15s,transform .12s}
+summary::-webkit-details-marker{display:none}
+summary:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+.demo>summary{background:var(--brandSoft);color:var(--brand);border:1px solid transparent}
+.demo>summary:hover{filter:brightness(.97)}
+.demo[open]>summary .show,.demo:not([open])>summary .hide{display:none}
+.demo[open]>summary{background:var(--brand);color:var(--brandInk)}
+.how>summary{border:1px solid var(--line);background:var(--card2);color:var(--soft);text-align:right}
+.how[open]>summary{border-radius:11px 11px 0 0}
+.how ol{margin:0;padding:12px 30px 12px 14px;border:1px solid var(--line);border-top:0;
+  border-radius:0 0 11px 11px;background:var(--card2);font-size:.9rem}
+.how li{margin-bottom:4px}
+.stage{background:#fff;border-radius:12px;margin-top:10px;padding:10px;text-align:center;border:1px solid var(--line)}
+.stage img,.stage video{max-width:100%;height:auto;vertical-align:middle;border-radius:8px}
+/* tabs (regular plan) */
 .tab-radio{position:absolute;opacity:0;width:1px;height:1px;overflow:hidden;pointer-events:none}
-.tabs{position:sticky;top:0;z-index:3;display:flex;gap:8px;margin:0 0 14px;padding:10px 0;background:var(--bg)}
-.tabs label{flex:1;min-width:0;text-align:center;padding:10px 8px;border-radius:10px;border:1px solid var(--line);
-  background:var(--card);color:var(--ink);font-weight:700;cursor:pointer;user-select:none;font-size:.95rem}
+.tabs{position:sticky;top:0;z-index:5;display:flex;gap:6px;margin:0 -4px 14px;padding:10px 4px;background:var(--bg)}
+.tabs label{flex:1;min-width:0;text-align:center;padding:10px 8px;border-radius:12px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);font-weight:700;cursor:pointer;user-select:none;font-size:.94rem;
+  transition:background .18s,color .18s,border-color .18s}
 #tab-workout:checked~.tabs label[for=tab-workout],#tab-nutrition:checked~.tabs label[for=tab-nutrition]{
-  background:var(--brand);color:#fff;border-color:transparent}
+  background:var(--brand);color:var(--brandInk);border-color:transparent;box-shadow:0 4px 12px -6px var(--brand)}
 #tab-workout:focus-visible~.tabs label[for=tab-workout],#tab-nutrition:focus-visible~.tabs label[for=tab-nutrition]{
   outline:3px solid var(--accent);outline-offset:2px}
 .panel-workout,.panel-nutrition{display:none}
-#tab-workout:checked~.panel-workout,#tab-nutrition:checked~.panel-nutrition{display:block}
+#tab-workout:checked~.panel-workout,#tab-nutrition:checked~.panel-nutrition{display:block;
+  animation:fadeUp .2s var(--ease)}
+@keyframes fadeUp{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+/* nutrition */
 .nutr-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}
 .nutr-head h2{margin:0}
-.badge{display:inline-block;padding:2px 10px;border-radius:99px;background:var(--brand);color:#fff;font-size:.8rem}
-.targets{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin:0 0 14px}
-.targets div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center}
-.targets dt{color:var(--soft);font-size:.78rem}
-.targets dd{margin:2px 0 0;font-weight:700;font-size:1.05rem}
-.nutr-note{background:var(--card);border-right:4px solid var(--brand);border-radius:8px;padding:10px 14px;margin:0 0 12px}
-.nutr-note h3{font-size:.9rem;color:var(--soft);margin:0 0 4px}
+.badge{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:99px;background:var(--brandSoft);
+  color:var(--brand);font-size:.78rem;font-weight:700;white-space:nowrap}
+.targets{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:8px;margin:0 0 14px;
+  border:0;background:none;text-align:center}
+.targets div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px;box-shadow:var(--shadow)}
+.targets dt{color:var(--soft);font-size:.76rem}
+.targets dd{margin:2px 0 0;font-weight:800;font-size:1.02rem}
+.nutr-note{background:var(--card);border:1px solid var(--line);border-right:4px solid var(--brand);
+  border-radius:12px;padding:10px 14px;margin:0 0 12px;box-shadow:var(--shadow)}
+.nutr-note h3{font-size:.88rem;color:var(--soft);margin:0 0 4px}
 .nutr-note p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-.meal article{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.meal article{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:13px;
+  margin-bottom:12px;box-shadow:none}
 .meal h3{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 4px}
-.meal .time{color:var(--soft);font-size:.82rem;font-weight:400}
-.meal .meal-note{color:var(--soft);font-size:.88rem;margin:0 0 8px;white-space:pre-wrap}
-.foods{width:100%;border-collapse:collapse;font-size:.86rem}
-.foods th{background:var(--brand);color:#fff;padding:6px 4px;font-weight:700}
-.foods td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:center;vertical-align:top}
+.meal .time{color:var(--soft);font-size:.8rem;font-weight:400}
+.meal .meal-note{color:var(--soft);font-size:.86rem;margin:0 0 8px;white-space:pre-wrap}
+.foods{width:100%;border-collapse:collapse;font-size:.84rem}
+.foods th{background:var(--brand);color:var(--brandInk);padding:7px 4px;font-weight:700}
+.foods thead th:first-child{border-radius:0 8px 0 0}
+.foods thead th:last-child{border-radius:8px 0 0 0}
+.foods td{padding:7px 4px;border-bottom:1px solid var(--line);text-align:center;vertical-align:top}
 .foods td:first-child,.foods th:first-child{text-align:right}
-.foods .sub{display:block;color:var(--soft);font-size:.78rem;margin-top:2px}
-.foods tfoot td{font-weight:700;background:var(--card);border-bottom:0}
-.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-@media (max-width:420px){.foods{font-size:.78rem}.foods th,.foods td{padding:5px 3px}}
-@media print{.demo,.how>summary{display:none}article{break-inside:avoid}.tabs{display:none}
-  .panel-workout,.panel-nutrition{display:block!important}}
-/* FitCoach brand layer: same palette as the Mini App, plus coach branding. */
-:root{color-scheme:light;--bg:#f3f5f7;--card:#fff;--ink:#101828;--soft:#5d6b7e;--line:#e4e8ee;--brand:#0f766e;--brand2:#0e8f9a;--brandSoft:#e6f4f2;--brandInk:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#0b1220;--card:#121c2f;--ink:#e8eef7;--soft:#9aa9be;--line:#263652;--brandSoft:#123b3d;--brandInk:#04221f}}
-.head{background:linear-gradient(135deg,var(--brand),var(--brand2));border-bottom:0;padding:16px 0 20px}
-.coach-top{display:flex;align-items:center;gap:12px;min-width:0}
-.brand-logo{width:52px;height:52px;flex:0 0 52px;border-radius:14px;background:#fff;object-fit:contain;padding:5px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
-.fc-logo{width:46px;height:46px;flex:0 0 46px;border-radius:14px;background:rgba(255,255,255,.16);display:grid;place-items:center;color:#fff}
-.fc-logo svg{width:30px;height:30px}
-.brand-text{min-width:0;flex:1}
-.brand-name{font-size:1.15rem;font-weight:800;line-height:1.5;overflow-wrap:anywhere}
-.brand-sub{font-size:.82rem;opacity:.88}
-.brand-owner{flex:none;font-size:.72rem;font-weight:700;background:rgba(255,255,255,.16);border-radius:99px;padding:2px 9px;white-space:nowrap}
-h1{font-size:1.45rem;margin:14px 0 4px}
-.meta{font-size:.84rem;opacity:.92}
-.contacts{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0;padding:0;list-style:none}
-.contacts a{display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);color:#fff;text-decoration:none;border-radius:99px;padding:3px 11px;font-size:.8rem;font-weight:600}
-.plan-note{border-right-color:var(--brand)}
-h2{font-size:1.12rem;margin:22px 0 10px}
-article{border-radius:16px;box-shadow:0 1px 2px rgba(16,24,40,.06)}
-.n{background:var(--brand);color:#fff}
-.tabs label{border-radius:12px}
-#tab-workout:checked~.tabs label[for=tab-workout],#tab-nutrition:checked~.tabs label[for=tab-nutrition]{background:var(--brand);color:#fff}
-.demo>summary{background:var(--brand);color:#fff}
-.nutr-note{border-right-color:var(--brand)}
-.badge{background:var(--brand);color:#fff}
-.foods th{background:var(--brand);color:#fff}
-footer{display:flex;align-items:center;justify-content:center;gap:6px;font-size:.8rem}
-footer svg{width:16px;height:16px;color:var(--brand)}
-@media (prefers-color-scheme:dark){.tabs label{background:var(--card);color:var(--ink)}}
+.foods .sub{display:block;color:var(--soft);font-size:.76rem;margin-top:2px}
+.foods tfoot td{font-weight:800;background:var(--card2);border-bottom:0}
+.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px}
+/* footer */
+.site-footer{text-align:center;color:var(--soft);padding:8px 16px 34px;font-size:.8rem}
+.site-footer .foot-brand{display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--brand)}
+.site-footer .foot-brand .ico{width:16px;height:16px}
+@media (max-width:420px){
+  .shell{padding:0 12px}
+  .head{padding:16px 0 20px}
+  .head h1{font-size:1.3rem}
+  .brand-logo{width:46px;height:46px;flex-basis:46px;padding:4px;border-radius:12px}
+  .foods{font-size:.76rem}
+  .foods th,.foods td{padding:5px 3px}
+  article{padding:12px}
+}
+@media print{
+  .demo,.how>summary,.tabs,.site-footer{display:none}
+  article{break-inside:avoid;box-shadow:none}
+  .panel-workout,.panel-nutrition{display:block!important}
+  body{background:#fff}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
 """
+
+_ICON_PATHS = {
+    "phone": '<path d="M5 3.5h3l1.5 4-2 1.5a12 12 0 0 0 5.5 5.5l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 3 5.7 2 2 0 0 1 5 3.5z"/>',
+    "telegram": '<path d="M21 4 3 11l5 2 2 6 3-4 5 4z"/><path d="m8 13 9-6-7 8"/>',
+    "instagram": '<rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r=".8" fill="currentColor"/>',
+    "dumbbell": '<path d="M6.5 6.5v11M3 9v6M17.5 6.5v11M21 9v6M6.5 12h11"/>',
+    "food": '<path d="M4 11h16a8 8 0 0 1-16 0z"/><path d="M9 7c0-2 1-3 2-4M13 7c0-2 1-3 2-4"/><path d="M9 19h6"/>',
+    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+    "chevron-right": '<path d="m9 5 7 7-7 7"/>',
+    "chevron-left": '<path d="m15 5-7 7 7 7"/>',
+    "shield": '<path d="M12 3 4.5 6v5.5c0 4.4 3 8 7.5 9.5 4.5-1.5 7.5-5.1 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/>',
+}
+
+
+def icon(name: str) -> str:
+    path = _ICON_PATHS.get(name, _ICON_PATHS["shield"])
+    return (f'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+            f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{path}</svg>')
 
 
 def _fa(value) -> str:
@@ -274,21 +339,24 @@ def _num(value) -> str:
     return _fa(str(int(num)) if num.is_integer() else f"{num:.1f}")
 
 
-def _nutrition_html(n) -> str:
+def _nutrition_html(n, *, wrap: bool = True) -> str:
     """بخش «برنامه غذایی» صفحه‌ی عمومی: اهداف، راهنماها، وعده‌ها و جمع درشت‌مغذی‌ها."""
     data = nutrition_service.as_dict(n)
-    if not data or not (data["title"] or data["goal"] or data["meals"] or data["guidelines"]
-                        or data["allergies"] or data["supplements"] or data["daily_calories"] is not None
-                        or data["protein_g"] is not None or data["carbs_g"] is not None
-                        or data["fat_g"] is not None or data["water_ml"] is not None):
-        return ('<div class="panel-nutrition"><section><h2>برنامه غذایی</h2>'
-                '<p class="missing">برای این برنامه هنوز برنامه‌ی غذایی ثبت نشده است.</p></section></div>')
-    out = ['<div class="panel-nutrition">']
+    inner = []
+    has_data = bool(data) and bool(
+        data["title"] or data["goal"] or data["meals"] or data["guidelines"]
+        or data["allergies"] or data["supplements"] or data["daily_calories"] is not None
+        or data["protein_g"] is not None or data["carbs_g"] is not None
+        or data["fat_g"] is not None or data["water_ml"] is not None)
+    if not has_data:
+        empty = ('<section><h2>برنامه غذایی</h2>'
+                 '<p class="missing">برای این برنامه هنوز برنامه‌ی غذایی ثبت نشده است.</p></section>')
+        return f'<div class="panel-nutrition">{empty}</div>' if wrap else empty
     head = f'<div class="nutr-head"><h2 dir="auto">{escape(data["title"] or "برنامه‌ی غذایی")}</h2>'
     if data["goal_label"]:
         head += f'<span class="badge">{escape(data["goal_label"])}</span>'
     head += '</div>'
-    out.append(head)
+    inner.append(head)
     targets = [(label, value) for label, value in (
         ("کالری هدف", _num(data["daily_calories"]) if data["daily_calories"] is not None else ""),
         ("پروتئین", f'{_num(data["protein_g"])} گرم' if data["protein_g"] is not None else ""),
@@ -300,21 +368,21 @@ def _nutrition_html(n) -> str:
         ("پروتئین اقلام", f'{_num(data["totals"]["protein_g"])} گرم'),
     ) if value]
     if targets:
-        out.append('<dl class="targets">' + "".join(
+        inner.append('<dl class="targets">' + "".join(
             f'<div><dt>{label}</dt><dd>{value}</dd></div>' for label, value in targets) + "</dl>")
     for key, label in (("guidelines", "نکات و توصیه‌ها"), ("allergies", "حساسیت‌ها و محدودیت‌ها"),
                        ("supplements", "مکمل‌ها و زمان مصرف")):
         if data[key]:
-            out.append(f'<div class="nutr-note"><h3>{label}</h3><p dir="auto">{escape(data[key])}</p></div>')
+            inner.append(f'<div class="nutr-note"><h3>{label}</h3><p dir="auto">{escape(data[key])}</p></div>')
     if data["meals"]:
-        out.append('<section class="meal"><h2>وعده‌های غذایی</h2>')
+        inner.append('<section class="meal"><h2>وعده‌های غذایی</h2>')
         for idx, meal in enumerate(data["meals"], 1):
             title = f'<span class="n">{_num(idx)}</span><span dir="auto">{escape(meal["title"])}</span>'
             if meal["time"]:
                 title += f'<span class="time">ساعت {_fa(meal["time"])}</span>'
-            out.append(f'<article><h3>{title}</h3>')
+            inner.append(f'<article><h3>{title}</h3>')
             if meal["notes"]:
-                out.append(f'<p class="meal-note" dir="auto">{escape(meal["notes"])}</p>')
+                inner.append(f'<p class="meal-note" dir="auto">{escape(meal["notes"])}</p>')
             if meal["items"]:
                 rows = []
                 for it in meal["items"]:
@@ -335,50 +403,76 @@ def _nutrition_html(n) -> str:
                     f'<tr><td>جمع وعده</td><td></td><td>{_num(totals["calories"])}</td>'
                     f'<td>{_num(totals["protein_g"])}</td><td>{_num(totals["carbs_g"])}</td>'
                     f'<td>{_num(totals["fat_g"])}</td></tr>')
-                out.append('<div class="table-scroll"><table class="foods"><thead><tr>'
-                           '<th>ماده غذایی</th><th>مقدار</th><th>کالری</th><th>پروتئین</th>'
-                           '<th>کربوهیدرات</th><th>چربی</th></tr></thead><tbody>'
-                           + "".join(rows[:-1]) + '</tbody><tfoot>' + rows[-1] + '</tfoot></table></div>')
+                inner.append('<div class="table-scroll"><table class="foods"><thead><tr>'
+                             '<th>ماده غذایی</th><th>مقدار</th><th>کالری</th><th>پروتئین</th>'
+                             '<th>کربوهیدرات</th><th>چربی</th></tr></thead><tbody>'
+                             + "".join(rows[:-1]) + '</tbody><tfoot>' + rows[-1] + '</tfoot></table></div>')
             elif meal["notes"]:
                 pass
             else:
-                out.append('<p class="missing">غذایی برای این وعده ثبت نشده است.</p>')
-            out.append('</article>')
-        out.append('</section>')
-    out.append('</div>')
-    return "".join(out)
+                inner.append('<p class="missing">غذایی برای این وعده ثبت نشده است.</p>')
+            inner.append('</article>')
+        inner.append('</section>')
+    body = "".join(inner)
+    return f'<div class="panel-nutrition">{body}</div>' if wrap else body
 
 
-_FC_SVG = ('<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M7 49C21 39 37 28 58 12c-5 18-15 28-29 33l-9 6z" '
-           'fill="currentColor"/><path d="M13 57c12-8 25-16 43-26-4 12-14 20-26 22z" fill="currentColor" '
-           'opacity=".72"/></svg>')
-
-
-def brand_logo(coach: Coach | None, storage: LocalStorage) -> Media | None:
-    if coach is None or not coach.logo_path or not storage.exists(coach.logo_path):
-        return None
-    try:
-        found = _valid(storage.read(coach.logo_path))
-    except (OSError, ValueError):
-        return None
-    return found if found and found.kind in ("jpg", "png") else None
-
-
-def _contacts_html(coach: Coach) -> str:
+async def contacts_html(session: AsyncSession) -> str:
+    """Official FitCoach contact details from central admin settings (never coach-owned)."""
+    phone = str(await cfg.get_value(session, "official_phone") or "").strip()
+    telegram = str(await cfg.get_value(session, "official_telegram") or "").strip().lstrip("@")
+    instagram = str(await cfg.get_value(session, "official_instagram") or "").strip().lstrip("@")
     rows: list[str] = []
-    if coach.contact_phone:
-        digits = re.sub(r"[^0-9+]", "", coach.contact_phone)
-        rows.append(f'<li><a href="tel:{escape(digits)}"><span>تلفن</span> '
-                    f'<bdi dir="ltr">{escape(coach.contact_phone)}</bdi></a></li>')
-    if coach.contact_telegram:
-        user = escape(coach.contact_telegram)
+    if phone:
+        digits = re.sub(r"[^0-9+]", "", phone)
+        rows.append(f'<li><a href="tel:{escape(digits)}">{icon("phone")}'
+                    f'<bdi dir="ltr">{escape(phone)}</bdi></a></li>')
+    if telegram:
+        user = escape(telegram)
         rows.append(f'<li><a href="https://t.me/{user}" rel="noopener noreferrer" target="_blank">'
-                    f'<span>تلگرام</span> <bdi dir="ltr">@{user}</bdi></a></li>')
-    if coach.contact_instagram:
-        user = escape(coach.contact_instagram)
+                    f'{icon("telegram")}<bdi dir="ltr">@{user}</bdi></a></li>')
+    if instagram:
+        user = escape(instagram)
         rows.append(f'<li><a href="https://instagram.com/{user}" rel="noopener noreferrer" target="_blank">'
-                    f'<span>اینستاگرام</span> <bdi dir="ltr">@{user}</bdi></a></li>')
+                    f'{icon("instagram")}<bdi dir="ltr">@{user}</bdi></a></li>')
     return f'<ul class="contacts">{"".join(rows)}</ul>' if rows else ""
+
+
+def brand_header(token: str, *, subtitle: str, title: str, meta_html: str, contacts: str,
+                 extra_html: str = "") -> str:
+    return (
+        '<header class="head"><div class="shell head-in">'
+        '<div class="brand-row">'
+        f'<img class="brand-logo" src="{token}/logo" alt="FitCoach" width="52" height="52">'
+        '<div class="brand-text"><div class="brand-name" dir="ltr">FitCoach</div>'
+        f'<div class="brand-sub">{escape(subtitle)}</div></div></div>'
+        f'<h1 dir="auto">{title}</h1>'
+        + (f'<ul class="meta">{meta_html}</ul>' if meta_html else "")
+        + contacts + extra_html + '</div></header>'
+    )
+
+
+def footer_html() -> str:
+    return (f'<footer class="site-footer"><span class="foot-brand">{icon("shield")}'
+            '<span>FitCoach · همراه تمرین شما</span></span></footer>')
+
+
+def page_shell(*, title: str, body_class: str, header: str, main: str, script: bool = False) -> str:
+    csp = ("default-src 'none'; img-src 'self'; media-src 'self'; font-src 'self'; "
+           "style-src 'unsafe-inline'; base-uri 'none'"
+           + ("; script-src 'self'" if script else ""))
+    script_tag = '<script src="/p/public.js" defer></script>' if script else ""
+    return (
+        '<!doctype html>\n<html lang="fa" dir="rtl"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
+        f'<meta name="theme-color" content="#0f766e">'
+        f'<title>{escape(title)}</title><style>{_font_faces()}{CSS}</style></head>'
+        f'<body class="{body_class}">'
+        + header
+        + f'<main class="shell">{main}</main>'
+        + footer_html() + script_tag + '</body></html>'
+    )
 
 
 async def render(session: AsyncSession, storage: LocalStorage, program: Program, token: str,
@@ -409,32 +503,15 @@ async def render(session: AsyncSession, storage: LocalStorage, program: Program,
                      '<p class="missing">برای این برنامه هنوز حرکتی ثبت نشده است.</p></section>')
     nutrition = await nutrition_service.current(session, program.id)
     nutrition_html = _nutrition_html(nutrition)
-    coach = await session.get(Coach, program.coach_id)
-    brand = branding.BRAND_COLORS.get(getattr(coach, "brand_color", "") or "")
-    body_style = f' style="--brand:{brand["main"]};--brand2:{brand["dark"]}"' if brand else ""
-    if brand_logo(coach, storage) is not None:
-        logo_html = (f'<img class="brand-logo" src="{token}/brand/logo" '
-                     f'alt="لوگوی {escape(view.coach_name)}">')
-    else:
-        logo_html = f'<span class="fc-logo">{_FC_SVG}</span>'
-    contacts = _contacts_html(coach) if coach is not None else ""
+    contacts = await contacts_html(session)
     meta = ([f"ورزشکار: {view.athlete_name}"] if view.athlete_name else [])
     if view.athlete_details:
         meta.append(f"مشخصات: {view.athlete_details}")
     meta.append(f"تاریخ: {ex_svc._fa(view.date)}")
-    return (
-        '<!doctype html>\n<html lang="fa" dir="rtl"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self'; "
-        "media-src 'self'; font-src 'self'; style-src 'unsafe-inline'; base-uri 'none'\">"
-        f"<title>{escape(view.title)}</title><style>{_font_faces()}{CSS}</style></head><body{body_style}>"
-        '<header class="head"><div><div class="coach-top">' + logo_html
-        + '<div class="brand-text"><div class="brand-name" dir="auto">'
-        + f'{escape(view.coach_name)}</div><div class="brand-sub">برنامه‌ی تمرینی و غذایی</div></div>'
-        + '<span class="brand-owner">FitCoach</span></div>'
-        + f'<h1 dir="auto">{escape(view.title)}</h1><ul class="meta">'
-        + "".join(f"<li>{escape(m)}</li>" for m in meta) + "</ul>" + contacts
-        + '</div></header><main>'
+    meta_html = "".join(f"<li>{escape(m)}</li>" for m in meta)
+    header = brand_header(token, subtitle="برنامه‌ی تمرینی و غذایی", title=escape(view.title),
+                          meta_html=meta_html, contacts=contacts)
+    main = (
         '<input class="tab-radio" type="radio" name="ptab" id="tab-workout" checked>'
         '<input class="tab-radio" type="radio" name="ptab" id="tab-nutrition">'
         '<div class="tabs" role="tablist"><label for="tab-workout">برنامه تمرینی</label>'
@@ -442,4 +519,5 @@ async def render(session: AsyncSession, storage: LocalStorage, program: Program,
         '<div class="panel-workout">'
         + (f'<p class="plan-note" dir="auto">{escape(view.notes)}</p>' if view.notes else "")
         + "".join(parts) + "</div>" + nutrition_html
-        + f"</main><footer>{_FC_SVG}<span>ساخته‌شده با FitCoach</span></footer></body></html>")
+    )
+    return page_shell(title=view.title, body_class="plan-page", header=header, main=main)

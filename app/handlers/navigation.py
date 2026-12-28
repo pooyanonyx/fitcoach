@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.filters.role import RoleFilter
 from app.bot.keyboards import menus as M
-from app.bot.states import CoachStates, UserStates
+from app.bot.states import UserStates
 from app.config import Settings
 from app.database.models import Role, User
 from app.handlers.helpers import app_row, btn, current_coach, kb, reusable, show
@@ -89,7 +89,7 @@ def _submenu_rows(key: str) -> tuple[str, list] | None:
         ])
     if key == "account":
         return ("<b>👤 حساب کاربری</b>", [
-            [btn("🪪 کد شخصی و نام نمایشی", "acc:show"), btn("ℹ️ راهنما", "nv:help")],
+            [btn("🪪 کد شخصی", "acc:show"), btn("ℹ️ راهنما", "nv:help")],
             _home_row(),
         ])
     if key == "users":
@@ -123,7 +123,8 @@ def _submenu_rows(key: str) -> tuple[str, list] | None:
     if key == "settings":
         return ("<b>⚙️ تنظیمات</b>", [
             [btn("🔧 تنظیمات ربات و محدودیت‌ها", "adm:sg"), btn("💳 تنظیمات پرداخت", "adm:pg")],
-            [btn("🔔 اعلان‌ها و یادآوری‌ها", "adm:ng"), btn("📦 محصولات", "af:p")],
+            [btn("🔔 اعلان‌ها و یادآوری‌ها", "adm:ng"), btn("📞 تماس رسمی FitCoach", "adm:cg")],
+            [btn("📦 محصولات", "af:p")],
             _home_row(),
         ])
     return None
@@ -255,18 +256,11 @@ async def account_cb(cb: CallbackQuery, session: AsyncSession, auth: AuthContext
         demo = "\n⌛ دوره‌ی آزمایشی به پایان رسیده است."
     sub_line = ("\n" + subs.status_line(snap, html=True)) if (snap["active"] or snap["end"]) else ""
     bal = await wallet.balance(session, coach.id)
-    text = (f"<b>👤 حساب کاربری</b>\nنام نمایشی: <b>{esc(coach.display_name or coach.user.full_name)}</b>"
+    text = (f"<b>👤 حساب کاربری</b>"
             f"\n🪪 کد شخصی دائمی (کد معرف): <code>{code}</code>"
             f"\n👛 موجودی کیف پول: <b>{bal:,}</b> تومان{sub_line}{demo}"
             f"\n{esc(await credit_service.summary(session, coach.id))}")
-    await show(cb, text, kb([[btn("✏️ تغییر نام نمایشی", "acc:name")],
-                             [btn("⬅️ بازگشت", "nv:c:account"), *_home_row()]]))
-
-
-@router.callback_query(RoleFilter(Role.COACH), F.data == "acc:name")
-async def account_name_cb(cb: CallbackQuery, state: FSMContext):
-    await state.set_state(CoachStates.display_name)
-    await show(cb, "نام نمایشی جدید را بفرستید:", kb([[btn("❌ انصراف", "nv:cancel")]]))
+    await show(cb, text, kb([[btn("⬅️ بازگشت", "nv:c:account"), *_home_row()]]))
 
 
 def build_router() -> Router:

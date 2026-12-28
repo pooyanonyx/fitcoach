@@ -11,7 +11,7 @@ import json
 import secrets
 from datetime import date
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
@@ -386,7 +386,7 @@ async def touch_references(session: AsyncSession, cycle: TrainingCycle, now=None
     if not ids:
         return
     await session.execute(
-        update(Program).where(
+        sql_update(Program).where(
             Program.id.in_(ids), Program.cycle_id.is_(None), Program.confirmed_at.is_not(None),
             func.coalesce(Program.share_active_at, Program.created_at) > now - plan_links.IDLE,
         ).values(share_active_at=now)

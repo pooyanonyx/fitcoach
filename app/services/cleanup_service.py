@@ -177,8 +177,6 @@ async def purge_expired_demos(session: AsyncSession, storage: LocalStorage, now=
             await session.execute(update(User).where(User.id.in_(athlete_user_ids), User.role == Role.ATHLETE)
                                   .values(role=None))
         # فقط حرکات اختصاصیِ همین مربی؛ کتابخانه‌ی مرکزی (coach_id خالی) دست نمی‌خورد.
-        if coach.logo_path:
-            files_to_delete.append(coach.logo_path)
         own = (await session.execute(select(Exercise).where(Exercise.coach_id == coach.id))).scalars().all()
         for ex in own:
             for rel in (ex.gif_path, ex.video_path, ex.image_path, ex.media_path):
@@ -200,7 +198,7 @@ async def purge_orphans(session: AsyncSession, storage: LocalStorage, now=None) 
     """فایلِ بدون ارجاع در دیتابیس و قدیمی‌تر از ۲۴ ساعت. فایل‌های ارجاع‌شده (کتابخانه، رسید) هرگز حذف نمی‌شوند."""
     now = now or utcnow()
     used: set[str] = set()
-    for col in (Invoice.receipt_path, Coach.logo_path, Exercise.gif_path, Exercise.video_path,
+    for col in (Invoice.receipt_path, Exercise.gif_path, Exercise.video_path,
                 Exercise.image_path, Exercise.media_path):
         used |= {r for (r,) in (await session.execute(select(col).where(col.is_not(None)))).all()}
     n = 0

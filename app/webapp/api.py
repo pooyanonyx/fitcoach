@@ -26,14 +26,14 @@ from app.database.models import (
 from app.security.audit import record_audit
 from app.security.authorization import AuthContext
 from app.services import (
-    activity_service, admin_message_service as amsg, admin_user_service, analytics_service, branding, cleanup_service, credit_service, cycle_service, discount_service as disc, entitlement_service, exercise_service as es,
+    activity_service, admin_message_service as amsg, admin_user_service, analytics_service, cleanup_service, credit_service, cycle_service, discount_service as disc, entitlement_service, exercise_service as es,
     export_quota_service as eqs, export_service as ex_svc, food_service, gif, notification_service, nutrition_service, payment_service as pay, plan_links,
     program_service as ps, referral_service as refs, settings_service as cfg, subscription_service as subs,
     user_service, wallet_service as wallet,
 )
 from app.services.notification_service import safe_send
 from app.services.payment_notify import review_caption, review_keyboard, send_review
-from app.services.storage import LocalStorage, delete_after_commit
+from app.services.storage import LocalStorage
 from datetime import timedelta, timezone
 from app.utils.dates import TEHRAN, as_utc, fmt_date, utcnow
 from app.utils.text import clean_text, format_card
@@ -41,7 +41,6 @@ from app.webapp.auth import validate
 
 STATIC = Path(__file__).parent
 LOGO_FILE = Path(__file__).resolve().parents[2] / "assets" / "logo.png"
-LOGO_MAX_BYTES = 2 * 1024 * 1024
 REQUEST_REPLAY_SECONDS = 24 * 3600
 MAX_ROW_ID = 2**31 - 1
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; object-src 'none'; "
@@ -273,7 +272,6 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             else "athlete" if user.role == Role.ATHLETE else "visitor")
         personal = await user_service.ensure_personal_code(s, user)
         base = {"role": role, "name": user.full_name or "", "username": user.username or "",
-                "display_name": coach.display_name if coach else None,
                 "personal_code": personal,
                 "activeReferralCode": await refs.get_active_code(s, user),
                 "bot": "imfitcoach_bot",
@@ -291,7 +289,6 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
         plans = [await plan_summary(s, p, end) for p in rows]
         code = await refs.get_or_create_code(s, coach)
         return base | {
-            "branding": branding.branding_dict(coach),
             "subscription": fmt_date(end) if end else None,
             "subscriptionActive": snap["active"],
             "subscriptionDaysLeft": snap["days_left"],
@@ -309,82 +306,6 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
             "referral_code": code, "referral_link": refs.referral_link(code),
             "plans": plans,
         }
-
-    async def profile(request, s, who, _):
-        if not isinstance(who, Coach):
-            raise ps.ProgramError("فقط مربی می‌تواند پروفایل را تغییر دهد.")
-        body = await json_body(request)
-        old = {"display_name": who.display_name, "contact_phone": who.contact_phone,
-               "contact_telegram": who.contact_telegram, "contact_instagram": who.contact_instagram,
-               "brand_color": who.brand_color}
-        changed = False
-        try:
-            if "display_name" in body:
-                who.display_name = branding.clean_display_name(body.get("display_name"))
-                changed = True
-            if "contact_phone" in body:
-                who.contact_phone = branding.clean_phone(body.get("contact_phone"))
-                changed = True
-            if "contact_telegram" in body:
-                who.contact_telegram = branding.clean_telegram(body.get("contact_telegram"))
-                changed = True
-            if "contact_instagram" in body:
-                who.contact_instagram = branding.clean_instagram(body.get("contact_instagram"))
-                changed = True
-            if "brand_color" in body:
-                who.brand_color = branding.clean_color(body.get("brand_color"))
-                changed = True
-        except ValueError as exc:
-            raise ps.ProgramError(str(exc)) from exc
-        if not changed:
-            raise ps.ProgramError("داده‌ای برای ذخیره ارسال نشد.")
-        new = {"display_name": who.display_name, "contact_phone": who.contact_phone,
-               "contact_telegram": who.contact_telegram, "contact_instagram": who.contact_instagram,
-               "brand_color": who.brand_color}
-        await activity_service.record(s, actor_user_id=who.user_id, target_coach_id=who.id,
-                                     event_type="profile.updated", entity_type="coach", entity_id=str(who.id),
-                                     summary="پروفایل مربی به‌روزرسانی شد", old_value=old, new_value=new)
-        return {"display_name": who.display_name or "", "branding": branding.branding_dict(who)}
-
-    async def profile_logo(request, s, coach, _):
-        if request.method == "GET":
-            if not coach.logo_path or not storage.exists(coach.logo_path):
-                raise web.HTTPNotFound(text="not found", headers=HEAD)
-            raw = storage.read(coach.logo_path)
-            ftype = es.detect_file_type(raw)
-            return web.Response(body=raw, content_type=MEDIA_TYPES.get(ftype, "application/octet-stream"),
-                                headers=HEAD)
-        if request.method == "DELETE":
-            old = coach.logo_path
-            coach.logo_path = None
-            delete_after_commit(s, storage, old)
-            await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
-                                         event_type="profile.updated", entity_type="coach", entity_id=str(coach.id),
-                                         summary="لوگوی صفحه‌ی عمومی حذف شد")
-            return {"has_logo": False}
-        form = await request.post()
-        upload = form.get("image") or form.get("file")
-        if upload is None or not getattr(upload, "file", None):
-            raise ps.ProgramError("فایل لوگو را انتخاب کنید.")
-        raw = upload.file.read(LOGO_MAX_BYTES + 1)
-        if len(raw) > LOGO_MAX_BYTES:
-            raise ps.ProgramError("حجم لوگو حداکثر ۲ مگابایت است.")
-        if es.detect_file_type(raw) not in ("jpg", "png"):
-            raise ps.ProgramError("فقط تصویر JPG یا PNG برای لوگو مجاز است.")
-        rel = storage.new_path("branding", es.detect_file_type(raw))
-        storage.write(rel, raw)
-        old = coach.logo_path
-        try:
-            coach.logo_path = rel
-            await s.flush()
-            delete_after_commit(s, storage, old)
-        except Exception:
-            storage.delete(rel)
-            raise
-        await activity_service.record(s, actor_user_id=coach.user_id, target_coach_id=coach.id,
-                                     event_type="profile.updated", entity_type="coach", entity_id=str(coach.id),
-                                     summary="لوگوی صفحه‌ی عمومی به‌روزرسانی شد")
-        return {"has_logo": True}
 
     # ---------------- plans ----------------
     async def plan_list(request, s, coach, _):
@@ -1657,10 +1578,8 @@ def add_routes(app: web.Application, session_factory, storage: LocalStorage, bot
     r.add_get("/app.css", static("app.css", "text/css"))
     r.add_get("/logo.png", logo_file)
     r.add_get(r"/fonts/{name:Vazirmatn-(?:Regular|Bold)\.ttf}", font)
-    # identity/profile
+    # identity/profile (read-only: coaches cannot customize public branding or contacts)
     r.add_get("/api/me", api(me, "any"))
-    r.add_post("/api/profile", api(profile, "coach"))
-    r.add_route("*", "/api/profile/logo", api(profile_logo, "coach"))
     # shared food database for the nutrition planner
     r.add_get("/api/foods", api(food_search, "coach"))
     # reusable plan templates

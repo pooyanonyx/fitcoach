@@ -79,7 +79,6 @@ async def database_is_migrated(engine: AsyncEngine) -> bool:
                         c["name"] == "discount_code_id" for c in db.get_columns("invoices")) and any(
                         c["name"] == "referred_reward" for c in db.get_columns("referrals")) and any(
                         c["name"] == "is_template" for c in db.get_columns("programs")) and any(
-                        c["name"] == "cycle_id" for c in db.get_columns("programs")) and any(
-                        c["name"] == "brand_color" for c in db.get_columns("coaches")))
+                        c["name"] == "cycle_id" for c in db.get_columns("programs")))
 
         return await conn.run_sync(ready)

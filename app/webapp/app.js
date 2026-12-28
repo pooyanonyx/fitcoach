@@ -2221,6 +2221,110 @@ function buildCycleEditor(mode, cycleId = null, sourceId = null) {
 }
 
 /* ------------------------------------------------------------------ pages */
+function createChoicePage() {
+  return {
+    title: 'ساخت جدید', tab: 'new', subtitle: 'برنامه‌ی عادی یا چرخه‌ی تمرینی',
+    build: async m => {
+      const choice = (icon, title, text, cost, onclick) => {
+        const b = el('button', {type: 'button', className: 'choice-card', onclick});
+        b.append(el('span', {className: 'choice-ic'}, ico(icon)),
+          el('span', {className: 'choice-copy'}, T('strong', title), T('span', text, 'muted small')),
+          T('span', cost, 'tag'));
+        return b;
+      };
+      m.append(card(el('h3', {}, ico('plus'), 'چه چیزی می‌سازید؟'),
+        T('p', 'برنامه‌ی عادی و چرخه‌ی تمرینی دو مسیر جدا هستند؛ هر کدام ویرایشگر مخصوص خود را دارد.', 'muted small'),
+        el('div', {className: 'create-choice'},
+          choice('dumbbell', 'برنامه‌ی عادی', 'یک برنامه‌ی تمرینی و غذایی برای ورزشکار',
+            (Number(me.creditCosts?.plan_create ?? 1) > 0 ? `${fa(Number(me.creditCosts?.plan_create ?? 1))} اعتبار` : 'رایگان'),
+            () => show(buildPlanEditor({}, 'new'), true)),
+          choice('activity', 'چرخه‌ی تمرینی', 'دوره‌ی چندفازی با فازها و هفته‌های مستقل',
+            cycleCostText('cycle_create'),
+            () => show(buildCycleEditor('new'), true)))));
+    },
+  };
+}
+
+function plansPage(initialView = 'regular') {
+  return {
+    title: initialView === 'cycles' ? 'چرخه‌های تمرینی' : 'برنامه‌ها', tab: 'plans',
+    subtitle: 'برنامه‌های عادی و چرخه‌های تمرینی',
+    build: async m => {
+      const [plans, cycles] = await Promise.all([api('plans'), api('cycles')]);
+      let view = initialView;
+      const seg = el('div', {className: 'segmented', role: 'tablist', 'aria-label': 'نوع برنامه'});
+      const body = el('div', {className: 'plan-views'});
+      const q = el('input', {placeholder: 'جستجوی نام برنامه'});
+      const refresh = async () => { await refreshMe().catch(() => {}); show(plansPage(view), false); };
+      q.oninput = () => { if (view === 'regular') paint(); };
+
+      const regularView = () => {
+        const box = el('div');
+        const text = q.value.trim();
+        const rows = text ? plans.filter(p => `${p.title} ${p.athlete || ''}`.includes(text)) : plans;
+        if (plans.length > 3) box.append(q);
+        if (!rows.length) {
+          box.append(card(text ? EMPTY('برنامه‌ای با این نام پیدا نشد.', 'search')
+            : EMPTY('هنوز برنامه‌ی عادی نساخته‌اید.', 'dumbbell',
+              btn('ساخت اولین برنامه', () => show(buildPlanEditor({}, 'new'), true), '', 'plus'))));
+          return box;
+        }
+        rows.forEach(p => box.append(card(
+          el('div', {className: 'row between'}, el('h3', {className: 'grow'}, p.title),
+            T('span', PLAN_STATUS[p.status] || p.status, 'tag ' + STATUS_TAG(p.status))),
+          T('p', [p.athlete, `${fa(p.sessions)} جلسه`, `${fa(p.items)} حرکت`, p.has_nutrition ? 'با برنامه‌ی غذایی' : null, p.created].filter(Boolean).join(' · '), 'muted'),
+          planRowActions(p, refresh))));
+        return box;
+      };
+
+      const cyclesView = () => {
+        const box = el('div');
+        if (!cycles.length) {
+          box.append(card(EMPTY('هنوز چرخه‌ی تمرینی نساخته‌اید. با ساخت چرخه، فازها و هفته‌ها را آزادانه طراحی کنید.', 'activity',
+            btn('ساخت اولین چرخه', () => show(buildCycleEditor('new'), true), '', 'plus'))));
+          return box;
+        }
+        cycles.forEach(c => {
+          const total = c.weeks || 0;
+          const cover = (label, value) => el('div', {className: 'cycle-cover'},
+            el('div', {className: 'row between'}, T('span', label, 'muted small'), T('strong', `${fa(value)}/${fa(total)}`)),
+            el('div', {className: 'feature-track'}, el('span', {style: `width:${total ? Math.round(value / total * 100) : 0}%`})));
+          box.append(card(
+            el('div', {className: 'row between'}, el('h3', {className: 'grow'}, c.title), T('span', 'چرخه‌ی تمرینی', 'tag')),
+            T('p', [`${fa(c.phases)} فاز`, `${fa(c.weeks)} هفته`, c.start_date ? `شروع از ${cycleDateText(c.start_date)}` : null,
+              c.empty_weeks ? `${fa(c.empty_weeks)} هفته بدون برنامه` : null].filter(Boolean).join(' · '), 'muted small'),
+            el('div', {className: 'cycle-coverage'}, cover('تمرین', c.workout_weeks), cover('تغذیه', c.nutrition_weeks)),
+            T('p', `آخرین ویرایش: ${c.updated || c.created}`, 'muted small'),
+            cycleRowActions(c, refresh)));
+        });
+        return box;
+      };
+
+      const paint = () => {
+        seg.replaceChildren(
+          el('button', {type: 'button', role: 'tab', className: view === 'regular' ? 'on' : '',
+            'aria-selected': view === 'regular' ? 'true' : 'false',
+            onclick: () => { if (view !== 'regular') { view = 'regular'; paint(); } }},
+            ico('dumbbell'), T('span', `برنامه‌های عادی (${fa(plans.length)})`)),
+          el('button', {type: 'button', role: 'tab', className: view === 'cycles' ? 'on' : '',
+            'aria-selected': view === 'cycles' ? 'true' : 'false',
+            onclick: () => { if (view !== 'cycles') { view = 'cycles'; paint(); } }},
+            ico('activity'), T('span', `چرخه‌های تمرینی (${fa(cycles.length)})`)));
+        body.replaceChildren(view === 'regular' ? regularView() : cyclesView());
+      };
+
+      m.append(card(seg,
+        btn('ساخت برنامه‌ی جدید', () => route('new'), 'wide', 'plus'),
+        el('div', {className: 'row'},
+          T('span', `اعتبار: ${fa((me.credits || {}).remaining || 0)}`, 'tag'),
+          T('span', me.subscriptionActive ? `اشتراک تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز)' : ''}` : 'اشتراک فعال ندارید', me.subscriptionActive ? 'tag ok' : 'tag bad'),
+          btn('گزارش تحلیلی', () => show(PAGES.analytics(), true), 'sm alt', 'chart'))));
+      m.append(body);
+      paint();
+    },
+  };
+}
+
 const PAGES = {
   intro: () => ({title: 'Fit Coach', tab: 'intro', subtitle: me.role === 'athlete' ? '' : `سلام ${me.name || ''}`, build: async m => {
     if (me.role === 'athlete') {
@@ -2265,67 +2369,9 @@ const PAGES = {
     tab: me.role === 'coach' ? 'wallet' : 'referral',
     build: async (m, frame) => buildReferralPage(m, frame, me.role === 'coach')}),
 
-  /* ---------- coach: plans table ---------- */
-  plans: () => ({title: 'برنامه‌های من', tab: 'plans', subtitle: 'جدول مدیریت برنامه‌ها', build: async m => {
-    const d = await api('plans');
-    const q = el('input', {placeholder: 'جستجوی نام برنامه'});
-    const list = el('div');
-    const refresh = () => reload('plans');
-    const draw = () => {
-      const text = q.value.trim();
-      const rows = text ? d.filter(p => `${p.title} ${p.athlete || ''}`.includes(text)) : d;
-      list.replaceChildren();
-      if (!rows.length) {
-        list.append(card(text ? EMPTY('برنامه‌ای با این نام پیدا نشد.', 'search')
-          : EMPTY('هنوز برنامه‌ای نساخته‌اید.', 'dumbbell', btn('ساخت اولین برنامه', () => route('new'), '', 'plus'))));
-        return;
-      }
-      rows.forEach(p => list.append(card(
-        el('div', {className: 'row between'}, el('h3', {className: 'grow'}, p.title),
-          T('span', PLAN_STATUS[p.status] || p.status, 'tag ' + STATUS_TAG(p.status))),
-        T('p', [p.athlete, `${fa(p.sessions)} جلسه`, `${fa(p.items)} حرکت`, p.has_nutrition ? 'با برنامه‌ی غذایی' : null, p.created].filter(Boolean).join(' · '), 'muted'),
-        planRowActions(p, refresh))));
-    };
-    q.oninput = draw; draw();
-    m.append(card(el('h3', {}, ico('plus'), 'ساخت جدید'),
-      T('p', 'برنامه‌ی عادی و چرخه‌ی تمرینی دو مسیر جدا هستند؛ برنامه‌ی عادی همان ساخت قبلی است و چرخه‌ی تمرینی برای فازبندی و برنامه‌ریزی دوره‌ای است.', 'muted small'),
-      el('div', {className: 'cycle-launch-grid'},
-        btn('برنامه‌ی عادی جدید', () => route('new'), '', 'dumbbell'),
-        btn('چرخه‌ی تمرینی جدید', () => show(buildCycleEditor('new'), true), 'alt', 'activity')),
-      btn('مدیریت چرخه‌های تمرینی', () => route('cycles'), 'wide alt', 'clipboard')));
-    m.append(el('div', {className: 'row'},
-      T('span', `اعتبار: ${fa((me.credits || {}).remaining || 0)}`, 'tag'),
-      T('span', me.subscriptionActive ? `اشتراک تا ${me.subscription}${me.subscriptionDaysLeft ? ' (' + fa(me.subscriptionDaysLeft) + ' روز)' : ''}` : 'اشتراک فعال ندارید', me.subscriptionActive ? 'tag ok' : 'tag bad'),
-      btn('گزارش تحلیلی', () => show(PAGES.analytics(), true), 'sm alt', 'chart')));
-    if (d.length > 3) m.append(q);
-    m.append(list);
-  }}),
-
-  cycles: () => ({title: 'چرخه‌های تمرینی', tab: 'plans', subtitle: 'برنامه‌ریزی حرفه‌ای دوره‌ها', build: async m => {
-    const rows = await api('cycles');
-    const refresh = () => reload('cycles');
-    m.append(card(el('h3', {}, ico('activity'), 'چرخه‌های تمرینی'),
-      T('p', 'چرخه‌ی تمرینی یک دوره‌ی چندفازی با هفته‌های مستقل و برنامه‌های تمرینی/غذایی است؛ از برنامه‌های عادی جدا می‌ماند. ساخت و ذخیره‌ی موفق چرخه اعتبار دارد و فازها، هفته‌ها و برنامه‌های داخل آن هزینه‌ی جدا ندارند.', 'muted small'),
-      btn(`ساخت چرخه‌ی جدید (${cycleCostText('cycle_create')})`, () => show(buildCycleEditor('new'), true), 'wide', 'plus')));
-    if (!rows.length) {
-      m.append(card(EMPTY('هنوز چرخه‌ی تمرینی نساخته‌اید. با ساخت چرخه، فازها و هفته‌ها را آزادانه طراحی کنید.', 'activity',
-        btn('ساخت اولین چرخه', () => show(buildCycleEditor('new'), true), '', 'plus'))));
-      return;
-    }
-    rows.forEach(c => {
-      const total = c.weeks || 0;
-      const cover = (label, value) => el('div', {className: 'cycle-cover'},
-        el('div', {className: 'row between'}, T('span', label, 'muted small'), T('strong', `${fa(value)}/${fa(total)}`)),
-        el('div', {className: 'feature-track'}, el('span', {style: `width:${total ? Math.round(value / total * 100) : 0}%`})));
-      m.append(card(
-        el('div', {className: 'row between'}, el('h3', {className: 'grow'}, c.title), T('span', 'چرخه‌ی تمرینی', 'tag')),
-        T('p', [`${fa(c.phases)} فاز`, `${fa(c.weeks)} هفته`, c.start_date ? `شروع از ${cycleDateText(c.start_date)}` : null,
-          c.empty_weeks ? `${fa(c.empty_weeks)} هفته بدون برنامه` : null].filter(Boolean).join(' · '), 'muted small'),
-        el('div', {className: 'cycle-coverage'}, cover('تمرین', c.workout_weeks), cover('تغذیه', c.nutrition_weeks)),
-        T('p', `آخرین ویرایش: ${c.updated || c.created}`, 'muted small'),
-        cycleRowActions(c, refresh)));
-    });
-  }}),
+  /* ---------- coach: plans and training cycles in one place ---------- */
+  plans: () => plansPage('regular'),
+  cycles: () => plansPage('cycles'),
 
   cycle: () => ({title: 'چرخه‌ی تمرینی', tab: 'plans', build: async m => {
     m.append(card(EMPTY('این صفحه فقط برای میان‌بر است؛ از مدیریت چرخه‌ها استفاده کنید.', 'activity',
@@ -2371,7 +2417,7 @@ const PAGES = {
     m.append(btn('حذف برنامه', () => deletePlanFlow(p, refresh), 'sm danger-text', 'trash'));
   }}),
 
-  new: () => buildPlanEditor({}, 'new'),
+  new: () => createChoicePage(),
 
   /* ---------- coach: wallet / account ---------- */
   wallet: () => ({title: 'کیف پول و اعتبار', tab: 'wallet', build: async m => {
@@ -2408,75 +2454,13 @@ const PAGES = {
       el('span', {className: 'ic'}, ico('clock')),
       el('div', {}, T('strong', 'دوره‌ی آزمایشی ۳ روزه فعال است'),
         T('p', `تا ${me.demoExpiresAt} (${fa(me.demoDaysLeft)} روز مانده). با خرید اشتراک، حساب شما دائمی می‌شود و همه‌ی برنامه‌ها و اطلاعات ورزشکاران حفظ می‌شود.`, 'small'))));
-    const name = el('input', {value: me.display_name || me.name || '', maxLength: 100});
     m.append(card(el('h3', {}, ico('user'), 'پروفایل مربی'),
       T('p', `نام تلگرام: ${me.name || '—'}${me.username ? ' (@' + me.username + ')' : ''}`, 'muted small'),
       T('h4', 'کد شخصی دائمی'),
       el('div', {className: 'row'}, el('input', {value: me.personal_code || '', readOnly: true, dir: 'ltr', className: 'code'}),
         btn('کپی', () => copyText(me.personal_code || '', 'کد شخصی کپی شد'), 'alt', 'copy')),
       T('p', 'این کد هرگز تغییر نمی‌کند؛ هم شناسه‌ی شماست و هم کد معرف شما برای دیگران.', 'muted small'),
-      T('label', 'نام نمایشی (برای ورزشکار و خروجی‌ها)'), name,
-      btn('ذخیره‌ی نام نمایشی', async () => {
-        await api('profile', 'POST', {display_name: name.value}); toast('نام ذخیره شد.', 'ok'); reload('account');
-      })));
-    const brand = me.branding || {};
-    const colorList = brand.colors && brand.colors.length ? brand.colors : [
-      {key: 'teal', label: 'فیروزه‌ای', main: '#0f766e'}, {key: 'blue', label: 'آبی', main: '#1d4ed8'},
-      {key: 'green', label: 'سبز', main: '#15803d'}, {key: 'orange', label: 'نارنجی', main: '#9a3412'}];
-    const logoImg = el('img', {src: '/logo.png', alt: 'لوگوی مربی'});
-    const logoBox = el('div', {className: 'brand-preview'}, logoImg);
-    if (brand.has_logo) apiBlob('profile/logo').then(url => { logoImg.src = url; }).catch(() => {});
-    const logoInput = el('input', {type: 'file', accept: 'image/png,image/jpeg', className: 'file-hidden'});
-    logoInput.setAttribute('tabindex', '-1');
-    const logoPick = el('button', {type: 'button', className: 'sm alt'},
-      ico('upload'), el('span', {className: 'btn-label'}, brand.has_logo ? 'تغییر لوگو' : 'انتخاب لوگو'));
-    logoPick.onclick = () => logoInput.click();
-    logoInput.onchange = async () => {
-      const f = logoInput.files && logoInput.files[0];
-      if (!f) return;
-      if (!/^image\/(png|jpeg)$/.test(f.type)) { toast('فقط تصویر PNG یا JPG مجاز است.', 'bad'); logoInput.value = ''; return; }
-      if (f.size > 2 * 1024 * 1024) { toast('حجم لوگو حداکثر ۲ مگابایت است.', 'bad'); logoInput.value = ''; return; }
-      logoPick.disabled = true; logoPick.classList.add('loading');
-      try {
-        const form = new FormData(); form.append('image', f, f.name || 'logo.png');
-        await api('profile/logo', 'POST', form);
-        toast('لوگو ذخیره شد.', 'ok');
-        reload('account');
-      } catch (x) { toast(x.message || String(x), 'bad'); }
-      finally { logoPick.disabled = false; logoPick.classList.remove('loading'); }
-    };
-    const logoRemove = brand.has_logo ? btn('حذف لوگو', async () => {
-      if (!await confirmDialog({title: 'حذف لوگو', text: 'لوگوی صفحه‌ی عمومی حذف شود؟', confirmText: 'حذف', danger: true})) return;
-      await api('profile/logo', 'DELETE'); toast('لوگو حذف شد.', 'ok'); reload('account');
-    }, 'sm danger-text', 'trash') : null;
-    const phone = el('input', {value: brand.contact_phone || '', placeholder: 'مثلاً 09121234567', inputMode: 'tel', dir: 'ltr', maxLength: 24});
-    const telegram = el('input', {value: brand.contact_telegram || '', placeholder: 'username (بدون @)', dir: 'ltr', maxLength: 32});
-    const instagram = el('input', {value: brand.contact_instagram || '', placeholder: 'username (بدون @)', dir: 'ltr', maxLength: 30});
-    let color = brand.brand_color || 'teal';
-    const colorBar = el('div', {className: 'scroll-x'});
-    const drawColors = () => {
-      colorBar.replaceChildren(...colorList.map(c => el('button', {type: 'button', className: color === c.key ? 'on' : '',
-        onclick: () => { color = c.key; drawColors(); }},
-        el('span', {className: 'color-dot', style: 'background:' + c.main}), T('span', c.label))));
-    };
-    drawColors();
-    m.append(card(el('h3', {}, ico('star'), 'برندینگ صفحه‌ی عمومی'),
-      T('p', 'این موارد در صفحه‌ی لینک برنامه به ورزشکار نمایش داده می‌شود.', 'muted small'),
-      el('div', {className: 'brand-logo-edit'}, logoBox,
-        el('div', {className: 'grow'},
-          el('div', {className: 'btnrow'}, logoPick, logoRemove),
-          T('p', 'لوگوی مربی: PNG یا JPG تا ۲ مگابایت. مربع بهتر دیده می‌شود. بدون لوگو، نشان FitCoach نمایش داده می‌شود.', 'muted small'))),
-      logoInput,
-      T('label', 'شماره تماس (اختیاری)'), phone,
-      T('label', 'نام کاربری تلگرام (اختیاری)'), telegram,
-      T('label', 'نام کاربری اینستاگرام (اختیاری)'), instagram,
-      T('label', 'رنگ صفحه'), colorBar,
-      btn('ذخیره‌ی برندینگ', async () => {
-        await api('profile', 'POST', {contact_phone: phone.value.trim(), contact_telegram: telegram.value.trim(),
-          contact_instagram: instagram.value.trim(), brand_color: color});
-        toast('برندینگ ذخیره شد.', 'ok');
-        reload('account');
-      }, 'wide', 'check')));
+      T('p', 'صفحه‌های عمومی برنامه‌ها و چرخه‌ها همیشه با برند و اطلاعات تماس رسمی FitCoach نمایش داده می‌شوند.', 'muted small')));
     const refCodeInput = el('input', {value: me.activeReferralCode || '', placeholder: 'کد معرف (اختیاری)', dir: 'ltr', maxLength: 24});
     m.append(card(el('h3', {}, ico('gift'), 'کد معرف فعال'),
       T('p', me.activeReferralCode ? `کد فعال فعلی: ${me.activeReferralCode}` : 'هنوز کد معرفی ذخیره نشده است.', 'muted small'),
@@ -2517,11 +2501,11 @@ const PAGES = {
       return T('div', 'بدون تغییر نسبت به ماه قبل', 'analytics-delta delta-flat');
     };
     const p = d.plans || {};
-    m.append(card(T('h3', {}, ico('dumbbell'), 'برنامه‌ها'),
+    m.append(card(el('h3', {}, ico('dumbbell'), 'برنامه‌ها'),
       el('div', {className: 'grid three'},
         statBox('کل برنامه‌ها', p.total || 0), statBox('فعال', p.active || 0),
         statBox('غیرفعال', p.inactive || 0), statBox('قالب‌های ذخیره‌شده', p.templates || 0))));
-    m.append(card(T('h3', {}, ico('chart'), 'ماه جاری'),
+    m.append(card(el('h3', {}, ico('chart'), 'ماه جاری'),
       T('p', 'مقایسه‌ی ماه جاری تا امروز با ماه قبل', 'muted small'),
       el('div', {className: 'grid three'},
         statBox('برنامه‌های ساخته‌شده', d.comparison.plans.current, deltaLine(d.comparison.plans)),
@@ -2535,13 +2519,13 @@ const PAGES = {
       ['خروجی‌های آفلاین موفق', f.exports || 0],
     ];
     const maxF = Math.max(1, ...featureRows.map(r => r[1]));
-    m.append(card(T('h3', {}, ico('activity'), 'استفاده از امکانات'),
+    m.append(card(el('h3', {}, ico('activity'), 'استفاده از امکانات'),
       el('div', {className: 'feature-list'}, ...featureRows.map(([label, value]) =>
         el('div', {className: 'feature-row'},
           el('div', {className: 'feature-row-top'}, T('span', label, 'grow'), T('strong', fa(value), 'feature-val')),
           el('div', {className: 'feature-track'}, el('span', {style: `width:${value ? Math.max(4, Math.round(value / maxF * 100)) : 0}%`})))))));
     const v = d.visits || {};
-    const visitsCard = card(T('h3', {}, ico('eye'), 'بازدید لینک‌های عمومی'),
+    const visitsCard = card(el('h3', {}, ico('eye'), 'بازدید لینک‌های عمومی'),
       el('div', {className: 'grid'},
         statBox('کل بازدیدها', v.total || 0), statBox('بازدید ماه جاری', d.comparison.visits.current)),
       T('p', 'فقط بازدید واقعی انسان شمرده می‌شود؛ ربات‌ها و پیش‌نمایش‌ها حساب نمی‌شوند.', 'muted small'));
@@ -2574,7 +2558,7 @@ const PAGES = {
       chartWrap.replaceChildren(el('div', {className: 'chart-note'}, T('span', `${metrics[metric]} · ۶ ماه اخیر`, 'muted small')), bars);
     };
     drawChart();
-    m.append(card(T('h3', {}, ico('chart'), 'گزارش ماهانه'), metricBar, chartWrap,
+    m.append(card(el('h3', {}, ico('chart'), 'گزارش ماهانه'), metricBar, chartWrap,
       T('p', 'هر ستون یک ماه شمسی است؛ عدد بالای ستون تعداد همان ماه را نشان می‌دهد.', 'muted small')));
   }}),
 

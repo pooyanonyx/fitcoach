@@ -33,7 +33,6 @@ class AdminStates(StatesGroup):
 
 class CoachStates(StatesGroup):
     receipt = State()
-    display_name = State()
     program_title = State()   # نام برنامه (بعد از تأیید حرکات)
     program_notes = State()   # توضیحات برنامه (اختیاری)
     session_title = State()
